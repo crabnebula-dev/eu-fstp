@@ -1,12 +1,7 @@
 name: ui-screens
 
 on:
-  # Until this workflow is on main, a push to this branch is the way to
-  # try it outside a pull request. Drop the trigger before the merge.
-  push:
-    branches:
-      - david/ui-refactor
-  # A manual run compares the chosen branch with main.
+  # manual run compares the chosen branch with main
   workflow_dispatch:
   pull_request:
     paths:
@@ -226,6 +221,7 @@ jobs:
         if: env.CAN_PUBLISH == 'true' && env.PR_NUMBER != ''
         env:
           JOB_TOKEN: ${{ github.token }}
+          SCREENS_STATUS: ${{ steps.screens.outputs.status }}
           RUN_URL: ${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
         run: |
           set -euo pipefail
@@ -247,7 +243,12 @@ jobs:
             [ -n "$id" ] && break
             [ "$(printf '%s' "$batch" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(String(JSON.parse(s).length)))')" = 100 ] || break
           done
-          if [ -n "$id" ]; then
+          # One comment per pull request, edited in place on every push (an
+          # edit sends no notification). A pull request whose pages look the
+          # same and have no new problem gets no comment at all.
+          if [ -z "$id" ] && [ ! -s "$RUNNER_TEMP/screens/changed.txt" ] && [ "$SCREENS_STATUS" = 0 ]; then
+            echo "no picture changed and no new problem: no comment"
+          elif [ -n "$id" ]; then
             curl -fsS -o /dev/null -X PATCH -H "Authorization: Bearer $JOB_TOKEN" -H "Accept: application/vnd.github+json" \
               "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/comments/$id" --data-binary "@$body"
           else
