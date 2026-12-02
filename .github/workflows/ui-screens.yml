@@ -1,9 +1,13 @@
 name: ui-screens
 
 on:
+  # Until this workflow is on main, a push to this branch is the way to
+  # try it outside a pull request. Drop the trigger before the merge.
   push:
     branches:
       - david/ui-refactor
+  # A manual run compares the chosen branch with main.
+  workflow_dispatch:
   pull_request:
     paths:
       - "web/**"
@@ -19,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ui-screens-${{ github.event.pull_request.number }}
+  group: ui-screens-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -92,10 +96,13 @@ jobs:
       PW_HEADLESS_SHELL_REVISION: "1248"
       PW_HEADLESS_SHELL_SHA256: "c3e50596aef52c58f8fda3c6b3411c33d34c88b177b3ed1c2243359fd3b8ba20"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # Empty outside a pull request.
       PR_NUMBER: ${{ github.event.pull_request.number }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      # A commit in a pull request, else the default branch by name.
+      BASE_REF: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
+      # A fork's pull request cannot write; every other event here can.
+      CAN_PUBLISH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - name: Check out the head, and the base beside it, with plain git
         env:
@@ -109,10 +116,21 @@ jobs:
           git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git fetch -q --no-tags --depth=1 origin "$HEAD_SHA" "$BASE_SHA"
-          git checkout -q --detach "$HEAD_SHA"
+            git fetch -q --no-tags --depth=1 origin "$BASE_REF"
+          base_sha="$(git rev-parse FETCH_HEAD)"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch -q --no-tags --depth=1 origin "$HEAD_SHA"
+          git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          git worktree add -q --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          # Where the pictures go: one folder per pull request or branch.
+          if [ -n "$PR_NUMBER" ]; then slot="pr-$PR_NUMBER"; else slot="branch-$(printf %s "$GITHUB_REF_NAME" | tr -c 'a-zA-Z0-9.-' '-')"; fi
+          {
+            echo "BASE_SHA=$base_sha"
+            echo "SLOT=$slot"
+            echo "FSTP_SCREENS_IMG_BASE=https://raw.githubusercontent.com/$GITHUB_REPOSITORY/ci-screenshots/$slot/$HEAD_SHA"
+          } >> "$GITHUB_ENV"
+          git worktree add -q --detach "$RUNNER_TEMP/base" "$base_sha"
           git log -1 --format='head %H %s'
           git -C "$RUNNER_TEMP/base" log -1 --format='base %H %s'
       - name: Install the pinned Node.js and check its SHA-256 (ADR-003)
@@ -157,15 +175,13 @@ jobs:
           rustup toolchain install --no-self-update || rustup show
       - name: Pictures and page checks, base against head
         id: screens
-        env:
-          FSTP_SCREENS_IMG_BASE: ${{ format('https://raw.githubusercontent.com/{0}/ci-screenshots/pr-{1}/{2}', github.repository, github.event.pull_request.number, github.event.pull_request.head.sha) }}
         run: |
           set -uo pipefail
           tools/screens/run.sh "$RUNNER_TEMP/base" "$RUNNER_TEMP/screens"
           echo "status=$?" >> "$GITHUB_OUTPUT"
           cat "$RUNNER_TEMP/screens/report.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish the changed pictures to ci-screenshots
-        if: env.SAME_REPO == 'true'
+        if: env.CAN_PUBLISH == 'true'
         env:
           JOB_TOKEN: ${{ github.token }}
         run: |
@@ -181,7 +197,7 @@ jobs:
           git config user.name "fstp-ci"
           git config user.email "fstp-ci@users.noreply.github.com"
           g() { GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" git "$@"; }
-          dest="pr-$PR_NUMBER/$HEAD_SHA"
+          dest="$SLOT/$HEAD_SHA"
           for attempt in 1 2 3 4; do
             if g fetch -q --depth=1 origin ci-screenshots 2>/dev/null; then
               git checkout -q -B ci-screenshots FETCH_HEAD
@@ -191,15 +207,15 @@ jobs:
               git add README
             fi
             # One folder per pull request: an older head's pictures go.
-            git rm -rq --ignore-unmatch "pr-$PR_NUMBER"
+            git rm -rq --ignore-unmatch "$SLOT"
             mkdir -p "$dest/before" "$dest/after"
             while IFS= read -r f; do
               case $f in *[!a-z0-9.-]*|.*) echo "skipping odd name $f"; continue ;; esac
               [ -f "$out/before/$f" ] && cp "$out/before/$f" "$dest/before/"
               [ -f "$out/after/$f" ] && cp "$out/after/$f" "$dest/after/"
             done < "$out/changed.txt"
-            git add -A "pr-$PR_NUMBER"
-            git commit -q -m "pictures of pull request #$PR_NUMBER at $HEAD_SHA"
+            git add -A "$SLOT"
+            git commit -q -m "pictures of $SLOT at $HEAD_SHA"
             if g push -q origin HEAD:refs/heads/ci-screenshots; then exit 0; fi
             echo "push refused, attempt $attempt; fetching again"
             sleep $((attempt * 5))
@@ -207,7 +223,7 @@ jobs:
           echo "could not publish the pictures" >&2
           exit 1
       - name: Post or update the pictures comment
-        if: env.SAME_REPO == 'true'
+        if: env.CAN_PUBLISH == 'true' && env.PR_NUMBER != ''
         env:
           JOB_TOKEN: ${{ github.token }}
           RUN_URL: ${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
