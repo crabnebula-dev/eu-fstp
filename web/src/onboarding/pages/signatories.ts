@@ -22,6 +22,7 @@
 import { h } from "../../core/dom.js";
 import type { Label } from "../../core/i18n.js";
 import { busy, hush, warn } from "../../creator/frame.js";
+import { buttonClass } from "../../ui/kit.js";
 import { anyObject, call, report, type Outcome } from "../../creator/ops.js";
 import { t } from "../i18n.js";
 import {
@@ -100,7 +101,7 @@ export function signatorySection(
   const groups = SIGNATORY_ROLES.map((role) => {
     const held = rows.filter((r) => r.role === role);
     const items = held.map((r) => {
-      const end = h("button", { type: "button", "data-end-role": role, "data-end-account": r.account }, [
+      const end = h("button", { type: "button", class: buttonClass("secondary"), "data-end-role": role, "data-end-account": r.account }, [
         t.label("onboarding.signatory.end", { role: roleName(role) }),
       ]);
       end.addEventListener(
@@ -146,7 +147,7 @@ export function signatorySection(
       h("label", { for: `signatory-role.${role}` }, [roleName(role)]),
     ]),
   );
-  const grant = h("button", { id: "signatory-grant", type: "button" }, [t.label("onboarding.signatory.grant")]);
+  const grant = h("button", { id: "signatory-grant", type: "button", class: buttonClass("primary") }, [t.label("onboarding.signatory.grant")]);
   grant.addEventListener(
     "click",
     busy(grant, async () => {
@@ -230,7 +231,7 @@ export function activationSection(
   const missing = missingText(rows);
   if (missing !== null && view.state !== "active") parts.push(h("p", { id: "activation-missing" }, [missing]));
   if (view.state === "not_requested") {
-    const ask = h("button", { id: "activation-request", type: "button", class: "fstp-primary" }, [
+    const ask = h("button", { id: "activation-request", type: "button", class: buttonClass("primary") }, [
       t.label("onboarding.activation.request"),
     ]);
     ask.addEventListener(
@@ -249,7 +250,7 @@ export function activationSection(
   const request = view.request;
   if (view.state === "requested" && request !== null) {
     parts.push(h("p", {}, [t.label("onboarding.activation.approve_intro")]));
-    const approve = h("button", { id: "activation-approve", type: "button", class: "fstp-primary" }, [
+    const approve = h("button", { id: "activation-approve", type: "button", class: buttonClass("primary") }, [
       t.label("onboarding.activation.approve"),
     ]);
     approve.addEventListener(

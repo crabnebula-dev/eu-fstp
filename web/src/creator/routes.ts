@@ -2,6 +2,7 @@
 // the paths design section 2.2 names). Each route checks its parameters
 // before a page sees them.
 
+import type { PageContext } from "../core/pages.js";
 import type { RouteDef } from "../core/router.js";
 import { isCreatorStep, isProgrammeId } from "./model.js";
 import { mount as approvals } from "./pages/approvals.js";
@@ -12,9 +13,12 @@ import { mount as step } from "./pages/step.js";
 import { mountApproval, mountGuide, mountOverview } from "../studio/pages.js";
 import { mountKnockOuts } from "../studio/knockouts.js";
 
-/** A route and the page it mounts. */
+/**
+ * A route and the page it mounts. The shell passes the page context
+ * (`core/pages.ts`), whose signal aborts once the person leaves the page.
+ */
 export interface PageRoute extends RouteDef {
-  readonly mount: (params: Readonly<Record<string, string>>) => void;
+  readonly mount: (params: Readonly<Record<string, string>>, ctx?: PageContext) => void;
 }
 
 const programme = { programme: isProgrammeId };

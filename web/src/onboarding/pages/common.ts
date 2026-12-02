@@ -1,11 +1,13 @@
 // What the onboarding pages share: their paths, the step statuses and
 // the step navigation `#onboarding-steps`.
 
-import { h, safeUrl } from "../../core/dom.js";
+import { type Child, h, safeUrl } from "../../core/dom.js";
 import type { Label } from "../../core/i18n.js";
 import { call, report } from "../../creator/ops.js";
 import { labelOr, t } from "../i18n.js";
-import { ONBOARDING_STEPS, openableSteps, readStep, type OnboardingStep, type StepStatus, type StepView } from "../model.js";
+import { ONBOARDING_STEPS, openableSteps, progressOf, readStep, type OnboardingStep, type StepStatus, type StepView } from "../model.js";
+import { progressBar, stepper, type StepState, type StepperItem } from "../../ui/kit.js";
+import type { SectionWords } from "../../ui/section.js";
 
 /** The page paths of onboarding (e2e contract `APP`, interim beyond the step pages). */
 export const PATHS = {
@@ -68,23 +70,76 @@ export function statusesOf(steps: ReadonlyMap<OnboardingStep, StepView>): Record
   return out;
 }
 
+/** How a step's status shows in the stepper. */
+export function stepState(s: StepStatus | undefined): StepState {
+  switch (s) {
+    case "validated":
+    case "skipped":
+      return "done";
+    case "saved":
+      return "attention";
+    case "open":
+      return "todo";
+    case "locked":
+    case "unavailable":
+    case undefined:
+      return "locked";
+    default: {
+      const never: never = s;
+      throw new Error(`unknown step status ${String(never)}`);
+    }
+  }
+}
+
 /**
- * The step navigation: one `li[data-step][data-status]` per step, in the
- * order of the spec table. A step that cannot be opened yet holds no link.
+ * The step navigation, a stepper: one `li[data-step][data-status]` per
+ * step, in the order of the spec table, then the summary. A step that
+ * cannot be opened yet holds no link. Before the statuses are read
+ * (`statuses` null) no step is a link and none has `data-status`.
  */
 export function stepNav(current: string, statuses: Readonly<Record<string, StepStatus>> | null): HTMLElement {
   const open = new Set<string>(statuses === null ? [] : openableSteps(statuses));
-  const items = ONBOARDING_STEPS.map((s) => {
+  const items = ONBOARDING_STEPS.map((s): StepperItem => {
     const status = statuses === null ? undefined : statuses[s];
-    const attrs: Record<string, string> = { "data-step": s };
-    if (status !== undefined) attrs["data-status"] = status;
-    const text = t.label("onboarding.nav.item", { name: stepName(s), status: statusText(status) });
-    const linkAttrs: Record<string, string> = {};
-    if (s === current) linkAttrs["aria-current"] = "page";
-    return h("li", attrs, [open.has(s) ? link(PATHS.step(s), text, linkAttrs) : h("span", {}, [text])]);
+    return {
+      key: s,
+      name: stepName(s),
+      status: statusText(status),
+      state: stepState(status),
+      href: open.has(s) ? PATHS.step(s) : null,
+      current: s === current,
+      attrs: status === undefined ? {} : { "data-status": status },
+    };
   });
-  const summaryAttrs: Record<string, string> = {};
+  // The summary is the last stop: a step-like row with its own mark and
+  // a line that says what happens there, so it never reads as loose text.
+  const summaryAttrs: Record<string, string> = { class: "ui-step__body", href: PATHS.summary };
   if (current === "summary") summaryAttrs["aria-current"] = "page";
-  items.push(h("li", {}, [link(PATHS.summary, t.label("onboarding.summary.title"), summaryAttrs)]));
-  return h("nav", { id: "onboarding-steps", "aria-label": t.label("onboarding.nav") }, [h("ol", {}, items)]);
+  const href = safeUrl(PATHS.summary);
+  const body: Child[] = [
+    h("span", { class: "ui-step__mark ui-step__mark--summary", "aria-hidden": "true" }, ["≡"]),
+    h("span", { class: "ui-step__text" }, [
+      h("span", { class: "ui-step__name" }, [t.label("onboarding.summary.title")]),
+      h("span", { class: "fstp-visually-hidden" }, [": "]),
+      h("span", { class: "ui-step__status" }, [t.label("onboarding.summary.step_hint")]),
+    ]),
+  ];
+  if (href === null) delete summaryAttrs["href"];
+  else summaryAttrs["href"] = href;
+  const summary = h("li", { class: `ui-step ui-stepper__extra${current === "summary" ? " ui-step--current" : ""}` }, [
+    h(href === null ? "span" : "a", summaryAttrs, body),
+  ]);
+  return stepper(items, { id: "onboarding-steps", label: t.label("onboarding.nav"), extra: [summary] });
+}
+
+/** The progress bar of onboarding, or a placeholder before the statuses are read. */
+export function progressBox(statuses: Readonly<Record<string, StepStatus>> | null): HTMLElement {
+  if (statuses === null) return h("div", { id: "onboarding-progress", class: "ui-progress" });
+  const { done, total } = progressOf(statuses);
+  return progressBar(done, total, t.label("onboarding.progress", { done: String(done), total: String(total) }), "onboarding-progress");
+}
+
+/** The words of a part of a page that loads on its own (`ui/section.ts`). */
+export function sectionWords(): SectionWords {
+  return { failed: t.label("onboarding.section.failed"), retry: t.label("onboarding.section.retry") };
 }

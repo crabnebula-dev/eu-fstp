@@ -65,6 +65,23 @@ export function openableSteps(statuses: Readonly<Record<string, StepStatus>>): r
   return out;
 }
 
+/** How far onboarding got: the steps that passed, of all of them. */
+export function progressOf(statuses: Readonly<Record<string, StepStatus>>): { readonly done: number; readonly total: number } {
+  let done = 0;
+  for (const s of ONBOARDING_STEPS) {
+    if (passes(Object.hasOwn(statuses, s) ? statuses[s] : undefined)) done += 1;
+  }
+  return { done, total: ONBOARDING_STEPS.length };
+}
+
+/**
+ * The first step that still needs the person: the first openable step
+ * that has not passed, or null when every step passed.
+ */
+export function nextOpenStep(statuses: Readonly<Record<string, StepStatus>>): OnboardingStep | null {
+  return openableSteps(statuses).find((s) => !passes(Object.hasOwn(statuses, s) ? statuses[s] : undefined)) ?? null;
+}
+
 /** The step after `step`, or null after Administrators. */
 export function nextOnboardingStep(step: OnboardingStep): OnboardingStep | null {
   const i = ONBOARDING_STEPS.indexOf(step);
