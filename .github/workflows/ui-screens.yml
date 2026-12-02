@@ -1,6 +1,9 @@
 name: ui-screens
 
 on:
+  push:
+    branches:
+      - david/ui-refactor
   pull_request:
     paths:
       - "web/**"
