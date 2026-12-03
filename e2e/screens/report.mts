@@ -37,6 +37,27 @@ function plain(s: string): string {
   return s.replace(/[\r\n]+/g, ' ').replace(/[<>|`*_[\]]/g, (c) => `\\${c}`).slice(0, 300);
 }
 
+/**
+ * The changed pictures grouped by the page path they show, in the order
+ * of the first change. A picture is named `<screen>.<view>.png`, and the
+ * problems file of either side gives the path of each screen.
+ */
+function byPage(
+  changed: readonly string[],
+  pa: ReadonlyMap<string, PageProblems>,
+  pb: ReadonlyMap<string, PageProblems>,
+): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const n of changed) {
+    const screen = n.split('.')[0] ?? n;
+    const path = pa.get(screen)?.path ?? pb.get(screen)?.path ?? screen;
+    const g = out.get(path);
+    if (g === undefined) out.set(path, [n]);
+    else g.push(n);
+  }
+  return out;
+}
+
 function main(): number {
   const out = process.argv[2];
   if (out === undefined) {
@@ -78,11 +99,28 @@ function main(): number {
   }
   if (changed.length > 0) {
     lines.push('#### Changed', '');
-    // The first few open at once; a long list stays short to scroll.
-    for (const [i, n] of changed.entries()) {
+    const row = (n: string): string => {
       const b = before.has(n) ? `![before](${img}/before/${n})` : 'new page';
       const a = after.has(n) ? `![after](${img}/after/${n})` : 'no picture';
-      lines.push(`<details${i < 6 ? ' open' : ''}><summary>${plain(n.replace(/\.png$/, ''))}</summary>`, '', '| Before | After |', '| --- | --- |', `| ${b} | ${a} |`, '', '</details>', '');
+      return `| ${plain(n.replace(/\.png$/, ''))} | ${b} | ${a} |`;
+    };
+    // One group per page path: the people and views of one page show the
+    // same change, so one pair is open and the rest fold under it.
+    for (const [path, group] of byPage(changed, pa, pb)) {
+      const lead = group.find((n) => n.includes('.light.')) ?? group[0]!;
+      const rest = group.filter((n) => n !== lead);
+      lines.push(
+        `<details open><summary>\`${plain(path)}\`: ${group.length} ${group.length === 1 ? 'picture' : 'pictures'} changed</summary>`,
+        '',
+        '| Picture | Before | After |',
+        '| --- | --- | --- |',
+        row(lead),
+        '',
+      );
+      if (rest.length > 0) {
+        lines.push(`<details><summary>${rest.length} more of this page</summary>`, '', '| Picture | Before | After |', '| --- | --- | --- |', ...rest.map(row), '', '</details>', '');
+      }
+      lines.push('</details>', '');
     }
   }
   if (fixed.length > 0) {

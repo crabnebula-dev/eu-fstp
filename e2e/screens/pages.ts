@@ -14,12 +14,12 @@ const FRESH = '/demo/reset';
 
 export const SCREENS: readonly Screen[] = [
   { name: 'sign-in', scene: REVIEW, person: null, path: '/auth/login' },
-  { name: 'coordinator-home', scene: REVIEW, person: /Coordinator C1/, path: '/app/' },
-  { name: 'coordinator-mailbox', scene: REVIEW, person: /Coordinator C1/, path: '/app/mailbox' },
-  { name: 'reviewer-home', scene: REVIEW, person: /Committee member R1/, path: '/app/' },
-  { name: 'programme-manager-home', scene: REVIEW, person: /Programme manager M1/, path: '/app/' },
-  { name: 'applicant-home', scene: APPLICANT, person: /synthetic-lead-x(?:-self)?-[0-9a-f]+@e2e\.invalid/, path: '/app/' },
-  { name: 'admin-home', scene: FRESH, person: /synthetic-a1-[0-9a-f]+@e2e\.invalid/, path: '/app/' },
-  { name: 'admin-onboarding-step', scene: FRESH, person: /synthetic-a1-[0-9a-f]+@e2e\.invalid/, path: '/app/admin/onboarding/organisation' },
-  { name: 'admin-onboarding-summary', scene: FRESH, person: /synthetic-a1-[0-9a-f]+@e2e\.invalid/, path: '/app/admin/onboarding/summary' },
+  { name: 'home-coordinator', scene: REVIEW, person: /Coordinator C1/, path: '/app/' },
+  { name: 'mailbox-coordinator', scene: REVIEW, person: /Coordinator C1/, path: '/app/mailbox' },
+  { name: 'home-reviewer', scene: REVIEW, person: /Committee member R1/, path: '/app/' },
+  { name: 'home-programme-manager', scene: REVIEW, person: /Programme manager M1/, path: '/app/' },
+  { name: 'home-applicant', scene: APPLICANT, person: /synthetic-lead-x(?:-self)?-[0-9a-f]+@e2e\.invalid/, path: '/app/' },
+  { name: 'home-admin', scene: FRESH, person: /synthetic-a1-[0-9a-f]+@e2e\.invalid/, path: '/app/' },
+  { name: 'onboarding-step-admin', scene: FRESH, person: /synthetic-a1-[0-9a-f]+@e2e\.invalid/, path: '/app/admin/onboarding/organisation' },
+  { name: 'onboarding-summary-admin', scene: FRESH, person: /synthetic-a1-[0-9a-f]+@e2e\.invalid/, path: '/app/admin/onboarding/summary' },
 ];
