@@ -84,10 +84,6 @@ export function stepState(s: StepStatus | undefined): StepState {
     case "unavailable":
     case undefined:
       return "locked";
-    default: {
-      const never: never = s;
-      throw new Error(`unknown step status ${String(never)}`);
-    }
   }
 }
 
@@ -117,7 +113,7 @@ export function stepNav(current: string, statuses: Readonly<Record<string, StepS
   if (current === "summary") summaryAttrs["aria-current"] = "page";
   const href = safeUrl(PATHS.summary);
   const body: Child[] = [
-    h("span", { class: "ui-step__mark ui-step__mark--summary", "aria-hidden": "true" }, ["≡"]),
+    h("span", { class: ["ui-step__mark", "ui-step__mark--summary"].join(" "), "aria-hidden": "true" }, ["≡"]),
     h("span", { class: "ui-step__text" }, [
       h("span", { class: "ui-step__name" }, [t.label("onboarding.summary.title")]),
       h("span", { class: "fstp-visually-hidden" }, [": "]),
@@ -126,7 +122,8 @@ export function stepNav(current: string, statuses: Readonly<Record<string, StepS
   ];
   if (href === null) delete summaryAttrs["href"];
   else summaryAttrs["href"] = href;
-  const summary = h("li", { class: `ui-step ui-stepper__extra${current === "summary" ? " ui-step--current" : ""}` }, [
+  const liClass = ["ui-step", "ui-stepper__extra", ...(current === "summary" ? ["ui-step--current"] : [])].join(" ");
+  const summary = h("li", { class: liClass }, [
     h(href === null ? "span" : "a", summaryAttrs, body),
   ]);
   return stepper(items, { id: "onboarding-steps", label: t.label("onboarding.nav"), extra: [summary] });

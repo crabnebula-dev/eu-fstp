@@ -467,7 +467,8 @@ a.ui-step__body:focus-visible { outline: var(--focus-outline); outline-offset: 0
 .ui-step--current .ui-step__name { font-weight: 600; }
 .ui-step__status { font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-3); }
 .ui-step--current .ui-step__status { color: var(--color-text-2); }
-.ui-step--locked .ui-step__name { color: var(--color-text-3); }
+/* text-3 holds 4.5:1 on surface-0 only, so the current step (on its fill) keeps text-2. */
+.ui-step--locked:not(.ui-step--current) .ui-step__name { color: var(--color-text-3); }
 .ui-stepper .ui-stepper__extra { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--color-surface-3); }
 
 /* A wizard: the stepper on the side, the step beside it. */
@@ -564,7 +565,14 @@ a.ui-step__body:focus-visible { outline: var(--focus-outline); outline-offset: 0
 .fstp-footer a:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-offset); border-radius: var(--radius-sm); }
 @media (min-width: 900px) {
   /* The sidebar column runs to the end of a long page, not only one screen. */
-  .page-body:not(.page-body--public) { background: linear-gradient(to right, var(--color-sidebar-bg) calc(var(--sidebar-width) - 1px), var(--color-surface-3) calc(var(--sidebar-width) - 1px) var(--sidebar-width), transparent var(--sidebar-width)); }
+  /* A plain box behind the page, not a background image, so text never
+     sits on an image (R-NF-03 contrast check). */
+  .page-body:not(.page-body--public) { position: relative; isolation: isolate; }
+  .page-body:not(.page-body--public)::before {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 0; z-index: -1;
+    width: var(--sidebar-width); box-sizing: border-box;
+    background: var(--color-sidebar-bg); border-right: 1px solid var(--color-surface-3);
+  }
   /* Under the page, not under the sidebar. */
   .page-body:not(.page-body--public) ~ .fstp-footer { padding-left: calc(var(--sidebar-width) + var(--space-8)); }
 }
