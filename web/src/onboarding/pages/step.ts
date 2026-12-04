@@ -35,15 +35,18 @@ import {
   isOutcome,
   nameSet,
   nextOnboardingStep,
+  nextOpenStep,
   openableSteps,
   readAdmins,
   readSaved,
   record,
   type AdminRow,
   type OnboardingStep,
+  type StepStatus,
   type StepView,
 } from "../model.js";
-import { PATHS, link, loadSteps, statusesOf, stepName, stepNav } from "./common.js";
+import { badge, button, buttonClass, callout, linkButton, skeleton, stepTone } from "../../ui/kit.js";
+import { PATHS, loadSteps, statusText, statusesOf, stepName, stepNav, stepState, progressBox } from "./common.js";
 import { loadSignatories, signatorySection } from "./signatories.js";
 
 /** The text of a save outcome code. */
@@ -306,7 +309,7 @@ function paymentMode(
     PAYMENT_MODES.map((m) => [m, m === "record_only" ? t.label("onboarding.p20.record_only") : t.label("onboarding.p20.execution")] as const),
     new Set(typeof current === "string" ? [current] : []),
   );
-  const save = h("button", { id: "setting-p20-save", type: "button" }, [t.label("onboarding.payments.p20_save")]);
+  const save = h("button", { id: "setting-p20-save", type: "button", class: buttonClass("primary") }, [t.label("onboarding.payments.p20_save")]);
   save.addEventListener(
     "click",
     busy(save, () => {
@@ -349,7 +352,7 @@ function adminSection(alert: HTMLElement, admins: readonly AdminRow[], reload: (
     ),
   );
   const email = h("input", { id: "admin-invite-email", type: "email", autocomplete: "off", spellcheck: "false" });
-  const submit = h("button", { id: "admin-invite-submit", type: "button" }, [t.label("onboarding.admin.invite")]);
+  const submit = h("button", { id: "admin-invite-submit", type: "button", class: buttonClass("primary") }, [t.label("onboarding.admin.invite")]);
   const status = h("p", { id: "admin-invite-status", role: "status", class: "fstp-status" });
   submit.addEventListener(
     "click",
@@ -386,60 +389,124 @@ async function loadAdmins(alert: HTMLElement): Promise<AdminRow[] | null> {
   return readAdmins(o.body);
 }
 
-/** Mounts the page of onboarding step `step`. */
-export function mount(step: OnboardingStep): void {
-  let nav = stepNav(step, null);
+/** A plain card around a section that brings its own heading. */
+function boxed(section: HTMLElement): HTMLElement {
+  return h("div", { class: "ui-card" }, [h("div", { class: "ui-card__body" }, [section])]);
+}
+
+/**
+ * Mounts the page of onboarding step `step`.
+ *
+ * Layout: the page head with the progress bar, then the stepper beside
+ * the step's card. The card holds the step's form, its Save button in the
+ * card's action row, and under it the outcome and the link to the next
+ * step. A step's extra parts (P-20, signatories, admins) follow as cards.
+ * A failed read shows in the card with a Try again button; the page
+ * alert stays for refusals of a save.
+ */
+export function mount(step: OnboardingStep, signal?: AbortSignal): void {
+  const left = (): boolean => signal?.aborted === true;
+  const n = ONBOARDING_STEPS.indexOf(step) + 1;
   // The `onboarding` prototype: "Set up your organisation" heads every
   // step, and the step names itself in its `h2` and the document title.
-  const heading = t.label("onboarding.step.heading", {
-    n: String(ONBOARDING_STEPS.indexOf(step) + 1),
-    name: stepName(step),
-  });
-  const { main, alert } = frame({
-    title: t.label("onboarding.step.title"),
-    alertId: "onboarding-error",
-    nav,
-  });
+  const heading = t.label("onboarding.step.heading", { n: String(n), name: stepName(step) });
+  const { main, alert } = frame({ title: t.label("onboarding.step.title"), alertId: "onboarding-error" });
   document.title = heading;
-  main.append(h("h2", { id: "onboarding-step-heading" }, [heading]));
-  const body = h("div", { id: "onboarding-body" });
-  main.append(h("p", {}, [labelOr(`onboarding.intro.${step}`, () => t.label("onboarding.intro"))]), body);
+  let nav = stepNav(step, null);
+  let progress = progressBox(null);
+  // The heading that `frame` made moves into the page head, under its eyebrow.
+  const h1 = main.getElementsByTagName("h1")[0];
+  const title = h("div", {}, [h("span", { class: "ui-eyebrow" }, [t.label("onboarding.step.of", { n: String(n), total: String(ONBOARDING_STEPS.length) })])]);
+  if (h1 !== undefined) title.append(h1);
+  main.prepend(h("div", { class: "ui-page-head" }, [title, progress]));
 
-  const draw = async (): Promise<void> => {
-    const steps = await loadSteps(alert);
-    if (steps === null) return;
-    const statuses = statusesOf(steps);
+  const statusBadge = h("span", { id: "onboarding-step-status" });
+  const body = h("div", { id: "onboarding-body" }, [h("div", { class: "ui-card__body" }, [skeleton(4)])]);
+  const stepCard = h("section", { id: "onboarding-step", class: "ui-card", "aria-labelledby": "onboarding-step-heading" }, [
+    h("div", { class: "ui-card__head" }, [
+      h("h2", { id: "onboarding-step-heading", class: "ui-card__title" }, [heading]),
+      h("div", { class: "ui-card__aside" }, [statusBadge]),
+    ]),
+    h("p", { class: "ui-card__description" }, [labelOr(`onboarding.intro.${step}`, () => t.label("onboarding.intro"))]),
+    body,
+  ]);
+  const extras = h("div", { id: "onboarding-extras" });
+  main.append(h("div", { class: "ui-wizard" }, [nav, h("div", {}, [stepCard, extras])]));
+
+  /** Shows fresh statuses in the stepper, the progress bar and the badge. */
+  const show = (statuses: Readonly<Record<string, StepStatus>>): void => {
     const fresh = stepNav(step, statuses);
     nav.replaceWith(fresh);
     nav = fresh;
+    const p = progressBox(statuses);
+    progress.replaceWith(p);
+    progress = p;
+    const s = statuses[step];
+    statusBadge.replaceChildren(badge(statusText(s), stepTone(stepState(s))));
+  };
+
+  /** A failed read in the card, with Try again. */
+  const failed = (why: HTMLElement): void => {
+    const retry = button(t.label("onboarding.section.retry"), "secondary", { "data-retry": "true" });
+    retry.addEventListener("click", () => {
+      body.replaceChildren(h("div", { class: "ui-card__body" }, [skeleton(4)]));
+      void draw();
+    });
+    body.replaceChildren(
+      h("div", { class: "ui-card__body" }, [
+        callout("error", [h("p", { class: "ui-callout__title" }, [t.label("onboarding.section.failed")]), h("p", {}, [why]), retry], {
+          role: "status",
+          "data-load-failed": "true",
+        }),
+      ]),
+    );
+  };
+
+  const draw = async (): Promise<void> => {
+    const why = h("span", { class: "ui-callout__detail" });
+    const steps = await loadSteps(why);
+    if (left()) return;
+    if (steps === null) return failed(why);
+    const statuses = statusesOf(steps);
+    show(statuses);
     const view = steps.get(step);
-    if (view === undefined) return;
+    if (view === undefined) return failed(why);
     if (!openableSteps(statuses).includes(step)) {
+      const open = nextOpenStep(statuses) ?? openableSteps(statuses).slice(-1)[0] ?? "organisation";
       body.replaceChildren(
-        h("p", { id: "onboarding-locked" }, [t.label("onboarding.locked")]),
-        h("p", {}, [link(PATHS.step(openableSteps(statuses).slice(-1)[0] ?? "organisation"), t.label("onboarding.locked_go"))]),
+        h("div", { class: "ui-card__body" }, [
+          callout("neutral", [h("p", { id: "onboarding-locked" }, [t.label("onboarding.locked")])]),
+          linkButton(PATHS.step(open), t.label("onboarding.locked_go"), "primary"),
+        ]),
       );
+      extras.replaceChildren();
       main.setAttribute("data-ready", "true");
       return;
     }
     const needsAdmins = step === "organisation" || step === "administrators";
-    const admins = needsAdmins ? await loadAdmins(alert) : [];
-    if (admins === null) return;
+    const admins = needsAdmins ? await loadAdmins(why) : [];
+    if (left()) return;
+    if (admins === null) return failed(why);
     const outcome = h("p", { id: "onboarding-outcome", role: "status", class: "fstp-status" });
     const next = nextOnboardingStep(step);
-    const nextBox = h("p", {});
+    const nextBox = h("div", { class: "ui-step-next" });
     const showNext = (): void => {
       nextBox.replaceChildren(
-        link(next === null ? PATHS.summary : PATHS.step(next), next === null ? t.label("onboarding.next_summary") : t.label("onboarding.next", { name: stepName(next) }), {
-          id: "onboarding-next",
-        }),
+        linkButton(
+          next === null ? PATHS.summary : PATHS.step(next),
+          next === null ? t.label("onboarding.next_summary") : t.label("onboarding.next", { name: stepName(next) }),
+          "primary",
+          { id: "onboarding-next" },
+        ),
       );
     };
+    const result = h("div", { class: "ui-card__result" }, [outcome, nextBox]);
     if (view.status === "validated" || view.status === "skipped") showNext();
     if (view.status === "skipped") {
       outcome.setAttribute("data-outcome", "skipped");
       outcome.textContent = t.label("onboarding.skipped");
-      body.replaceChildren(outcome, nextBox);
+      body.replaceChildren(result);
+      extras.replaceChildren();
       main.setAttribute("data-ready", "true");
       return;
     }
@@ -452,25 +519,27 @@ export function mount(step: OnboardingStep): void {
     let settling: Promise<void> = Promise.resolve();
     const refreshBase = async (): Promise<void> => {
       const again = await loadSteps(alert);
-      if (again === null) return;
-      const n = stepNav(step, statusesOf(again));
-      nav.replaceWith(n);
-      nav = n;
+      if (again === null || left()) return;
+      show(statusesOf(again));
       const v = again.get(step);
       if (v !== undefined) base = v.revision;
     };
     const track = (work: Promise<void>): void => {
       settling = work.catch(() => undefined);
     };
-    const save = h("button", { id: "onboarding-save", type: "submit", class: "fstp-primary" }, [t.label("onboarding.save")]);
-    const form = h("form", { id: "onboarding-form", novalidate: true }, [...controls(step, view, admins), save]);
-    form.addEventListener(
-      "submit",
-      (e) => {
-        e.preventDefault();
-        run();
-      },
-    );
+    const save = h("button", { id: "onboarding-save", type: "submit", class: buttonClass("primary") }, [t.label("onboarding.save")]);
+    const prev = n > 1 ? ONBOARDING_STEPS[n - 2] : undefined;
+    const footer: HTMLElement[] = [];
+    if (prev !== undefined) footer.push(linkButton(PATHS.step(prev), t.label("onboarding.back", { name: stepName(prev) }), "ghost"));
+    footer.push(h("span", { class: "ui-spacer" }), save);
+    const form = h("form", { id: "onboarding-form", class: "ui-form", novalidate: true }, [
+      h("div", { class: "ui-card__body" }, controls(step, view, admins)),
+      h("div", { class: "ui-card__footer" }, footer),
+    ]);
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      run();
+    });
     const run = busy(save, async () => {
       await settling;
       hush(alert);
@@ -482,12 +551,7 @@ export function mount(step: OnboardingStep): void {
         return;
       }
       outcome.textContent = t.label("onboarding.saving");
-      const o = await call(
-        "tenant.save_step",
-        [step],
-        { base, values: sent.ok },
-        (v) => readSaved(v) !== null,
-      );
+      const o = await call("tenant.save_step", [step], { base, values: sent.ok }, (v) => readSaved(v) !== null);
       if (report(alert, o) || o.kind !== "done") {
         outcome.textContent = "";
         return;
@@ -497,10 +561,9 @@ export function mount(step: OnboardingStep): void {
       const code = isOutcome(saved.outcome) ? saved.outcome : "invalid_values";
       // Fresh statuses and revision, kept beside the form so the person's values stay.
       const again = await loadSteps(alert);
+      if (left()) return;
       if (again !== null) {
-        const n = stepNav(step, statusesOf(again));
-        nav.replaceWith(n);
-        nav = n;
+        show(statusesOf(again));
         const v = again.get(step);
         if (v !== undefined) base = v.revision;
       }
@@ -512,27 +575,29 @@ export function mount(step: OnboardingStep): void {
         nextBox.replaceChildren();
       }
     });
-    const parts: HTMLElement[] = [];
+    const more: HTMLElement[] = [];
     if (step === "payments") {
       const settings = await call("tenant.settings", [], undefined, (x) => record(x) !== null);
-      parts.push(paymentMode(alert, settings.kind === "done" ? record(settings.body)?.["p20"] : null, refreshBase, track));
+      if (left()) return;
+      more.push(boxed(paymentMode(alert, settings.kind === "done" ? record(settings.body)?.["p20"] : null, refreshBase, track)));
     }
-    parts.push(form, outcome, nextBox);
     if (step === "administrators") {
       // SoD-14, SoD-15: the step validates only with a holder of each
       // signatory role, so the holders show and can be granted here.
-      const holders = await loadSignatories(alert);
-      if (holders === null) return;
-      parts.push(
-        signatorySection(alert, admins, holders, async () => {
+      const holders = await loadSignatories(why);
+      if (left()) return;
+      if (holders === null) return failed(why);
+      more.push(
+        boxed(signatorySection(alert, admins, holders, async () => {
           await draw();
-        }),
-        adminSection(alert, admins, async () => {
+        })),
+        boxed(adminSection(alert, admins, async () => {
           await draw();
-        }),
+        })),
       );
     }
-    body.replaceChildren(...parts);
+    body.replaceChildren(form, result);
+    extras.replaceChildren(...more);
     main.setAttribute("data-ready", "true");
   };
   void draw();

@@ -40,6 +40,11 @@ const LABELS: Readonly<Record<string, string>> = {
   "onboarding.intro.channels": "The channels the platform uses to reach people.",
   "onboarding.intro.administrators":
     "At least two tenant admins, each with a verified identity (SoD-07), and a holder of each signatory role (SoD-14, SoD-15). Invite the second admin and grant the signatory roles here.",
+  "onboarding.progress": "{done} of {total} steps done",
+  "onboarding.step.of": "Step {n} of {total}",
+  "onboarding.back": "Back: {name}",
+  "onboarding.section.failed": "This part did not load.",
+  "onboarding.section.retry": "Try again",
   "onboarding.locked": "This step opens once every earlier step is validated.",
   "onboarding.locked_go": "Go to the step that is open",
   "onboarding.save": "Save and validate this step",
@@ -166,9 +171,16 @@ const LABELS: Readonly<Record<string, string>> = {
 
   // The summary.
   "onboarding.summary.title": "Onboarding summary",
+  "onboarding.summary.step_hint": "Review and activate",
   "onboarding.summary.intro":
     "Onboarding completes once every step is validated and two tenant admins have verified their identity.",
   "onboarding.summary.steps": "Steps",
+  "onboarding.summary.eyebrow": "Set up your organisation",
+  "onboarding.summary.continue": "Continue with {name}",
+  "onboarding.summary.steps_done": "Every step is validated.",
+  "onboarding.summary.people": "People",
+  "onboarding.summary.admins": "Tenant admins",
+  "onboarding.summary.no_admins": "No tenant admin yet.",
   "onboarding.summary.complete": "Complete onboarding",
   "onboarding.summary.completed": "Onboarding is complete. Activate the organisation below.",
 
