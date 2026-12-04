@@ -1,5 +1,5 @@
 /**
- * Page pictures and page checks for review (ADR-014, lane ui-refactor).
+ * Page pictures and page checks for review (ADR-014).
  * `tools/screens/run.sh` runs this project once on the base tree and
  * once on the pull request's tree, against `fstp-e2e-cell` with its demo
  * sign-in, and compares the pictures.

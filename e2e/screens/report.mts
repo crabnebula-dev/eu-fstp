@@ -5,6 +5,13 @@ import { join } from 'node:path';
 /** The marker that lets the workflow find and update its own comment. */
 export const MARKER = '<!-- fstp-ui-screens -->';
 
+/**
+ * At most this many before and after pairs show as pictures: the
+ * workflow attaches them with `gh pr comment --attach`, which takes 50
+ * files per comment. The rest are named without a picture.
+ */
+const MAX_PAIRS = 25;
+
 interface PageProblems {
   readonly name: string;
   readonly path: string;
@@ -64,7 +71,10 @@ function main(): number {
     console.error('usage: node e2e/screens/report.mts <out-dir>');
     return 64;
   }
-  const img = (process.env['FSTP_SCREENS_IMG_BASE'] ?? '.').replace(/\/+$/, '');
+  // Relative paths: `gh pr comment --attach` uploads each one and puts
+  // its address in their place.
+  const img = '.';
+  const attach: string[] = [];
   const before = pictures(join(out, 'before'));
   const after = pictures(join(out, 'after'));
   const names = [...new Set([...before.keys(), ...after.keys()])].sort();
@@ -100,9 +110,15 @@ function main(): number {
   if (changed.length > 0) {
     lines.push('#### Changed', '');
     const row = (n: string): string => {
-      const b = before.has(n) ? `![before](${img}/before/${n})` : 'new page';
-      const a = after.has(n) ? `![after](${img}/after/${n})` : 'no picture';
-      return `| ${plain(n.replace(/\.png$/, ''))} | ${b} | ${a} |`;
+      const label = plain(n.replace(/\.png$/, ''));
+      if (attach.length + 2 > MAX_PAIRS * 2) return `| ${label} | not shown | not shown |`;
+      const pic = (side: string): string => {
+        attach.push(`${img}/${side}/${n}`);
+        return `![${side}](${img}/${side}/${n})`;
+      };
+      const b = before.has(n) ? pic('before') : 'new page';
+      const a = after.has(n) ? pic('after') : 'no picture';
+      return `| ${label} | ${b} | ${a} |`;
     };
     // One group per page path: the people and views of one page show the
     // same change, so one pair is open and the rest fold under it.
@@ -136,6 +152,7 @@ function main(): number {
   }
   writeFileSync(join(out, 'report.md'), `${lines.join('\n')}\n`);
   writeFileSync(join(out, 'changed.txt'), changed.map((n) => `${n}\n`).join(''));
+  writeFileSync(join(out, 'attach.txt'), attach.map((p) => `${p}\n`).join(''));
   console.log(`screens: ${changed.length} of ${names.length} pictures changed, ${fresh.length} new page problems, ${known.length} known`);
   return fresh.length > 0 ? 1 : 0;
 }

@@ -19,12 +19,10 @@
 #
 # Environment:
 #   FSTP_SCREENS_PORT     first port of the cell (default 8740)
-#   FSTP_SCREENS_IMG_BASE where report.md points its images (default:
-#                         the relative paths before/ and after/)
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-[[ $# -eq 2 ]] || { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
+[[ $# -eq 2 ]] || { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 64; }
 BASE=$(cd "$1" && pwd)
 mkdir -p "$2"
 OUT=$(cd "$2" && pwd)

@@ -80,6 +80,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
+      # gh pr comment --attach needs push access to upload the pictures.
       contents: write
       pull-requests: write
     env:
@@ -118,13 +119,7 @@ jobs:
             git fetch -q --no-tags --depth=1 origin "$HEAD_SHA"
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
-          # Where the pictures go: one folder per pull request or branch.
-          if [ -n "$PR_NUMBER" ]; then slot="pr-$PR_NUMBER"; else slot="branch-$(printf %s "$GITHUB_REF_NAME" | tr -c 'a-zA-Z0-9.-' '-')"; fi
-          {
-            echo "BASE_SHA=$base_sha"
-            echo "SLOT=$slot"
-            echo "FSTP_SCREENS_IMG_BASE=https://raw.githubusercontent.com/$GITHUB_REPOSITORY/ci-screenshots/$slot/$HEAD_SHA"
-          } >> "$GITHUB_ENV"
+          echo "BASE_SHA=$base_sha" >> "$GITHUB_ENV"
           git worktree add -q --detach "$RUNNER_TEMP/base" "$base_sha"
           git log -1 --format='head %H %s'
           git -C "$RUNNER_TEMP/base" log -1 --format='base %H %s'
@@ -175,85 +170,43 @@ jobs:
           tools/screens/run.sh "$RUNNER_TEMP/base" "$RUNNER_TEMP/screens"
           echo "status=$?" >> "$GITHUB_OUTPUT"
           cat "$RUNNER_TEMP/screens/report.md" >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish the changed pictures to ci-screenshots
-        if: env.CAN_PUBLISH == 'true'
-        env:
-          JOB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/screens"
-          [ -s "$out/changed.txt" ] || { echo "no picture changed"; exit 0; }
-          auth="$(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 -w0)"
-          echo "::add-mask::$auth"
-          pub="$RUNNER_TEMP/publish"
-          git init -q "$pub"
-          cd "$pub"
-          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-          git config user.name "fstp-ci"
-          git config user.email "fstp-ci@users.noreply.github.com"
-          g() { GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" git "$@"; }
-          dest="$SLOT/$HEAD_SHA"
-          for attempt in 1 2 3 4; do
-            if g fetch -q --depth=1 origin ci-screenshots 2>/dev/null; then
-              git checkout -q -B ci-screenshots FETCH_HEAD
-            else
-              git checkout -q --orphan ci-screenshots
-              printf 'Page pictures of pull requests, written by .github/workflows/ui-screens.yml. Not code.\n' > README
-              git add README
-            fi
-            # One folder per pull request: an older head's pictures go.
-            git rm -rq --ignore-unmatch "$SLOT"
-            mkdir -p "$dest/before" "$dest/after"
-            while IFS= read -r f; do
-              case $f in *[!a-z0-9.-]*|.*) echo "skipping odd name $f"; continue ;; esac
-              [ -f "$out/before/$f" ] && cp "$out/before/$f" "$dest/before/"
-              [ -f "$out/after/$f" ] && cp "$out/after/$f" "$dest/after/"
-            done < "$out/changed.txt"
-            git add -A "$SLOT"
-            git commit -q -m "pictures of $SLOT at $HEAD_SHA"
-            if g push -q origin HEAD:refs/heads/ci-screenshots; then exit 0; fi
-            echo "push refused, attempt $attempt; fetching again"
-            sleep $((attempt * 5))
-          done
-          echo "could not publish the pictures" >&2
-          exit 1
       - name: Post or update the pictures comment
         if: env.CAN_PUBLISH == 'true' && env.PR_NUMBER != ''
+        # The comment only shows the pictures; the check below decides.
+        continue-on-error: true
         env:
-          JOB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           SCREENS_STATUS: ${{ steps.screens.outputs.status }}
           RUN_URL: ${{ format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
         run: |
           set -euo pipefail
-          api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments"
-          body="$RUNNER_TEMP/comment.json"
-          node -e '
-            const fs = require("node:fs");
-            const md = fs.readFileSync(process.argv[1], "utf8") + "\nRun: " + process.argv[2] + "\n";
-            fs.writeFileSync(process.argv[3], JSON.stringify({ body: md.slice(0, 65000) }));
-          ' "$RUNNER_TEMP/screens/report.md" "$RUN_URL" "$body"
-          id=""
-          for page in 1 2 3 4 5 6 7 8 9 10; do
-            batch="$(curl -fsS -H "Authorization: Bearer $JOB_TOKEN" -H "Accept: application/vnd.github+json" "$api?per_page=100&page=$page")"
-            id="$(printf '%s' "$batch" | node -e '
-              let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
-                const c = JSON.parse(s).find((x) => x.user && x.user.type === "Bot" && typeof x.body === "string" && x.body.startsWith("<!-- fstp-ui-screens -->"));
-                process.stdout.write(c ? String(c.id) : "");
-              });')"
-            [ -n "$id" ] && break
-            [ "$(printf '%s' "$batch" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(String(JSON.parse(s).length)))')" = 100 ] || break
-          done
+          out="$RUNNER_TEMP/screens"
+          # gh uploads the pictures with the comment (--attach, gh 2.99 and
+          # later). They are kept with GitHub's comment attachments, like a
+          # picture dropped into a comment by hand, never in the repository.
+          read -r major minor < <(gh --version | sed -n '1s/^gh version \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')
+          if [ "${major:-0}" -lt 2 ] || { [ "$major" -eq 2 ] && [ "${minor:-0}" -lt 99 ]; }; then
+            echo "gh $major.$minor on this runner cannot attach pictures; 2.99 or later is needed" >&2
+            exit 1
+          fi
           # One comment per pull request, edited in place on every push (an
           # edit sends no notification). A pull request whose pages look the
           # same and have no new problem gets no comment at all.
-          if [ -z "$id" ] && [ ! -s "$RUNNER_TEMP/screens/changed.txt" ] && [ "$SCREENS_STATUS" = 0 ]; then
+          found="$(gh api --paginate "repos/$GH_REPO/issues/$PR_NUMBER/comments" \
+            --jq '.[] | select(.user.type == "Bot" and (.body | startswith("<!-- fstp-ui-screens -->"))) | .id' | head -n 1)"
+          if [ -z "$found" ] && [ ! -s "$out/changed.txt" ] && [ "$SCREENS_STATUS" = 0 ]; then
             echo "no picture changed and no new problem: no comment"
-          elif [ -n "$id" ]; then
-            curl -fsS -o /dev/null -X PATCH -H "Authorization: Bearer $JOB_TOKEN" -H "Accept: application/vnd.github+json" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/issues/comments/$id" --data-binary "@$body"
+            exit 0
+          fi
+          printf '\nRun: %s\n' "$RUN_URL" >> "$out/report.md"
+          args=()
+          while IFS= read -r p; do args+=(--attach "$p"); done < "$out/attach.txt"
+          cd "$out"
+          if [ -n "$found" ]; then
+            gh pr comment "$PR_NUMBER" --edit-last --body-file report.md "${args[@]}"
           else
-            curl -fsS -o /dev/null -X POST -H "Authorization: Bearer $JOB_TOKEN" -H "Accept: application/vnd.github+json" \
-              "$api" --data-binary "@$body"
+            gh pr comment "$PR_NUMBER" --body-file report.md "${args[@]}"
           fi
       - name: Fail on page problems this pull request adds
         env:
