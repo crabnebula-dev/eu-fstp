@@ -13,7 +13,7 @@
  *   or holds a control without a name or an image without `alt`.
  *
  * The problems of every page are also written to
- * `$FSTP_SCREENS_OUT/problems.jsonl`, so the comment on the pull request
+ * `$FSTP_SCREENS_OUT/problems.jsonl`, so the report in the job summary
  * can list them. Every person and value is synthetic.
  */
 

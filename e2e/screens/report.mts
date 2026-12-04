@@ -2,15 +2,6 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** The marker that lets the workflow find and update its own comment. */
-export const MARKER = '<!-- fstp-ui-screens -->';
-
-/**
- * At most this many before and after pairs show as pictures: the
- * workflow attaches them with `gh pr comment --attach`, which takes 50
- * files per comment. The rest are named without a picture.
- */
-const MAX_PAIRS = 25;
 
 interface PageProblems {
   readonly name: string;
@@ -71,10 +62,6 @@ function main(): number {
     console.error('usage: node e2e/screens/report.mts <out-dir>');
     return 64;
   }
-  // Relative paths: `gh pr comment --attach` uploads each one and puts
-  // its address in their place.
-  const img = '.';
-  const attach: string[] = [];
   const before = pictures(join(out, 'before'));
   const after = pictures(join(out, 'after'));
   const names = [...new Set([...before.keys(), ...after.keys()])].sort();
@@ -98,7 +85,7 @@ function main(): number {
   // A page the after side never reached failed before its picture: that is new too.
   for (const n of names) if (!after.has(n)) fresh.push(`${plain(n)}: no picture on this side (the page did not open)`);
 
-  const lines: string[] = [MARKER, '### Page pictures', ''];
+  const lines: string[] = ['### Page pictures', ''];
   lines.push(
     `${changed.length} of ${names.length} pictures changed. ` +
       `Pages and views come from \`e2e/screens/pages.ts\`, taken on \`fstp-e2e-cell\` with synthetic data.`,
@@ -109,35 +96,12 @@ function main(): number {
   }
   if (changed.length > 0) {
     lines.push('#### Changed', '');
-    const row = (n: string): string => {
-      const label = plain(n.replace(/\.png$/, ''));
-      if (attach.length + 2 > MAX_PAIRS * 2) return `| ${label} | not shown | not shown |`;
-      const pic = (side: string): string => {
-        attach.push(`${img}/${side}/${n}`);
-        return `![${side}](${img}/${side}/${n})`;
-      };
-      const b = before.has(n) ? pic('before') : 'new page';
-      const a = after.has(n) ? pic('after') : 'no picture';
-      return `| ${label} | ${b} | ${a} |`;
-    };
-    // One group per page path: the people and views of one page show the
-    // same change, so one pair is open and the rest fold under it.
+    // One line per page path, naming its changed pictures.
     for (const [path, group] of byPage(changed, pa, pb)) {
-      const lead = group.find((n) => n.includes('.light.')) ?? group[0]!;
-      const rest = group.filter((n) => n !== lead);
-      lines.push(
-        `<details open><summary>\`${plain(path)}\`: ${group.length} ${group.length === 1 ? 'picture' : 'pictures'} changed</summary>`,
-        '',
-        '| Picture | Before | After |',
-        '| --- | --- | --- |',
-        row(lead),
-        '',
-      );
-      if (rest.length > 0) {
-        lines.push(`<details><summary>${rest.length} more of this page</summary>`, '', '| Picture | Before | After |', '| --- | --- | --- |', ...rest.map(row), '', '</details>', '');
-      }
-      lines.push('</details>', '');
+      const names = group.map((n) => plain(n.replace(/\.png$/, ''))).join(', ');
+      lines.push(`- \`${plain(path)}\`: ${names}`);
     }
+    lines.push('');
   }
   if (fixed.length > 0) {
     lines.push('<details><summary>Problems this pull request fixes</summary>', '', ...fixed.map((x) => `- ${x}`), '', '</details>', '');
@@ -152,7 +116,6 @@ function main(): number {
   }
   writeFileSync(join(out, 'report.md'), `${lines.join('\n')}\n`);
   writeFileSync(join(out, 'changed.txt'), changed.map((n) => `${n}\n`).join(''));
-  writeFileSync(join(out, 'attach.txt'), attach.map((p) => `${p}\n`).join(''));
   console.log(`screens: ${changed.length} of ${names.length} pictures changed, ${fresh.length} new page problems, ${known.length} known`);
   return fresh.length > 0 ? 1 : 0;
 }
