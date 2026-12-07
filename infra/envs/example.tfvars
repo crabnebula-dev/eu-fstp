@@ -20,8 +20,10 @@ custodian = {
   location    = "fsn1"
 }
 
-# Hetzner SSH keys for new servers.
-ssh_key_names = ["admin"]
+# One login account per person: account name = Hetzner SSH key name.
+admins = {
+  alice = "alice-laptop"
+}
 
 s3_endpoint        = "nbg1.your-objectstorage.com"
 s3_region          = "nbg1"

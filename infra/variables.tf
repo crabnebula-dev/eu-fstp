@@ -1,3 +1,7 @@
+# Values of one environment come from envs/<env>.tfvars. See
+# envs/example.tfvars for the full list. No secret is a variable, except
+# the state passphrase, which only ever comes from the environment.
+
 variable "state_passphrase" {
   description = "Passphrase of the state encryption, at least 16 characters. Set TF_VAR_state_passphrase from 1Password."
   type        = string
@@ -56,9 +60,9 @@ variable "ssh_source_ips" {
   default = ["0.0.0.0/0", "::/0"]
 }
 
-variable "ssh_key_names" {
-  type    = list(string)
-  default = []
+variable "admins" {
+  type    = map(string)
+  default = {}
 }
 
 variable "backup_bucket" {

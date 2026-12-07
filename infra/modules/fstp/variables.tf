@@ -1,3 +1,7 @@
+# Inputs of one fstp deployment on Hetzner: a main server, a second
+# custodian, one firewall and two backup buckets. Every value is public or
+# an identifier. No secret is an input.
+
 variable "name_prefix" {
   description = "Prefix of the names OpenTofu gives (primary IPs, a default firewall name)."
   type        = string
@@ -30,10 +34,10 @@ variable "image" {
   default     = "ubuntu-26.04"
 }
 
-variable "ssh_key_names" {
-  description = "Names of Hetzner SSH keys put on a server built from scratch. Ignored for imported servers."
-  type        = list(string)
-  default     = []
+variable "admins" {
+  description = "Login accounts on a server built from scratch: account name to the name of that person's Hetzner SSH key. Each account gets its key and passwordless sudo; root cannot log in over SSH. Ignored for imported servers."
+  type        = map(string)
+  default     = {}
 }
 
 variable "main" {

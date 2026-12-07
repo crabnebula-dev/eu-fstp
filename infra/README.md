@@ -84,13 +84,13 @@ The plan may contain only those imports, plus in-place updates to labels, `delet
 
 ## Build a server from scratch
 
-Use this for a new environment or after losing a host. A new main server starts from `modules/fstp/cloud-init/main.yaml`. Then do these steps by hand, in order:
+Use this for a new environment or after losing a host. A new main server starts from `modules/fstp/cloud-init/main.yaml`. Each person in `admins` logs in with their own account and key, and uses `sudo`. Root cannot log in over SSH, and passwords are off. Then do these steps by hand, in order:
 
 1. Point `<domain>` and `id.<domain>` at the new IPv4 address. `tofu output dns_records` prints the A records. Leave AAAA out until `fstp-edge` listens on IPv6.
-2. Get the certificate: `certbot certonly --standalone --key-type ecdsa -d <domain> -d id.<domain>`. Cloud-init installs a deploy hook that passes renewed certificates to the services.
+2. Get the certificate: `sudo certbot certonly --standalone --key-type ecdsa -d <domain> -d id.<domain>`. Cloud-init installs a deploy hook that passes renewed certificates to the services.
 3. Make sure the upstream mail relay accepts the new IPv4 address.
-4. Install a release and run `fstp-admin setup`, following the production guide. Set `mail.relay` to `relay.fstp.internal` and `mail.ca_file` to `/etc/fstp/mail-ca/ca.pem`.
-5. Add the relay account with the password setup chose: `saslpasswd2 -p -c -u <domain> cell < /etc/fstp/mail.password`, then `systemctl reload postfix`.
+4. Install a release and run `sudo fstp-admin setup`, following the production guide. Set `mail.relay` to `relay.fstp.internal` and `mail.ca_file` to `/etc/fstp/mail-ca/ca.pem`.
+5. Add the relay account with the password setup chose: `sudo sh -c 'saslpasswd2 -p -c -u <domain> cell < /etc/fstp/mail.password'`, then `sudo systemctl reload postfix`.
 6. Pair the second custodian, following part 2a of the production guide. After a loss, restore keys and data from backup (ADR-012).
 
-A new custodian starts from `modules/fstp/cloud-init/custodian.yaml`. It then needs the `fstp-keyd` binary and pairing, both done by hand.
+A new custodian starts from `modules/fstp/cloud-init/custodian.yaml`, with the same accounts. It then needs the `fstp-keyd` binary and pairing, both done by hand.

@@ -11,6 +11,12 @@
 # relays to Google, its smtps listener for the I-38 relay name
 # relay.fstp.internal with a private CA, certbot, sshd and ufw.
 
+# One account per person (var.admins), each with their own key and sudo.
+# Root cannot log in over SSH, and no account has a password.
+users: ${jsonencode(admin_users)}
+disable_root: true
+ssh_pwauth: false
+
 manage_etc_hosts: false
 package_update: true
 package_upgrade: true
@@ -51,7 +57,7 @@ write_files:
     content: |
       PasswordAuthentication no
       KbdInteractiveAuthentication no
-      PermitRootLogin prohibit-password
+      PermitRootLogin no
 
   # fstp-admin creates its own clusters under /var/lib/fstp/pg (ADR-028).
   # Debian's default 16/main cluster must never exist.

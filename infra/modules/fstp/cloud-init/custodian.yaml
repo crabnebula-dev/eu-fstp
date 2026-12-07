@@ -6,6 +6,12 @@
 # file only hardens the host. The fstp-keyd binary and its pairing stay
 # with the operator (infra/README.md, ADR-028).
 
+# One account per person (var.admins), each with their own key and sudo.
+# Root cannot log in over SSH, and no account has a password.
+users: ${jsonencode(admin_users)}
+disable_root: true
+ssh_pwauth: false
+
 package_update: true
 package_upgrade: true
 
@@ -32,7 +38,7 @@ write_files:
     content: |
       PasswordAuthentication no
       KbdInteractiveAuthentication no
-      PermitRootLogin prohibit-password
+      PermitRootLogin no
 
 runcmd:
   - set -eu

@@ -1,3 +1,6 @@
+# One fstp deployment. The descriptions of the inputs are in
+# modules/fstp/variables.tf.
+
 module "fstp" {
   source = "./modules/fstp"
 
@@ -9,7 +12,7 @@ module "fstp" {
   custodian          = var.custodian
   firewall_name      = var.firewall_name
   ssh_source_ips     = var.ssh_source_ips
-  ssh_key_names      = var.ssh_key_names
+  admins             = var.admins
   backup_bucket      = var.backup_bucket
   backup_cold_bucket = var.backup_cold_bucket
 }

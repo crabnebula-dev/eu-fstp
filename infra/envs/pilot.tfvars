@@ -1,3 +1,5 @@
+# The CrabNebula pilot, live since 2026-12-02. Not secret.
+
 stage          = "pilot"
 domain         = "fstp.crabnebula.dev"
 sender_domain  = "crabnebula.dev"
@@ -21,3 +23,8 @@ s3_endpoint        = "nbg1.your-objectstorage.com"
 s3_region          = "nbg1"
 backup_bucket      = "cn-fstp-postgres-backup"
 backup_cold_bucket = "cn-fstp-postgres-backup-cold"
+
+admins = {
+  david = "david"
+  ben   = "bk@bk-manjarotemp"
+}
