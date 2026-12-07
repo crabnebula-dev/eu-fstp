@@ -11,7 +11,11 @@ const NAME: &str = "fstp-v0.1.0-x86_64-linux.tar.gz";
 fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(data);
     let first = fstp_admin::sums::parse(&text, NAME);
-    assert_eq!(first, fstp_admin::sums::parse(&text, NAME), "not deterministic");
+    assert_eq!(
+        first,
+        fstp_admin::sums::parse(&text, NAME),
+        "not deterministic"
+    );
     if let Some(d) = first {
         let hex = d.hex();
         assert!(
