@@ -102,22 +102,24 @@ failure switches back to the previous release.
 
 ## Install on a host
 
-On a host without `fstp-admin`, run as root:
+On a host without `fstp-admin`, run from an account with sudo:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/crabnebula-dev/eu-fstp/refs/heads/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/crabnebula-dev/eu-fstp/refs/heads/main/install.sh | sudo sh
 ```
 
 `install.sh` installs the most recently published release, or a
-named one with `| sh -s v0.2.0-pilot.3`. It downloads the tarball and
+named one with `| sudo sh -s v0.2.0-pilot.3`. It downloads the tarball and
 `SHA256SUMS`, checks the tarball, and runs the release's own
 `fstp-admin upgrade` on it. It runs only once it has arrived in full; to
-read it first, download it and run `sh install.sh`. It also works for
+read it first, download it and run `sudo sh install.sh`. It also works for
 later upgrades and on the second custodian's machine.
 
 It finds releases by the repository id `1432522352`, since a renamed or
 deleted repository's name can pass to someone else. For a fork, run it
-with `FSTP_REPOSITORY_ID=<id> sh` or `FSTP_REPOSITORY=<owner>/<name> sh`.
+with `sudo FSTP_REPOSITORY_ID=<id> sh` or
+`sudo FSTP_REPOSITORY=<owner>/<name> sh`. Set them after `sudo`, which
+drops the caller's environment.
 `FSTP_GITHUB_API` and `FSTP_GITHUB` replace `https://api.github.com`
 and `https://github.com`, for a mirror or a test; they are trusted as
 given.

@@ -1,18 +1,20 @@
 #!/bin/sh
-# Install the most recent FSTP release on this host, as root:
+# Install the most recent FSTP release on this host, from an account
+# with sudo:
 #
-#   curl -fsSL https://raw.githubusercontent.com/crabnebula-dev/eu-fstp/refs/heads/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/crabnebula-dev/eu-fstp/refs/heads/main/install.sh | sudo sh
 #
 # or a named release:
 #
-#   curl -fsSL .../install.sh | sh -s v0.2.0-pilot.3
+#   curl -fsSL .../install.sh | sudo sh -s v0.2.0-pilot.3
 #
 # It downloads the tarball and SHA256SUMS, checks the tarball, and runs
 # the release's own `fstp-admin upgrade` on it (docs/guide/upgrades.md).
 #
 # Releases come from the repository with the id 1432522352, since a
 # renamed or deleted repository's name can pass to someone else. For a
-# fork, set FSTP_REPOSITORY_ID=<id>, or FSTP_REPOSITORY=<owner>/<name>.
+# fork, set FSTP_REPOSITORY_ID=<id>, or FSTP_REPOSITORY=<owner>/<name>,
+# after sudo, since sudo drops the caller's environment.
 # FSTP_GITHUB_API and FSTP_GITHUB replace https://api.github.com and
 # https://github.com, and are trusted as given.
 #
