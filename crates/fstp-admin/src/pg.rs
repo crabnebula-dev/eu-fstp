@@ -654,31 +654,39 @@ fn ledger_values(c: Cluster, v: u32, sql: &str) -> Result<(String, usize), PgFai
 }
 
 /// Runs the migration files that `fstp_migrate.schema_migrations` does not
-/// list, each in a session of its own as `migrator`, and records each in
-/// that table, as `fstp_migrate`'s runner does (ADR-028 "Migrations",
-/// lead reading of 2026-11-22). Versions that ran before the set's ledger
-/// migration created the table are recorded once it exists. A recorded
-/// version whose file changed is refused. Returns how many ran.
+/// list, as `migrator`, and records each in that table, as `fstp_migrate`'s
+/// runner does (ADR-028 "Migrations"). A recorded version whose file
+/// changed is refused. Returns how many ran.
 ///
-/// ADR-028 "Releases and upgrades": each file runs in one
-/// transaction together with its ledger row once the ledger exists, so a
-/// failed migration changes nothing. A database whose ledger lists a
-/// version this release does not ship is newer than the release, and is
-/// refused before anything runs ([`newer_than_release`]).
+/// Each file commits together with its ledger row, so a failed migration
+/// changes nothing. A new database has no ledger until the set's ledger
+/// migration runs, so it takes the whole set in one transaction. A
+/// database whose ledger lists a version this release does not ship is
+/// newer than the release, and is refused before anything runs
+/// ([`newer_than_release`]).
 ///
 /// # Errors
 ///
-/// [`PgFail::Migration`] naming the version that failed or changed, or
-/// [`PgFail::Newer`].
+/// [`PgFail::Migration`] naming the version that failed or changed (the
+/// first of the set on a new database), or [`PgFail::Newer`].
 pub fn migrate(layout: &Layout, c: Cluster, db: &str, migrator: &str) -> Result<u32, PgFail> {
     let files = migration_files(&layout.migrations(c))?;
     let recorded = applied(layout, c, db)?;
     if let Some(v) = newer_than_release(&files, &recorded) {
         return Err(PgFail::Newer(c.name(), v));
     }
-    let mut ran = 0u32;
-    let mut unrecorded: Vec<(u32, String, String, usize)> = Vec::new();
-    let mut has_table = !recorded.is_empty();
+    let commit = |v: u32, body: &str| {
+        psql(
+            layout,
+            c,
+            db,
+            &format!("BEGIN;\nSET LOCAL ROLE \"{migrator}\";\n{body}COMMIT;\n"),
+            "a migration",
+        )
+        .map(drop)
+        .map_err(|_| PgFail::Migration(c.name(), v))
+    };
+    let (mut ran, mut set, mut rows) = (0u32, String::new(), String::new());
     for (v, path) in &files {
         let sql = std::fs::read_to_string(path)?;
         let (sum, count) = ledger_values(c, *v, &sql)?;
@@ -692,57 +700,23 @@ pub fn migrate(layout: &Layout, c: Cluster, db: &str, migrator: &str) -> Result<
             .file_stem()
             .and_then(|s| s.to_str())
             .and_then(|s| s.split_once('_'))
-            .map(|(_, n)| n.to_owned())
-            .unwrap_or_default();
-        unrecorded.push((*v, name, sum, count));
-        // With the ledger in place, the file and its row commit together.
-        let rows = if has_table {
-            ledger_rows(&mut unrecorded)
-        } else {
-            String::new()
-        };
-        psql(
-            layout,
-            c,
-            db,
-            &format!("BEGIN;\nSET LOCAL ROLE \"{migrator}\";\n{sql}\n;\n{rows}COMMIT;\n"),
-            "a migration",
-        )
-        .map_err(|_| PgFail::Migration(c.name(), *v))?;
-        ran = ran.saturating_add(1);
-        if !has_table {
-            has_table = psql(
-                layout,
-                c,
-                db,
-                "SELECT to_regclass('fstp_migrate.schema_migrations') IS NOT NULL;",
-                "the migration ledger",
-            )? == "t";
-            if has_table {
-                let rows = ledger_rows(&mut unrecorded);
-                psql(
-                    layout,
-                    c,
-                    db,
-                    &format!("BEGIN;\nSET LOCAL ROLE \"{migrator}\";\n{rows}COMMIT;\n"),
-                    "the migration ledger",
-                )?;
-            }
-        }
-    }
-    Ok(ran)
-}
-
-/// The ledger rows of `unrecorded`, which it empties.
-fn ledger_rows(unrecorded: &mut Vec<(u32, String, String, usize)>) -> String {
-    let mut sql = String::new();
-    for (v, name, sum, count) in unrecorded.drain(..) {
-        sql.push_str(&format!(
+            .map_or("", |(_, n)| n);
+        let row = format!(
             "INSERT INTO fstp_migrate.schema_migrations (version, name, checksum, statement_count) \
              VALUES ({v}, '{name}', '\\x{sum}'::bytea, {count}) ON CONFLICT (version) DO NOTHING;\n"
-        ));
+        );
+        if recorded.is_empty() {
+            set.push_str(&format!("{sql}\n;\n"));
+            rows.push_str(&row);
+        } else {
+            commit(*v, &format!("{sql}\n;\n{row}"))?;
+        }
+        ran = ran.saturating_add(1);
     }
-    sql
+    if !set.is_empty() {
+        commit(1, &format!("{set}{rows}"))?;
+    }
+    Ok(ran)
 }
 
 /// The first version the ledger `recorded` lists that the release's
