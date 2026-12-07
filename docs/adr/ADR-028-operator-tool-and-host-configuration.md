@@ -314,7 +314,7 @@ Added after the code, 2026-11-24 (ADR-012 record of lane m10/backup-followups, p
 
 ## Releases and upgrades, 2026-12-02
 
-How it works: CI builds and publishes each release, and an admin installs it. A tagged commit of `main` that passed `ci` becomes a GitHub pre-release with a tarball, an SBOM and `SHA256SUMS`. Its description gives the exact commands, with the version filled in. The admin downloads the tarball and `SHA256SUMS` on the host and runs `fstp-admin upgrade <tarball> --sums SHA256SUMS` when a short outage suits, since an upgrade restarts every service. It checks the tarball, takes a backup, switches to it, runs its setup and checks health, and goes back to the previous release when that is safe. Neither CI nor `fstp-admin` connects to the other: CI holds no host secret, and the host makes no request to GitHub. The operator guide is `docs/guide/upgrades.md`.
+CI builds and publishes each release, and an admin installs it. A tagged commit of `main` that passed `ci` becomes a GitHub pre-release with a tarball, an SBOM and `SHA256SUMS`. Its description gives the exact commands, with the version filled in. The admin downloads the tarball and `SHA256SUMS` on the host and runs `fstp-admin upgrade <tarball> --sums SHA256SUMS` when a short outage suits, since an upgrade restarts every service. It checks the tarball, takes a backup, switches to it, runs its setup and checks health, and goes back to the previous release when that is safe. Neither CI nor `fstp-admin` connects to the other: CI holds no host secret, and the host makes no request to GitHub. The operator guide is `docs/guide/upgrades.md`.
 
 | Topic | Reading | Basis |
 | --- | --- | --- |
