@@ -1,0 +1,150 @@
+# Upgrading a host
+
+CI builds and publishes each release. An admin downloads it onto the host
+and installs it when a short outage suits, since an upgrade restarts
+every service. Nothing installs on its own, CI never connects to a host,
+and the host never asks GitHub for anything.
+
+## How a release is made
+
+1. A change lands on `main` and its `ci` run passes.
+2. A maintainer tags that commit, for example `v0.2.0-pilot.3`, and pushes
+   the tag.
+3. The `release` workflow (`.github/workflows/release.yml`) checks that
+   the tagged commit is on `main` and passed `ci`. It then builds the
+   tarball `fstp-<version>-x86_64-linux.tar.gz`, the CycloneDX SBOM and
+   `SHA256SUMS` in a job with a read-only token. A second job, which
+   builds nothing, checks those files against `SHA256SUMS` and publishes
+   them as a GitHub pre-release. The release stays a draft until every
+   file is uploaded. Its description gives the commands below with the
+   version and the download links filled in.
+
+A manual run of `release` builds the same files from any ref without
+publishing them. Use it to check that a commit packs.
+
+## How to upgrade a host
+
+Open the release page and copy the commands from its description. On the
+host, in an empty directory, they look like this:
+
+```sh
+curl -fLO https://github.com/crabnebula-dev/eu-fstp/releases/download/v0.2.0-pilot.3/fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz
+curl -fLO https://github.com/crabnebula-dev/eu-fstp/releases/download/v0.2.0-pilot.3/SHA256SUMS
+sudo fstp-admin upgrade fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz --sums SHA256SUMS
+```
+
+`--sums` reads the line of `SHA256SUMS` that names the tarball, so keep
+the published file name. `--sha256 <hex>` takes the digest written out.
+Any version installs, older or newer.
+
+Before anything stops, `fstp-admin` checks the tarball and refuses one
+with a link, a special file, or a missing binary or share directory. It
+also refuses a binary or share path that is a plain file instead of a
+link. Then it:
+
+1. takes `fstp-admin backup` when the configuration has a `backup`
+   section, since migrations only run forward;
+2. pauses the `fstp-admin-*` timers, which run the linked binary;
+3. stops the services and points `/opt/fstp/current` at the new release;
+4. runs the new release's `fstp-admin setup`, which applies new
+   migrations and starts everything;
+5. runs `fstp-admin status`, and starts the timers again.
+
+`fstp-admin status` shows the live release.
+
+Each migration commits together with its ledger row, or changes nothing.
+A release refuses a database whose ledger lists a migration it does not
+ship, so its code never opens a newer database.
+
+If the switch or setup fails, or the host was healthy before and is not
+after:
+
+- When the new release ships no new migration, the host switches back to
+  the previous release by itself and runs that release's setup.
+- When it ships new migrations, it stays on the new release, since its
+  migrations may have run. Fix forward with a newer release, or go back
+  to the time the services stopped, which it prints:
+
+  ```sh
+  fstp-admin restore --to 2026-12-02T19:21:05Z
+  fstp-admin rollback v0.2.0-pilot.2
+  ```
+
+`/var/lib/fstp/admin/upgrades.log` keeps one line per step, with that
+time. If switching back fails too, it says the services may be stopped
+and names the `fstp-admin rollback` to run.
+
+An upgrade that is killed half way, for example by a power cut, leaves
+`/opt/fstp/upgrade-from`. Run the same `fstp-admin upgrade` again: it
+still switches back to the release it started from if setup fails, and
+it clears what the killed run left.
+
+## Other commands
+
+```text
+fstp-admin releases                            the installed releases; the live one is marked
+fstp-admin rollback <version>                  switch back to an installed release, no backup
+```
+
+The host keeps the five most recently installed releases, and always
+the live and the previous one, under `/opt/fstp/releases/<version>/`.
+The binaries in `/usr/local/bin` and `/usr/share/fstp` are links into
+`/opt/fstp/current`.
+
+## The second custodian
+
+The custodian's machine has no configuration file and one unit,
+`fstp-keyd-custodian`. Upgrade it after the main host with the same
+commands from the release description.
+
+There, "setup" restarts the unit and "status" checks that it runs. A
+failure switches back to the previous release.
+
+## Install on a host
+
+On a host without `fstp-admin`, run as root:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/crabnebula-dev/eu-fstp/refs/heads/main/install.sh | sh
+```
+
+`install.sh` installs the most recently published release, or a
+named one with `| sh -s v0.2.0-pilot.3`. It downloads the tarball and
+`SHA256SUMS`, checks the tarball, and runs the release's own
+`fstp-admin upgrade` on it. It runs only once it has arrived in full; to
+read it first, download it and run `sh install.sh`. It also works for
+later upgrades and on the second custodian's machine.
+
+It finds releases by the repository id `1432522352`, since a renamed or
+deleted repository's name can pass to someone else. For a fork, run it
+with `FSTP_REPOSITORY_ID=<id> sh` or `FSTP_REPOSITORY=<owner>/<name> sh`.
+
+The release description gives the same steps by hand:
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS
+tar -xzf fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz fstp-v0.2.0-pilot.3/bin/fstp-admin
+sudo ./fstp-v0.2.0-pilot.3/bin/fstp-admin upgrade fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz --sums SHA256SUMS
+```
+
+If the host already has FSTP binaries or `/usr/share/fstp` as plain
+files, the install refuses to start and changes nothing. Move them aside,
+then run it again.
+
+## What to protect
+
+`SHA256SUMS` comes from the same release as the tarball. It proves the
+download is whole, not who made it. Anyone who can publish a release, or
+change `install.sh` on `main`, can offer an upgrade, and an admin who
+installs it runs that code as root.
+Check that the release page is the one you expect before you download.
+
+Keep these settings on the repository:
+
+- a tag ruleset on `v*` that only maintainers may create, update or
+  delete;
+- branch protection on `main` that requires `ci` and a review;
+- the workflow token's default permission set to read, so only
+  `release.yml` asks for write;
+- immutable releases turned on, so a published release's files cannot be
+  replaced.

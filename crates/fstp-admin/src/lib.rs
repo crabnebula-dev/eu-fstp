@@ -20,6 +20,10 @@
 //! fstp-admin admins                   list the tenant admins' accounts
 //! fstp-admin erase-identity <account>   erase an identity in the vault
 //! fstp-admin route add <file> | remove <cell> | list
+//! fstp-admin upgrade <tarball> --sums <SHA256SUMS>   back up and switch to a downloaded release
+//! fstp-admin upgrade <tarball> --sha256 <hex>        the same, with the tarball's SHA-256
+//! fstp-admin rollback <version>         switch back to an installed release
+//! fstp-admin releases                   the installed releases
 //! ```
 //!
 //! `--config <path>` or `FSTP_ADMIN_CONFIG` names another configuration
@@ -44,7 +48,9 @@ pub mod setup;
 pub mod stack;
 pub mod state;
 pub mod status;
+pub mod sums;
 pub mod svc;
+pub mod upgrade;
 pub mod witness;
 
 use std::path::{Path, PathBuf};
@@ -79,6 +85,10 @@ pub fn usage() {
         "  admins                     list the tenant admins' account ids (stops the cell briefly)",
         "  erase-identity <account>   erase one person's identity in the vault",
         "  route add <file> | route remove <cell id> | route list",
+        "  upgrade <tarball> --sums <SHA256SUMS>   back up and switch to a release you downloaded",
+        "  upgrade <tarball> --sha256 <hex>        the same, with the tarball's SHA-256",
+        "  rollback <version>         switch back to an installed release",
+        "  releases                   list the installed releases",
         "",
         "The configuration file is /etc/fstp/fstp.json unless --config or FSTP_ADMIN_CONFIG names another.",
     ] {
@@ -143,8 +153,33 @@ fn after(l: &Layout, op: fn(&Layout) -> Result<(), Fail>) -> Result<u8, Fail> {
     r.map(|()| OK)
 }
 
+/// Runs `op` on `tarball` and the SHA-256 that `option` and `value`
+/// give for it. Returns the exit code.
+fn upgrade_with(
+    tarball: &str,
+    option: &str,
+    value: &str,
+    op: impl FnOnce(&Path, upgrade::Digest) -> u8,
+) -> Result<u8, Fail> {
+    let check = sums::Check::of(option, value).ok_or(Fail::Usage)?;
+    let tarball = Path::new(tarball);
+    Ok(match sums::digest(tarball, check) {
+        Ok(d) => op(tarball, d),
+        Err(code) => code,
+    })
+}
+
 fn dispatch(config_path: &Path, args: &[String]) -> Result<u8, Fail> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    // A second custodian's machine has no configuration file.
+    if words.first() == Some(&"upgrade") && upgrade::Custodian::here(config_path) {
+        return match words.as_slice() {
+            ["upgrade", tarball, option, value] => {
+                upgrade_with(tarball, option, value, upgrade::upgrade_custodian)
+            }
+            _ => Err(Fail::Usage),
+        };
+    }
     if words.first() == Some(&"setup") && !config_path.exists() {
         ask_config(config_path)?;
     }
@@ -236,6 +271,14 @@ fn dispatch(config_path: &Path, args: &[String]) -> Result<u8, Fail> {
             })]);
             Ok(OK)
         }
+        ["upgrade", tarball, option, value] => {
+            let l = need()?;
+            upgrade_with(tarball, option, value, |t, d| {
+                upgrade::upgrade_file(config_path, &l, t, d)
+            })
+        }
+        ["rollback", version] => Ok(upgrade::run_rollback(config_path, &need()?, version)),
+        ["releases"] => Ok(upgrade::run_releases(&need()?)),
         _ => Err(Fail::Usage),
     }
 }

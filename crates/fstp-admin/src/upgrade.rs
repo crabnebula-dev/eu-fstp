@@ -1,0 +1,2442 @@
+//! `fstp-admin upgrade`, `rollback` and `releases`: switch a running
+//! host to a release tarball, or back to an installed release.
+//!
+//! A release tarball holds one directory `fstp-<version>/` with `bin/`,
+//! `share/fstp/` and `VERSION`. The host keeps:
+//!
+//! ```text
+//! /opt/fstp/releases/<version>/   one unpacked tarball
+//! /opt/fstp/current               a link to the live release
+//! <paths.bin>/fstp-*              links into /opt/fstp/current/bin
+//! <paths.share>                   a link to /opt/fstp/current/share/fstp
+//! ```
+//!
+//! [`upgrade`] copies the tarball while hashing it, so the bytes checked
+//! are the bytes unpacked, and refuses anything that is not a release
+//! ([`check_tree`]). It backs up, pauses the `fstp-admin-*` timers, stops
+//! the services, switches the links, and runs the new release's own
+//! `fstp-admin setup` and `status` as child processes ([`Host`]).
+//!
+//! When setup fails, or a healthy host turns unhealthy, a release that
+//! ships no new migration switches back by itself. One that does stays
+//! live, since old code must not open a migrated database, and the admin
+//! gets the `restore --to` time and the `rollback` command.
+
+use std::cmp::Ordering;
+use std::fs::{self, File};
+use std::io::{Read as _, Write as _};
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _, symlink};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::config::Services;
+use crate::fail::{FAILED, OK, USAGE};
+use crate::layout::Layout;
+use crate::say::{Part, err, out};
+
+/// The binaries a release must hold, the ones `fstp-admin` drives.
+pub const BINARIES: [&str; 9] = [
+    "fstp-admin",
+    "fstp-cell",
+    "fstp-vault",
+    "fstp-witness",
+    "fstp-edge",
+    "fstp-control",
+    "fstp-pgagent",
+    "fstp-backup",
+    "fstp-keyd",
+];
+
+/// The directories under `share/fstp` a release must hold: the migration
+/// sets `fstp-admin` applies and the web assets the cell and the vault
+/// load.
+pub const SHARE_DIRS: [&str; 5] = [
+    "migrations/app",
+    "migrations/vault",
+    "web/auth",
+    "web/vault",
+    "web/app",
+];
+
+/// The largest tarball accepted. A pilot tarball is about 30 MB.
+pub const MAX_TARBALL: u64 = 1 << 30;
+
+/// The most files and directories a release may hold.
+pub const MAX_ENTRIES: usize = 20_000;
+
+/// The deepest directory a release may hold.
+const MAX_DEPTH: usize = 16;
+
+/// Releases kept on the host, besides the live and the previous one.
+pub const KEEP: usize = 5;
+
+/// Where the releases live.
+pub const ROOT: &str = "/opt/fstp";
+
+/// The tar program.
+pub const TAR: &str = "/usr/bin/tar";
+
+/// A release version: `v<major>.<minor>.<patch>` with an optional
+/// `-<pre-release>` of letters, digits and dots, at most 64 bytes. It is
+/// the directory name under `releases/`, so it never holds a slash.
+///
+/// Versions order as Semantic Versioning 2.0.0 orders them: by the three
+/// numbers, then a pre-release below its release, then the pre-release
+/// identifiers one by one. Two spellings of one precedence, such as
+/// `v1.0.0` and `v01.0.0`, order by their text, so the order agrees with
+/// equality.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Version(String);
+
+impl Ord for Version {
+    fn cmp(&self, other: &Version) -> Ordering {
+        self.precedence(other).then_with(|| self.0.cmp(&other.0))
+    }
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Version) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Version {
+    /// The Semantic Versioning precedence of `self` against `other`.
+    fn precedence(&self, other: &Version) -> Ordering {
+        fn split(v: &Version) -> ([u64; 3], Option<&str>) {
+            let rest = v.0.strip_prefix('v').unwrap_or(&v.0);
+            let (core, pre) = match rest.split_once('-') {
+                Some((c, p)) => (c, Some(p)),
+                None => (rest, None),
+            };
+            let mut n = [0u64; 3];
+            for (slot, part) in n.iter_mut().zip(core.split('.')) {
+                *slot = part.parse().unwrap_or(0);
+            }
+            (n, pre)
+        }
+        fn ident(a: &str, b: &str) -> Ordering {
+            let num = |s: &str| {
+                (!s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
+                    .then(|| s.trim_start_matches('0').to_owned())
+            };
+            match (num(a), num(b)) {
+                // Digits only: by value, as numbers of any length.
+                (Some(x), Some(y)) => x.len().cmp(&y.len()).then_with(|| x.cmp(&y)),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => a.cmp(b),
+            }
+        }
+        let (an, ap) = split(self);
+        let (bn, bp) = split(other);
+        an.cmp(&bn).then_with(|| match (ap, bp) {
+            (None, None) => Ordering::Equal,
+            (None, Some(_)) => Ordering::Greater,
+            (Some(_), None) => Ordering::Less,
+            (Some(a), Some(b)) => {
+                let mut x = a.split('.');
+                let mut y = b.split('.');
+                loop {
+                    match (x.next(), y.next()) {
+                        (None, None) => return Ordering::Equal,
+                        (None, Some(_)) => return Ordering::Less,
+                        (Some(_), None) => return Ordering::Greater,
+                        (Some(i), Some(j)) => match ident(i, j) {
+                            Ordering::Equal => {}
+                            o => return o,
+                        },
+                    }
+                }
+            }
+        })
+    }
+
+    /// Parses a version, or `None`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Version> {
+        if s.len() > 64 {
+            return None;
+        }
+        let rest = s.strip_prefix('v')?;
+        let (core, pre) = match rest.split_once('-') {
+            Some((c, p)) => (c, Some(p)),
+            None => (rest, None),
+        };
+        let numbers_ok = core.split('.').count() == 3
+            && core
+                .split('.')
+                .all(|n| !n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit()));
+        let pre_ok = pre.is_none_or(|p| {
+            !p.is_empty()
+                && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
+                && !p.split('.').any(str::is_empty)
+        });
+        (numbers_ok && pre_ok).then(|| Version(s.to_owned()))
+    }
+
+    /// The version as written.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A SHA-256 digest, written as 64 lowercase hex digits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Digest(pub [u8; 32]);
+
+impl Digest {
+    /// Parses 64 lowercase hex digits, or `None`.
+    #[must_use]
+    pub fn parse(hex: &str) -> Option<Digest> {
+        if hex.len() != 64 {
+            return None;
+        }
+        let mut d = [0u8; 32];
+        for (byte, pair) in d.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
+            let [hi, lo] = pair else { return None };
+            *byte = (nibble(*hi)? << 4) | nibble(*lo)?;
+        }
+        Some(Digest(d))
+    }
+
+    /// The digest as 64 lowercase hex digits.
+    #[must_use]
+    pub fn hex(&self) -> String {
+        use std::fmt::Write as _;
+        self.0.iter().fold(String::with_capacity(64), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+    }
+}
+
+fn nibble(c: u8) -> Option<u8> {
+    match c {
+        b'0'..=b'9' => Some(c.wrapping_sub(b'0')),
+        b'a'..=b'f' => Some(c.wrapping_sub(b'a').wrapping_add(10)),
+        _ => None,
+    }
+}
+
+/// The places `upgrade` works in.
+#[derive(Clone, Debug)]
+pub struct Places {
+    /// `/opt/fstp`: `releases/`, `current`, `incoming/` and the lock.
+    pub root: PathBuf,
+    /// Where the binary links go, `paths.bin`.
+    pub bin: PathBuf,
+    /// The share link, `paths.share`.
+    pub share: PathBuf,
+    /// The upgrade log, one line per step.
+    pub log: PathBuf,
+    /// The tar program.
+    pub tar: PathBuf,
+    /// Whether to make every unpacked file root's. Off in tests only.
+    pub own_as_root: bool,
+}
+
+impl Places {
+    /// The places of a host.
+    #[must_use]
+    pub fn of(layout: &Layout) -> Places {
+        Places {
+            root: PathBuf::from(ROOT),
+            bin: layout.cfg.paths.bin.clone(),
+            share: layout.cfg.paths.share.clone(),
+            log: layout.admin_dir().join("upgrades.log"),
+            tar: PathBuf::from(TAR),
+            own_as_root: true,
+        }
+    }
+
+    /// The releases directory.
+    #[must_use]
+    pub fn releases(&self) -> PathBuf {
+        self.root.join("releases")
+    }
+
+    /// The directory of release `v`.
+    #[must_use]
+    pub fn release(&self, v: &Version) -> PathBuf {
+        self.releases().join(v.as_str())
+    }
+
+    /// The link to the live release.
+    #[must_use]
+    pub fn current(&self) -> PathBuf {
+        self.root.join("current")
+    }
+
+    /// The root-only directory a tarball is copied into.
+    #[must_use]
+    pub fn incoming(&self) -> PathBuf {
+        self.root.join("incoming")
+    }
+
+    /// The `fstp-admin` link.
+    #[must_use]
+    pub fn admin(&self) -> PathBuf {
+        self.bin.join("fstp-admin")
+    }
+}
+
+/// Why `upgrade` or `rollback` refused before it changed anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Not run as root.
+    NotRoot,
+    /// The host runs its services directly, not under systemd.
+    NotSystemd,
+    /// Another upgrade or rollback runs.
+    Busy,
+    /// The tarball does not match its SHA-256.
+    Digest,
+    /// The tarball is larger than [`MAX_TARBALL`].
+    TooLarge,
+    /// The tarball is not a release: why.
+    Tarball(&'static str),
+    /// Another build of this version is already installed.
+    OtherBuild(Version),
+    /// The release is not installed here.
+    NotInstalled(Version),
+    /// The release is already live.
+    AlreadyLive(Version),
+    /// A binary, share or `current` path that must be a link is a file or
+    /// a directory, so the switch could not finish.
+    NotLink(PathBuf),
+}
+
+/// Why `upgrade` or `rollback` failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpgradeFail {
+    /// Refused before anything changed.
+    Refused(Refusal),
+    /// A file or directory could not be read or written: which.
+    Io(&'static str),
+    /// `fstp-admin backup` failed, so nothing was switched: its status.
+    Backup(Option<i32>),
+    /// Setup or the health check of the new release failed and the host
+    /// switched back.
+    RolledBack {
+        /// The release that failed.
+        failed: Version,
+        /// The release the host runs again.
+        to: Version,
+        /// When the upgrade started, for `fstp-admin restore --to`.
+        restore_point: String,
+        /// The exit status of the previous release's setup.
+        setup: Option<i32>,
+    },
+    /// The new release failed and there is no earlier release to go back
+    /// to.
+    NoRollback {
+        /// The release that failed.
+        failed: Version,
+        /// When the upgrade started.
+        restore_point: String,
+    },
+    /// `fstp-admin setup` of a rolled-back-to release failed: its status.
+    Setup(Option<i32>),
+    /// The new release failed, and switching back to the previous one
+    /// failed too: the services may be stopped.
+    BackFailed {
+        /// The release that failed.
+        failed: Version,
+        /// The release the host tried to go back to.
+        to: Version,
+        /// When the services stopped.
+        restore_point: String,
+    },
+    /// The new release ships new migrations and failed: the host stays on
+    /// it, since its migrations may have run.
+    MigratedStays {
+        /// The release that failed and stays live.
+        failed: Version,
+        /// The release before it.
+        previous: Version,
+        /// When the services stopped, for `fstp-admin restore --to`.
+        restore_point: String,
+    },
+}
+
+impl From<Refusal> for UpgradeFail {
+    fn from(r: Refusal) -> UpgradeFail {
+        UpgradeFail::Refused(r)
+    }
+}
+
+impl UpgradeFail {
+    /// The exit code: [`USAGE`] for a refusal that is the caller's to
+    /// fix, [`FAILED`] for the rest.
+    #[must_use]
+    pub fn code(&self) -> u8 {
+        match self {
+            UpgradeFail::Refused(Refusal::Busy) => FAILED,
+            UpgradeFail::Refused(_) => USAGE,
+            _ => FAILED,
+        }
+    }
+}
+
+fn report_refusal(r: &Refusal) {
+    let nothing = "Nothing was changed.";
+    match r {
+        Refusal::NotRoot => err(&[Part::T("Run this as root, for example with sudo.")]),
+        Refusal::NotSystemd => err(&[Part::T(
+            "upgrade is for a host whose services run under systemd.",
+        )]),
+        Refusal::Busy => err(&[Part::T(
+            "Another upgrade or rollback is running. Wait for it, then try again.",
+        )]),
+        Refusal::Digest => err(&[Part::T(
+            "The tarball does not match its SHA-256. Nothing was changed. Fetch it again from the release.",
+        )]),
+        Refusal::TooLarge => err(&[
+            Part::T("The tarball is larger than 1 GiB. "),
+            Part::T(nothing),
+        ]),
+        Refusal::Tarball(why) => err(&[
+            Part::T("The tarball is not a release: it "),
+            Part::T(why),
+            Part::T(". "),
+            Part::T(nothing),
+        ]),
+        Refusal::OtherBuild(v) => err(&[
+            Part::T("Another build of "),
+            Part::Name(v.as_str()),
+            Part::T(" is already installed. Give the new build a new version. "),
+            Part::T(nothing),
+        ]),
+        Refusal::NotInstalled(v) => err(&[
+            Part::T("Release "),
+            Part::Name(v.as_str()),
+            Part::T(" is not installed here. fstp-admin releases lists them."),
+        ]),
+        Refusal::AlreadyLive(v) => err(&[
+            Part::T("Release "),
+            Part::Name(v.as_str()),
+            Part::T(" is already live."),
+        ]),
+        Refusal::NotLink(p) => err(&[
+            Part::P(p),
+            Part::T(
+                " is a file or a directory, not a link into /opt/fstp/current. Move it aside, then run this again. ",
+            ),
+            Part::T(nothing),
+        ]),
+    }
+}
+
+/// Tells the operator what failed and what to do.
+pub fn report(f: &UpgradeFail) {
+    match f {
+        UpgradeFail::Refused(r) => report_refusal(r),
+        UpgradeFail::Io(what) => {
+            err(&[
+                Part::T("Could not read or write "),
+                Part::T(what),
+                Part::T(
+                    ". Check the disk and the permissions. The upgrade log is under the state directory: admin/upgrades.log.",
+                ),
+            ]);
+        }
+        UpgradeFail::Backup(code) => {
+            let then =
+                ", so nothing was switched. Fix the backup first: fstp-admin status shows it.";
+            match code {
+                Some(c) => err(&[
+                    Part::T("fstp-admin backup failed with status "),
+                    Part::N(u64::from(c.unsigned_abs())),
+                    Part::T(then),
+                ]),
+                None => err(&[
+                    Part::T("fstp-admin backup did not start or was killed"),
+                    Part::T(then),
+                ]),
+            }
+        }
+        UpgradeFail::RolledBack {
+            failed,
+            to,
+            restore_point,
+            setup,
+        } => {
+            err(&[
+                Part::T("Release "),
+                Part::Name(failed.as_str()),
+                Part::T(" failed. The host switched back to "),
+                Part::Name(to.as_str()),
+                Part::T(if *setup == Some(0) {
+                    ", and its setup passed."
+                } else {
+                    ", but its setup failed too: run fstp-admin status."
+                }),
+            ]);
+            err(&[
+                Part::T(
+                    "If a migration of the failed release ran, the old release may refuse the database. Then run: fstp-admin restore --to ",
+                ),
+                Part::Name(restore_point),
+            ]);
+        }
+        UpgradeFail::NoRollback {
+            failed,
+            restore_point,
+        } => {
+            err(&[
+                Part::T("Release "),
+                Part::Name(failed.as_str()),
+                Part::T(
+                    " failed, and there is no earlier release to switch back to. Run fstp-admin status. The time before the upgrade was ",
+                ),
+                Part::Name(restore_point),
+            ]);
+        }
+        UpgradeFail::BackFailed {
+            failed,
+            to,
+            restore_point,
+        } => {
+            err(&[
+                Part::T("Release "),
+                Part::Name(failed.as_str()),
+                Part::T(" failed, and switching back to "),
+                Part::Name(to.as_str()),
+                Part::T(" failed too, so the services may be stopped. Run: fstp-admin rollback "),
+                Part::Name(to.as_str()),
+            ]);
+            err(&[
+                Part::T("The time before the upgrade was "),
+                Part::Name(restore_point),
+                Part::T(". The upgrade log is admin/upgrades.log."),
+            ]);
+        }
+        UpgradeFail::MigratedStays {
+            failed,
+            previous,
+            restore_point,
+        } => {
+            err(&[
+                Part::T("Release "),
+                Part::Name(failed.as_str()),
+                Part::T(" failed. It ships new migrations, so it stays live: "),
+                Part::Name(previous.as_str()),
+                Part::T(
+                    " must not run on a database that may be newer. fstp-admin status shows what failed.",
+                ),
+            ]);
+            err(&[
+                Part::T(
+                    "Either fix forward with a newer release, or go back with: fstp-admin restore --to ",
+                ),
+                Part::Name(restore_point),
+                Part::T(" and then fstp-admin rollback "),
+                Part::Name(previous.as_str()),
+            ]);
+        }
+        UpgradeFail::Setup(code) => {
+            err(&[
+                Part::T("fstp-admin setup failed with status "),
+                Part::N(code.map_or(0, |c| u64::from(c.unsigned_abs()))),
+                Part::T(". Run fstp-admin status, and see admin/logs/fstp-admin.log."),
+            ]);
+        }
+    }
+}
+
+/// What `upgrade` asks of the host: running a release's `fstp-admin`,
+/// and the time. Tests replace it.
+pub trait Host {
+    /// Runs `admin` with `args` and returns its exit status, or `None`
+    /// when it did not start or died of a signal. With `quiet`, its
+    /// output is dropped.
+    fn admin(&mut self, admin: &Path, args: &[&str], quiet: bool) -> Option<i32>;
+    /// The time in Unix seconds.
+    fn now(&self) -> u64;
+    /// Stops (`false`) or starts (`true`) the timers of `fstp-admin`.
+    fn timers(&mut self, run: bool);
+}
+
+/// The real host: children get the same configuration file.
+#[derive(Debug)]
+pub struct System {
+    /// The configuration file.
+    pub config: PathBuf,
+}
+
+impl Host for System {
+    fn admin(&mut self, admin: &Path, args: &[&str], quiet: bool) -> Option<i32> {
+        let mut cmd = Command::new(admin);
+        cmd.arg("--config").arg(&self.config).args(args);
+        cmd.stdin(Stdio::null());
+        if quiet {
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+        cmd.status().ok().and_then(|s| s.code())
+    }
+
+    fn now(&self) -> u64 {
+        u64::try_from(crate::pki::now()).unwrap_or(0)
+    }
+
+    fn timers(&mut self, run: bool) {
+        // A stopped timer stays loaded while enabled, so the pattern
+        // matches it.
+        let _ = Command::new("systemctl")
+            .arg(if run { "start" } else { "stop" })
+            .arg("fstp-admin-*.timer")
+            .stdin(Stdio::null())
+            .status();
+    }
+}
+
+/// The second custodian's machine: one unit, `fstp-keyd-custodian`, and
+/// no configuration file. Its "setup" restarts the unit and its "status"
+/// asks systemd whether it runs.
+#[derive(Debug)]
+pub struct Custodian;
+
+impl Custodian {
+    /// Whether this machine is a second custodian: its unit is installed
+    /// and there is no configuration file.
+    #[must_use]
+    pub fn here(config: &Path) -> bool {
+        !config.exists()
+            && Path::new("/etc/systemd/system")
+                .join(format!("{}.service", crate::custodian::CUSTODIAN_UNIT))
+                .exists()
+    }
+
+    /// The places of a custodian machine: the default paths.
+    #[must_use]
+    pub fn places() -> Places {
+        Places {
+            root: PathBuf::from(ROOT),
+            bin: PathBuf::from("/usr/local/bin"),
+            share: PathBuf::from("/usr/share/fstp"),
+            log: PathBuf::from(ROOT).join("upgrades.log"),
+            tar: PathBuf::from(TAR),
+            own_as_root: true,
+        }
+    }
+}
+
+impl Host for Custodian {
+    fn admin(&mut self, _admin: &Path, args: &[&str], quiet: bool) -> Option<i32> {
+        let unit = crate::custodian::CUSTODIAN_UNIT;
+        let mut cmd = Command::new("systemctl");
+        match args.first().copied() {
+            Some("stop") => cmd.args(["stop", unit]),
+            Some("setup") => cmd.args(["restart", unit]),
+            Some("status") => cmd.args(["is-active", "--quiet", unit]),
+            _ => return Some(i32::from(USAGE)),
+        };
+        cmd.stdin(Stdio::null());
+        if quiet {
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+        cmd.status().ok().and_then(|s| s.code())
+    }
+
+    fn now(&self) -> u64 {
+        u64::try_from(crate::pki::now()).unwrap_or(0)
+    }
+
+    fn timers(&mut self, _run: bool) {}
+}
+
+/// Upgrades a second custodian's machine to `tarball`. Returns the exit
+/// code.
+#[must_use]
+pub fn upgrade_custodian(tarball: &Path, digest: Digest) -> u8 {
+    if !is_root() {
+        report(&Refusal::NotRoot.into());
+        return USAGE;
+    }
+    let req = Request {
+        tarball: tarball.to_owned(),
+        sha256: digest,
+        backups: false,
+        databases: false,
+    };
+    finish(upgrade(&Custodian::places(), &mut Custodian, &req).map(|_| ()))
+}
+
+/// Whether this process runs as root, as `setup` checks it.
+#[must_use]
+pub fn is_root() -> bool {
+    Command::new("id")
+        .arg("-u")
+        .output()
+        .is_ok_and(|o| o.stdout == b"0\n")
+}
+
+/// Holds the lock of `places` until dropped. A forked child keeps the
+/// lock until it runs its program, so a lock just released can look held
+/// for a moment: it is tried for half a second.
+///
+/// # Errors
+///
+/// [`Refusal::Busy`] when another process holds it.
+pub fn lock(places: &Places) -> Result<File, UpgradeFail> {
+    fs::create_dir_all(&places.root).map_err(|_| UpgradeFail::Io("the releases directory"))?;
+    let f = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(places.root.join(".lock"))
+        .map_err(|_| UpgradeFail::Io("the lock file"))?;
+    for _ in 0..20 {
+        match f.try_lock() {
+            Ok(()) => return Ok(f),
+            Err(fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(fs::TryLockError::Error(_)) => return Err(UpgradeFail::Io("the lock file")),
+        }
+    }
+    Err(Refusal::Busy.into())
+}
+
+fn log(places: &Places, now: u64, line: &str) {
+    if let Some(dir) = places.log.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = File::options()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&places.log)
+    {
+        let _ = writeln!(f, "{} {line}", crate::pitr::format_time(now));
+    }
+}
+
+/// Copies `from` into `places.incoming()` and checks its SHA-256 on the
+/// way, so the bytes checked are the bytes unpacked. Returns the copy.
+///
+/// # Errors
+///
+/// [`Refusal::Digest`], [`Refusal::TooLarge`], or [`UpgradeFail::Io`].
+pub fn ingest(places: &Places, from: &Path, want: Digest) -> Result<PathBuf, UpgradeFail> {
+    let dir = places.incoming();
+    fs::create_dir_all(&dir).map_err(|_| UpgradeFail::Io("the incoming directory"))?;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+        .map_err(|_| UpgradeFail::Io("the incoming directory"))?;
+    let dest = dir.join(format!("upload-{}.tar.gz", std::process::id()));
+    let _ = fs::remove_file(&dest);
+    let mut src = File::open(from).map_err(|_| UpgradeFail::Io("the tarball"))?;
+    if !src
+        .metadata()
+        .map_err(|_| UpgradeFail::Io("the tarball"))?
+        .is_file()
+    {
+        return Err(Refusal::Tarball("is not a regular file").into());
+    }
+    let mut copy = File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&dest)
+        .map_err(|_| UpgradeFail::Io("the incoming copy"))?;
+    let result = copy_hashing(&mut src, &mut copy, want);
+    drop(copy);
+    if result.is_err() {
+        let _ = fs::remove_file(&dest);
+    }
+    result.map(|()| dest)
+}
+
+fn copy_hashing(src: &mut File, dest: &mut File, want: Digest) -> Result<(), UpgradeFail> {
+    let mut h = fstp_crypto::Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    let mut total: u64 = 0;
+    loop {
+        let n = src
+            .read(&mut buf)
+            .map_err(|_| UpgradeFail::Io("the tarball"))?;
+        if n == 0 {
+            break;
+        }
+        total = total.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+        if total > MAX_TARBALL {
+            return Err(Refusal::TooLarge.into());
+        }
+        let chunk = buf.get(..n).unwrap_or_default();
+        h.update(chunk);
+        dest.write_all(chunk)
+            .map_err(|_| UpgradeFail::Io("the incoming copy"))?;
+    }
+    dest.sync_all()
+        .map_err(|_| UpgradeFail::Io("the incoming copy"))?;
+    if fstp_crypto::constant_time_eq(&h.finish(), &want.0) {
+        Ok(())
+    } else {
+        Err(Refusal::Digest.into())
+    }
+}
+
+/// Unpacks `tarball` into a fresh directory under `releases/`, checks it
+/// ([`check_tree`]) and returns its version and top directory.
+///
+/// # Errors
+///
+/// [`Refusal::Tarball`] for anything that is not a release.
+pub fn unpack(places: &Places, tarball: &Path) -> Result<(Version, PathBuf), UpgradeFail> {
+    let releases = places.releases();
+    fs::create_dir_all(&releases).map_err(|_| UpgradeFail::Io("the releases directory"))?;
+    let tmp = releases.join(format!(".unpack-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir(&tmp).map_err(|_| UpgradeFail::Io("the unpack directory"))?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700))
+        .map_err(|_| UpgradeFail::Io("the unpack directory"))?;
+    // A `./` entry sets the mode of the directory tar unpacks into, so
+    // that is never the 0700 directory that keeps other users out.
+    let into = tmp.join("x");
+    fs::create_dir(&into).map_err(|_| UpgradeFail::Io("the unpack directory"))?;
+    let ok = Command::new(&places.tar)
+        .arg("-x")
+        .arg("-z")
+        .arg("--no-same-owner")
+        .arg("--no-same-permissions")
+        .arg("-f")
+        .arg(tarball)
+        .arg("-C")
+        .arg(&into)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    let checked = if ok {
+        check_tree(&into, places.own_as_root)
+    } else {
+        Err(Refusal::Tarball("does not unpack").into())
+    };
+    if checked.is_err() {
+        let _ = fs::remove_dir_all(&tmp);
+    }
+    checked
+}
+
+/// Checks an unpacked tarball in `dir`: one top directory
+/// `fstp-<version>`, only plain files and directories, `VERSION` naming
+/// the version, every binary and every share directory. It sets every
+/// directory to 0755 and every file to 0755 or 0644, so no set-id bit and
+/// no group or other write survives, and with `as_root` makes them
+/// root's.
+///
+/// # Errors
+///
+/// [`Refusal::Tarball`] with the first problem found.
+pub fn check_tree(dir: &Path, as_root: bool) -> Result<(Version, PathBuf), UpgradeFail> {
+    let mut entries = fs::read_dir(dir).map_err(|_| UpgradeFail::Io("the unpack directory"))?;
+    let first = entries
+        .next()
+        .ok_or(Refusal::Tarball("is empty"))?
+        .map_err(|_| UpgradeFail::Io("the unpack directory"))?;
+    if entries.next().is_some() {
+        return Err(Refusal::Tarball("holds more than one top directory").into());
+    }
+    let name = first.file_name();
+    let version = name
+        .to_str()
+        .and_then(|n| n.strip_prefix("fstp-"))
+        .and_then(Version::parse)
+        .ok_or(Refusal::Tarball(
+            "does not hold one directory fstp-<version>",
+        ))?;
+    let top = first.path();
+    let mut count = 0usize;
+    walk(&top, 0, &mut count, as_root)?;
+    let text = read_small(&top.join("VERSION")).ok_or(Refusal::Tarball("lacks VERSION"))?;
+    if text.lines().next() != Some(version.as_str()) {
+        return Err(Refusal::Tarball("has a VERSION that names another version").into());
+    }
+    for b in BINARIES {
+        let m = fs::symlink_metadata(top.join("bin").join(b))
+            .map_err(|_| Refusal::Tarball("lacks a binary"))?;
+        if !m.is_file() || m.mode() & 0o100 == 0 {
+            return Err(Refusal::Tarball("lacks a binary").into());
+        }
+    }
+    for d in SHARE_DIRS {
+        if !top.join("share/fstp").join(d).is_dir() {
+            return Err(Refusal::Tarball("lacks a share directory").into());
+        }
+    }
+    Ok((version, top))
+}
+
+fn walk(path: &Path, depth: usize, count: &mut usize, as_root: bool) -> Result<(), UpgradeFail> {
+    if depth > MAX_DEPTH {
+        return Err(Refusal::Tarball("nests too deep").into());
+    }
+    *count = count.saturating_add(1);
+    if *count > MAX_ENTRIES {
+        return Err(Refusal::Tarball("holds too many files").into());
+    }
+    let m = fs::symlink_metadata(path).map_err(|_| UpgradeFail::Io("an unpacked file"))?;
+    let ft = m.file_type();
+    let mode = if ft.is_symlink() {
+        return Err(Refusal::Tarball("holds a link").into());
+    } else if ft.is_dir() {
+        0o755
+    } else if ft.is_file() {
+        if m.nlink() > 1 {
+            return Err(Refusal::Tarball("holds a hard link").into());
+        }
+        if m.mode() & 0o111 == 0 { 0o644 } else { 0o755 }
+    } else {
+        return Err(Refusal::Tarball("holds a special file").into());
+    };
+    if as_root {
+        std::os::unix::fs::lchown(path, Some(0), Some(0))
+            .map_err(|_| UpgradeFail::Io("an unpacked file"))?;
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+        .map_err(|_| UpgradeFail::Io("an unpacked file"))?;
+    if ft.is_dir() {
+        let children = fs::read_dir(path).map_err(|_| UpgradeFail::Io("an unpacked directory"))?;
+        for c in children {
+            let c = c.map_err(|_| UpgradeFail::Io("an unpacked directory"))?;
+            walk(&c.path(), depth.saturating_add(1), count, as_root)?;
+        }
+    }
+    Ok(())
+}
+
+fn read_small(path: &Path) -> Option<String> {
+    let mut s = String::new();
+    File::open(path)
+        .ok()?
+        .take(4096)
+        .read_to_string(&mut s)
+        .ok()?;
+    Some(s)
+}
+
+/// Moves the checked top directory `top` to `releases/<version>`. When
+/// that release is already installed and its `VERSION` is the same, the
+/// installed one stays. Removes the unpack directory either way.
+///
+/// # Errors
+///
+/// [`Refusal::OtherBuild`] when the installed `VERSION` differs.
+pub fn install(places: &Places, v: &Version, top: &Path) -> Result<(), UpgradeFail> {
+    let dest = places.release(v);
+    let tmp = unpack_dir(top);
+    let result = if dest.exists() {
+        if read_small(&dest.join("VERSION")) == read_small(&top.join("VERSION")) {
+            out(&[
+                Part::T("  skipped  "),
+                Part::Name(v.as_str()),
+                Part::T(" is already unpacked, the same build"),
+            ]);
+            Ok(())
+        } else {
+            Err(Refusal::OtherBuild(v.clone()).into())
+        }
+    } else {
+        fs::rename(top, &dest).map_err(|_| UpgradeFail::Io("the release directory"))
+    };
+    if let Some(t) = tmp {
+        let _ = fs::remove_dir_all(t);
+    }
+    if result.is_ok() {
+        // `installed` and `prune` order releases by this time.
+        if let Ok(f) = File::open(&dest) {
+            let _ = f.set_modified(std::time::SystemTime::now());
+        }
+    }
+    result
+}
+
+/// The `.unpack-<pid>` directory that holds an unpacked top directory.
+fn unpack_dir(top: &Path) -> Option<PathBuf> {
+    top.parent()?.parent().map(Path::to_owned)
+}
+
+/// The live release: the name `current` links to.
+#[must_use]
+pub fn live(places: &Places) -> Option<Version> {
+    let target = fs::read_link(places.current()).ok()?;
+    Version::parse(target.file_name()?.to_str()?)
+}
+
+/// The installed releases, newest install first.
+#[must_use]
+pub fn installed(places: &Places) -> Vec<Version> {
+    let Ok(rd) = fs::read_dir(places.releases()) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(std::time::SystemTime, Version)> = rd
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let v = Version::parse(e.file_name().to_str()?)?;
+            let m = fs::symlink_metadata(e.path()).ok()?;
+            m.is_dir().then_some(())?;
+            Some((m.modified().ok()?, v))
+        })
+        .collect();
+    found.sort_by(|a, b| b.cmp(a));
+    found.into_iter().map(|(_, v)| v).collect()
+}
+
+/// Replaces `path` with a link to `to`, through a temporary link and a
+/// rename, so `path` always names something. A link that already points
+/// there stays.
+fn link(path: &Path, to: &Path) -> Result<(), UpgradeFail> {
+    if let Ok(m) = fs::symlink_metadata(path) {
+        if !m.file_type().is_symlink() {
+            return Err(UpgradeFail::Io("a binary or share path that is not a link"));
+        }
+        if fs::read_link(path).is_ok_and(|t| t == to) {
+            return Ok(());
+        }
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".fstp-new");
+    let tmp = PathBuf::from(tmp);
+    let _ = fs::remove_file(&tmp);
+    symlink(to, &tmp).map_err(|_| UpgradeFail::Io("a link"))?;
+    fs::rename(&tmp, path).map_err(|_| {
+        let _ = fs::remove_file(&tmp);
+        UpgradeFail::Io("a link")
+    })
+}
+
+/// Points `current` at release `v`, and the binary and share links at
+/// `current`.
+///
+/// # Errors
+///
+/// [`Refusal::NotInstalled`] for a missing or incomplete release, or
+/// [`UpgradeFail::Io`].
+pub fn switch(places: &Places, v: &Version) -> Result<(), UpgradeFail> {
+    let target = places.release(v);
+    if !target.join("bin").is_dir() || !target.join("share/fstp").is_dir() {
+        return Err(Refusal::NotInstalled(v.clone()).into());
+    }
+    let current = places.current();
+    link(&current, &target)?;
+    fs::create_dir_all(&places.bin).map_err(|_| UpgradeFail::Io("the binary directory"))?;
+    for b in BINARIES {
+        if target.join("bin").join(b).is_file() {
+            link(&places.bin.join(b), &current.join("bin").join(b))?;
+        }
+    }
+    link(&places.share, &current.join("share/fstp"))
+}
+
+/// Stops the services with the live `fstp-admin`, switches to `v`, and
+/// runs `v`'s `fstp-admin setup`. Returns setup's status.
+fn activate(places: &Places, host: &mut dyn Host, v: &Version) -> Result<Option<i32>, UpgradeFail> {
+    stop(places, host);
+    switch_and_setup(places, host, v)
+}
+
+fn stop(places: &Places, host: &mut dyn Host) {
+    let admin = places.admin();
+    if admin.exists() {
+        out(&[Part::T("  stopping the services")]);
+        let _ = host.admin(&admin, &["stop"], false);
+    }
+}
+
+fn switch_and_setup(
+    places: &Places,
+    host: &mut dyn Host,
+    v: &Version,
+) -> Result<Option<i32>, UpgradeFail> {
+    let admin = places.admin();
+    switch(places, v)?;
+    out(&[
+        Part::T("  switched to "),
+        Part::Name(v.as_str()),
+        Part::T("; running its setup"),
+    ]);
+    Ok(host.admin(&admin, &["setup"], false))
+}
+
+/// Removes releases beyond the [`KEEP`] newest installs, never one in
+/// `keep`.
+pub fn prune(places: &Places, keep: &[&Version]) {
+    for v in installed(places).iter().skip(KEEP) {
+        if keep.contains(&v) {
+            continue;
+        }
+        if fs::remove_dir_all(places.release(v)).is_ok() {
+            out(&[Part::T("  removed  old release "), Part::Name(v.as_str())]);
+        }
+    }
+}
+
+/// Refuses a switch to `v` that could not finish: `current`, a binary
+/// path `v` ships, or the share path is a file or a directory instead of
+/// a link or nothing. It runs before the services stop, so a hot-fix
+/// copied over a link never leaves them stopped.
+///
+/// # Errors
+///
+/// [`Refusal::NotLink`] naming the path.
+pub fn preflight(places: &Places, v: &Version) -> Result<(), UpgradeFail> {
+    let mut paths = vec![places.current(), places.share.clone()];
+    for b in BINARIES {
+        if places.release(v).join("bin").join(b).is_file() {
+            paths.push(places.bin.join(b));
+        }
+    }
+    for p in paths {
+        if fs::symlink_metadata(&p).is_ok_and(|m| !m.file_type().is_symlink()) {
+            return Err(Refusal::NotLink(p).into());
+        }
+    }
+    Ok(())
+}
+
+/// The marker of an upgrade under way: the release it started from.
+fn marker(places: &Places) -> PathBuf {
+    places.root.join("upgrade-from")
+}
+
+/// Writes (`Some`) or removes (`None`) the marker.
+fn mark(places: &Places, from: Option<&Version>) -> Result<(), UpgradeFail> {
+    match from {
+        Some(v) => crate::state::write_atomic(&marker(places), v.as_str().as_bytes(), 0o644)
+            .map_err(|_| UpgradeFail::Io("the upgrade marker")),
+        None => match fs::remove_file(marker(places)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(UpgradeFail::Io("the upgrade marker"))
+            }
+            _ => Ok(()),
+        },
+    }
+}
+
+/// The release an unfinished upgrade started from, when it is still
+/// installed.
+fn interrupted(places: &Places) -> Option<Version> {
+    let v = Version::parse(read_small(&marker(places))?.trim())?;
+    places.release(&v).is_dir().then_some(v)
+}
+
+/// Removes the unpack directories and tarball copies of upgrades that
+/// were killed. Each is named after its process, so those of a process
+/// that still runs stay.
+fn sweep(places: &Places) {
+    let stale = |name: &str| {
+        let stem = name.strip_suffix(".tar.gz").unwrap_or(name);
+        let pid = stem.rsplit('-').next().unwrap_or("");
+        !pid.is_empty()
+            && pid.bytes().all(|b| b.is_ascii_digit())
+            && pid != std::process::id().to_string()
+            && !Path::new("/proc").join(pid).exists()
+    };
+    if let Ok(rd) = fs::read_dir(places.releases()) {
+        for e in rd.filter_map(Result::ok) {
+            if e.file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with(".unpack-") && stale(n))
+            {
+                let _ = fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    if let Ok(rd) = fs::read_dir(places.incoming()) {
+        for e in rd.filter_map(Result::ok) {
+            if e.file_name().to_str().is_some_and(stale) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+/// What an upgrade needs besides the places and the host.
+#[derive(Clone, Debug)]
+pub struct Request {
+    /// The tarball.
+    pub tarball: PathBuf,
+    /// Its SHA-256.
+    pub sha256: Digest,
+    /// Whether the configuration has a backup section.
+    pub backups: bool,
+    /// Whether the host keeps the databases. A second custodian's machine
+    /// does not, so new migrations do not matter there.
+    pub databases: bool,
+}
+
+/// Installs and switches to the release in `req.tarball`. Returns the
+/// version that is now live.
+///
+/// # Errors
+///
+/// [`UpgradeFail`]; [`UpgradeFail::RolledBack`] when the host went back.
+pub fn upgrade(
+    places: &Places,
+    host: &mut dyn Host,
+    req: &Request,
+) -> Result<Version, UpgradeFail> {
+    let _lock = lock(places)?;
+    sweep(places);
+    let copy = ingest(places, &req.tarball, req.sha256)?;
+    let unpacked = unpack(places, &copy);
+    let _ = fs::remove_file(&copy);
+    let (v, top) = unpacked?;
+    install(places, &v, &top)?;
+    out(&[Part::T("  done     unpacked "), Part::Name(v.as_str())]);
+
+    // A killed upgrade left the release it started from in the marker.
+    let prev = match (interrupted(places), live(places)) {
+        (Some(from), _) => {
+            out(&[
+                Part::T("  an earlier upgrade from "),
+                Part::Name(from.as_str()),
+                Part::T(" did not finish; going back still leads there"),
+            ]);
+            Some(from)
+        }
+        (None, Some(p)) => Some(p),
+        (None, None) => None,
+    };
+    preflight(places, &v)?;
+    if let Some(p) = &prev {
+        preflight(places, p)?;
+    }
+    let admin = places.admin();
+    let before = host.admin(&admin, &["status"], true);
+    out(&[
+        Part::T("  live release "),
+        Part::Name(prev.as_ref().map_or("none", Version::as_str)),
+        Part::T(if before == Some(0) {
+            ", healthy before the upgrade"
+        } else {
+            ", not healthy before the upgrade"
+        }),
+    ]);
+    if req.backups && !admin.exists() {
+        out(&[Part::T(
+            "  nothing is installed yet, so there is no database to back up",
+        )]);
+    } else if req.backups {
+        out(&[Part::T("  taking a backup first")]);
+        match host.admin(&admin, &["backup"], false) {
+            Some(0) => {}
+            code => return Err(UpgradeFail::Backup(code)),
+        }
+    } else {
+        out(&[Part::T(
+            "  no backup section in the configuration: upgrading without a backup first",
+        )]);
+    }
+    // The timers run the linked fstp-admin, which is about to move.
+    host.timers(false);
+    if let Some(p) = &prev {
+        mark(places, Some(p))?;
+    }
+    let r = switch_over(places, host, &v, prev.as_ref(), before, req.databases);
+    let _ = mark(places, None);
+    host.timers(true);
+    r?;
+    let mut keep = vec![&v];
+    keep.extend(prev.as_ref());
+    prune(places, &keep);
+    out(&[
+        Part::T("  done     "),
+        Part::Name(v.as_str()),
+        Part::T(" is live"),
+    ]);
+    Ok(v)
+}
+
+/// Whether release `to` ships a migration file that release `from` does
+/// not, or `from` is unknown: then its setup changes the databases, and
+/// the previous release's code must not run on them again.
+#[must_use]
+pub fn adds_migrations(places: &Places, from: Option<&Version>, to: &Version) -> bool {
+    let Some(from) = from else {
+        return true;
+    };
+    let names = |v: &Version| -> Vec<String> {
+        let mut out = Vec::new();
+        for set in ["app", "vault"] {
+            let dir = places.release(v).join("share/fstp/migrations").join(set);
+            if let Ok(rd) = fs::read_dir(dir) {
+                out.extend(
+                    rd.filter_map(Result::ok)
+                        .filter_map(|e| e.file_name().to_str().map(|n| format!("{set}/{n}")))
+                        .filter(|n| n.ends_with(".sql")),
+                );
+            }
+        }
+        out
+    };
+    let old = names(from);
+    names(to).iter().any(|n| !old.contains(n))
+}
+
+/// Stops the services, switches to `v`, runs its setup and status, and
+/// on failure goes back to `prev` when that is safe.
+fn switch_over(
+    places: &Places,
+    host: &mut dyn Host,
+    v: &Version,
+    prev: Option<&Version>,
+    before: Option<i32>,
+    databases: bool,
+) -> Result<(), UpgradeFail> {
+    let admin = places.admin();
+    stop(places, host);
+    // The services are stopped, so nothing writes after this time.
+    let restore_point = crate::pitr::format_time(host.now());
+    let migrates = databases && adds_migrations(places, prev, v);
+    log(
+        places,
+        host.now(),
+        &format!(
+            "upgrade-start {} from={} restore-point={restore_point} migrations={}",
+            v.as_str(),
+            prev.map_or("none", Version::as_str),
+            if migrates { "new" } else { "none" }
+        ),
+    );
+    let (setup, after) = match switch_and_setup(places, host, v) {
+        Ok(setup) => (setup, host.admin(&admin, &["status"], false)),
+        Err(e) => {
+            report(&e);
+            (None, None)
+        }
+    };
+    if setup == Some(0) && !(before == Some(0) && after != Some(0)) {
+        log(places, host.now(), &format!("upgrade-done {}", v.as_str()));
+        return Ok(());
+    }
+    log(
+        places,
+        host.now(),
+        &format!(
+            "upgrade-failed {} setup={} status={}",
+            v.as_str(),
+            code_word(setup),
+            code_word(after)
+        ),
+    );
+    let Some(p) = prev.filter(|p| *p != v).cloned() else {
+        return Err(UpgradeFail::NoRollback {
+            failed: v.clone(),
+            restore_point,
+        });
+    };
+    if migrates {
+        return Err(UpgradeFail::MigratedStays {
+            failed: v.clone(),
+            previous: p,
+            restore_point,
+        });
+    }
+    out(&[
+        Part::T("  FAILED: switching back to "),
+        Part::Name(p.as_str()),
+    ]);
+    let Ok(back) = activate(places, host, &p) else {
+        log(
+            places,
+            host.now(),
+            &format!("rollback-failed {} to={}", v.as_str(), p.as_str()),
+        );
+        return Err(UpgradeFail::BackFailed {
+            failed: v.clone(),
+            to: p,
+            restore_point,
+        });
+    };
+    log(
+        places,
+        host.now(),
+        &format!("rolled-back-to {} setup={}", p.as_str(), code_word(back)),
+    );
+    let _ = host.admin(&admin, &["status"], false);
+    Err(UpgradeFail::RolledBack {
+        failed: v.clone(),
+        to: p,
+        restore_point,
+        setup: back,
+    })
+}
+
+fn code_word(c: Option<i32>) -> String {
+    c.map_or_else(|| "none".to_owned(), |c| c.to_string())
+}
+
+/// Switches back to the installed release `v`. It takes no backup and
+/// restores no database: a release older than the database's migrations
+/// may refuse it, and then the operator restores to the time the upgrade
+/// log names.
+///
+/// # Errors
+///
+/// [`Refusal::NotInstalled`], [`Refusal::AlreadyLive`], or
+/// [`UpgradeFail::Setup`] when its setup fails.
+pub fn rollback(places: &Places, host: &mut dyn Host, v: &Version) -> Result<(), UpgradeFail> {
+    let _lock = lock(places)?;
+    if !places.release(v).is_dir() {
+        return Err(Refusal::NotInstalled(v.clone()).into());
+    }
+    let prev = live(places);
+    if prev.as_ref() == Some(v) {
+        return Err(Refusal::AlreadyLive(v.clone()).into());
+    }
+    out(&[
+        Part::T("  rolling back from "),
+        Part::Name(prev.as_ref().map_or("none", Version::as_str)),
+        Part::T(" to "),
+        Part::Name(v.as_str()),
+    ]);
+    log(
+        places,
+        host.now(),
+        &format!(
+            "rollback-start {} from={}",
+            v.as_str(),
+            prev.as_ref().map_or("none", Version::as_str)
+        ),
+    );
+    preflight(places, v)?;
+    host.timers(false);
+    let setup = activate(places, host, v);
+    host.timers(true);
+    let setup = setup?;
+    // The admin chose this release, so a killed upgrade's marker is void.
+    let _ = mark(places, None);
+    log(
+        places,
+        host.now(),
+        &format!("rollback-done {} setup={}", v.as_str(), code_word(setup)),
+    );
+    let _ = host.admin(&places.admin(), &["status"], false);
+    match setup {
+        Some(0) => Ok(()),
+        code => Err(UpgradeFail::Setup(code)),
+    }
+}
+
+/// Refuses a host whose services do not run under systemd, and a caller
+/// that is not root.
+///
+/// # Errors
+///
+/// [`Refusal::NotSystemd`] or [`Refusal::NotRoot`].
+pub fn refuse_unless_root_systemd(layout: &Layout) -> Result<(), UpgradeFail> {
+    if layout.cfg.services != Services::Systemd {
+        return Err(Refusal::NotSystemd.into());
+    }
+    if !is_root() {
+        return Err(Refusal::NotRoot.into());
+    }
+    Ok(())
+}
+
+fn finish(r: Result<(), UpgradeFail>) -> u8 {
+    match r {
+        Ok(()) => OK,
+        Err(f) => {
+            report(&f);
+            f.code()
+        }
+    }
+}
+
+/// Upgrades the host to `tarball`. Returns the exit code.
+#[must_use]
+pub fn upgrade_file(config: &Path, layout: &Layout, tarball: &Path, digest: Digest) -> u8 {
+    finish(refuse_unless_root_systemd(layout).and_then(|()| {
+        let req = Request {
+            tarball: tarball.to_owned(),
+            sha256: digest,
+            backups: layout.cfg.backup.is_some(),
+            databases: true,
+        };
+        let mut host = System {
+            config: config.to_owned(),
+        };
+        upgrade(&Places::of(layout), &mut host, &req).map(|_| ())
+    }))
+}
+
+/// `fstp-admin rollback <version>`. Returns the exit code.
+#[must_use]
+pub fn run_rollback(config: &Path, layout: &Layout, version: &str) -> u8 {
+    let Some(v) = Version::parse(version) else {
+        err(&[Part::T(
+            "Write the version like v0.3.0 or v0.3.0-pilot.1. fstp-admin releases lists them.",
+        )]);
+        return USAGE;
+    };
+    finish(refuse_unless_root_systemd(layout).and_then(|()| {
+        let mut host = System {
+            config: config.to_owned(),
+        };
+        rollback(&Places::of(layout), &mut host, &v)
+    }))
+}
+
+/// `fstp-admin releases`: the installed releases, newest install first,
+/// with the live one marked.
+#[must_use]
+pub fn run_releases(layout: &Layout) -> u8 {
+    let places = Places::of(layout);
+    let live = live(&places);
+    let all = installed(&places);
+    if all.is_empty() {
+        out(&[Part::T("No release installed under /opt/fstp/releases.")]);
+    }
+    for v in &all {
+        out(&[
+            Part::T(if live.as_ref() == Some(v) {
+                "  live  "
+            } else {
+                "        "
+            }),
+            Part::Name(v.as_str()),
+        ]);
+    }
+    OK
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "test code")]
+
+    use super::*;
+    use std::collections::VecDeque;
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(tag: &str) -> Scratch {
+            static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let p =
+                std::env::temp_dir().join(format!("fstp-upgrade-{tag}-{}-{n}", std::process::id()));
+            let _ = fs::remove_dir_all(&p);
+            fs::create_dir_all(&p).unwrap();
+            Scratch(p)
+        }
+        fn places(&self) -> Places {
+            Places {
+                root: self.0.join("opt"),
+                bin: self.0.join("bin"),
+                share: self.0.join("share-fstp"),
+                log: self.0.join("upgrades.log"),
+                tar: PathBuf::from(TAR),
+                own_as_root: false,
+            }
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Writes a release tree `fstp-<version>` under `dir` with a marker
+    /// in every binary, and returns the top directory.
+    fn release_tree(dir: &Path, version: &str, marker: &str) -> PathBuf {
+        let top = dir.join(format!("fstp-{version}"));
+        fs::create_dir_all(top.join("bin")).unwrap();
+        for b in BINARIES {
+            let p = top.join("bin").join(b);
+            fs::write(&p, format!("#!/bin/sh\n# {marker}\n")).unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        for d in SHARE_DIRS {
+            fs::create_dir_all(top.join("share/fstp").join(d)).unwrap();
+            fs::write(top.join("share/fstp").join(d).join("x.txt"), marker).unwrap();
+        }
+        for set in ["app", "vault"] {
+            let dir = top.join("share/fstp/migrations").join(set);
+            fs::write(dir.join("0001_base.sql"), "SELECT 1;").unwrap();
+            if marker.contains("migrates") {
+                fs::write(dir.join("0002_more.sql"), "SELECT 2;").unwrap();
+            }
+        }
+        fs::write(top.join("VERSION"), format!("{version}\n{marker}\n")).unwrap();
+        top
+    }
+
+    fn tarball(dir: &Path, src: &Path, name: &str) -> (PathBuf, Digest) {
+        let out = dir.join(format!("{name}.tar.gz"));
+        let ok = Command::new(TAR)
+            .arg("-c")
+            .arg("-z")
+            .arg("-f")
+            .arg(&out)
+            .arg("-C")
+            .arg(src)
+            .arg(".")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let d = Digest(fstp_crypto::sha256(&fs::read(&out).unwrap()));
+        (out, d)
+    }
+
+    /// A release tarball of `version` built in its own directory.
+    fn release_tarball(s: &Scratch, version: &str, marker: &str) -> (PathBuf, Digest) {
+        let src = s.0.join(format!("src-{version}-{marker}"));
+        release_tree(&src, version, marker);
+        // Pack the top directory itself, not "./".
+        let out = s.0.join(format!("{version}-{marker}.tar.gz"));
+        let ok = Command::new(TAR)
+            .arg("-c")
+            .arg("-z")
+            .arg("-f")
+            .arg(&out)
+            .arg("-C")
+            .arg(&src)
+            .arg(format!("fstp-{version}"))
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        let d = Digest(fstp_crypto::sha256(&fs::read(&out).unwrap()));
+        (out, d)
+    }
+
+    /// A host whose `fstp-admin` answers from a script of exit codes, one
+    /// queue per command word, and records each call with the release
+    /// `current` pointed to then.
+    struct FakeHost {
+        places: Places,
+        codes: Vec<(&'static str, VecDeque<Option<i32>>)>,
+        calls: Vec<(String, Option<String>)>,
+    }
+
+    impl FakeHost {
+        fn new(places: &Places) -> FakeHost {
+            FakeHost {
+                places: places.clone(),
+                codes: Vec::new(),
+                calls: Vec::new(),
+            }
+        }
+        fn on(mut self, word: &'static str, codes: &[Option<i32>]) -> FakeHost {
+            self.codes.push((word, codes.iter().copied().collect()));
+            self
+        }
+        fn words(&self) -> Vec<String> {
+            self.calls
+                .iter()
+                .map(|(w, v)| format!("{w}@{}", v.as_deref().unwrap_or("-")))
+                .collect()
+        }
+    }
+
+    impl Host for FakeHost {
+        fn admin(&mut self, admin: &Path, args: &[&str], _quiet: bool) -> Option<i32> {
+            let word = args[0];
+            self.calls
+                .push((word.to_owned(), live(&self.places).map(|v| v.0)));
+            // As on the real host, a program that is not there never starts.
+            if !admin.exists() {
+                return None;
+            }
+            self.codes
+                .iter_mut()
+                .find(|(w, _)| *w == word)
+                .and_then(|(_, q)| q.pop_front())
+                .unwrap_or(Some(0))
+        }
+        fn now(&self) -> u64 {
+            1_796_239_265
+        }
+        fn timers(&mut self, run: bool) {
+            self.calls.push((
+                if run { "timers-on" } else { "timers-off" }.to_owned(),
+                live(&self.places).map(|v| v.0),
+            ));
+        }
+    }
+
+    fn req(tarball: PathBuf, sha256: Digest, backups: bool) -> Request {
+        Request {
+            tarball,
+            sha256,
+            backups,
+            databases: true,
+        }
+    }
+
+    fn v(s: &str) -> Version {
+        Version::parse(s).unwrap()
+    }
+
+    #[test]
+    fn version_grammar() {
+        for ok in [
+            "v0.1.0",
+            "v0.1.0-pilot.2",
+            "v10.20.30-rc1",
+            "v0.0.0-preinstall.20261202192100",
+        ] {
+            assert!(Version::parse(ok).is_some(), "{ok}");
+        }
+        for bad in [
+            "",
+            "0.1.0",
+            "v0.1",
+            "v0.1.0.1",
+            "v0.1.0-",
+            "v0.1.0-a..b",
+            "v0.1.0-a/b",
+            "v0.1.0-../x",
+            "v.1.0",
+            "v0.1.0 ",
+            "v1234567890.0.0",
+        ] {
+            assert!(Version::parse(bad).is_none(), "{bad}");
+        }
+        assert!(Version::parse(&format!("v0.0.0-{}", "a".repeat(60))).is_none());
+    }
+
+    #[test]
+    fn digest_parses_lowercase_hex_only() {
+        let hex = "00ff10".repeat(10) + "abcd";
+        let d = Digest::parse(&hex).unwrap();
+        assert_eq!(d.0[1], 0xff);
+        assert_eq!(d.hex(), hex);
+        assert!(Digest::parse(&hex.to_uppercase()).is_none());
+        assert!(Digest::parse(&hex[..62]).is_none());
+        assert!(Digest::parse(&(hex[..63].to_owned() + "g")).is_none());
+    }
+
+    #[test]
+    fn ingest_refuses_a_wrong_digest_and_leaves_no_copy() {
+        let s = Scratch::new("digest");
+        let p = s.places();
+        let (tb, d) = release_tarball(&s, "v0.1.0", "a");
+        let mut wrong = d;
+        wrong.0[0] ^= 1;
+        assert_eq!(
+            ingest(&p, &tb, wrong),
+            Err(UpgradeFail::Refused(Refusal::Digest))
+        );
+        assert_eq!(fs::read_dir(p.incoming()).unwrap().count(), 0);
+        let copy = ingest(&p, &tb, d).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), fs::read(&tb).unwrap());
+        assert_eq!(
+            fs::metadata(p.incoming()).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+
+    #[test]
+    fn unpack_accepts_a_release_and_clears_set_id_and_write_bits() {
+        let s = Scratch::new("unpack");
+        let p = s.places();
+        let src = s.0.join("src");
+        let top = release_tree(&src, "v0.1.0", "a");
+        let odd = top.join("bin/fstp-cell");
+        fs::set_permissions(&odd, fs::Permissions::from_mode(0o4777)).unwrap();
+        fs::set_permissions(top.join("VERSION"), fs::Permissions::from_mode(0o666)).unwrap();
+        let (tb, _) = {
+            let out = s.0.join("r.tar.gz");
+            assert!(
+                Command::new(TAR)
+                    .args(["-c", "-z", "-f"])
+                    .arg(&out)
+                    .arg("-C")
+                    .arg(&src)
+                    .arg("fstp-v0.1.0")
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            (out, ())
+        };
+        let (ver, t) = unpack(&p, &tb).unwrap();
+        assert_eq!(ver, v("v0.1.0"));
+        let mode = |f: &str| fs::metadata(t.join(f)).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode("bin/fstp-cell"), 0o755);
+        assert_eq!(mode("VERSION"), 0o644);
+        assert_eq!(mode("share/fstp/web/app"), 0o755);
+    }
+
+    fn unpack_refusal(build: impl FnOnce(&Path)) -> UpgradeFail {
+        let s = Scratch::new("refuse");
+        let p = s.places();
+        let src = s.0.join("src");
+        fs::create_dir_all(&src).unwrap();
+        build(&src);
+        let (tb, _) = tarball(&s.0, &src, "bad");
+        let r = unpack(&p, &tb).unwrap_err();
+        // Nothing of the refused tarball stays.
+        let left: Vec<_> = fs::read_dir(p.releases()).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
+        r
+    }
+
+    #[test]
+    fn unpack_refuses_a_link() {
+        let r = unpack_refusal(|src| {
+            let top = release_tree(src, "v0.1.0", "a");
+            symlink("/etc/shadow", top.join("share/fstp/web/app/x")).unwrap();
+        });
+        assert_eq!(r, UpgradeFail::Refused(Refusal::Tarball("holds a link")));
+    }
+
+    #[test]
+    fn unpack_refuses_a_hard_link() {
+        let r = unpack_refusal(|src| {
+            let top = release_tree(src, "v0.1.0", "a");
+            fs::hard_link(top.join("VERSION"), top.join("share/fstp/web/app/v")).unwrap();
+        });
+        assert_eq!(
+            r,
+            UpgradeFail::Refused(Refusal::Tarball("holds a hard link"))
+        );
+    }
+
+    #[test]
+    fn unpack_refuses_two_top_directories_and_a_bad_name() {
+        let r = unpack_refusal(|src| {
+            release_tree(src, "v0.1.0", "a");
+            fs::write(src.join("extra"), "x").unwrap();
+        });
+        assert_eq!(
+            r,
+            UpgradeFail::Refused(Refusal::Tarball("holds more than one top directory"))
+        );
+        let r = unpack_refusal(|src| {
+            let top = release_tree(src, "v0.1.0", "a");
+            fs::rename(top, src.join("fstp-latest")).unwrap();
+        });
+        assert_eq!(
+            r,
+            UpgradeFail::Refused(Refusal::Tarball(
+                "does not hold one directory fstp-<version>"
+            ))
+        );
+    }
+
+    #[test]
+    fn unpack_refuses_a_missing_binary_share_dir_or_wrong_version() {
+        let r = unpack_refusal(|src| {
+            let top = release_tree(src, "v0.1.0", "a");
+            fs::remove_file(top.join("bin/fstp-keyd")).unwrap();
+        });
+        assert_eq!(r, UpgradeFail::Refused(Refusal::Tarball("lacks a binary")));
+        let r = unpack_refusal(|src| {
+            let top = release_tree(src, "v0.1.0", "a");
+            fs::set_permissions(top.join("bin/fstp-edge"), fs::Permissions::from_mode(0o644))
+                .unwrap();
+        });
+        assert_eq!(r, UpgradeFail::Refused(Refusal::Tarball("lacks a binary")));
+        let r = unpack_refusal(|src| {
+            let top = release_tree(src, "v0.1.0", "a");
+            fs::remove_dir_all(top.join("share/fstp/migrations/vault")).unwrap();
+        });
+        assert_eq!(
+            r,
+            UpgradeFail::Refused(Refusal::Tarball("lacks a share directory"))
+        );
+        let r = unpack_refusal(|src| {
+            let top = release_tree(src, "v0.1.0", "a");
+            fs::write(top.join("VERSION"), "v0.2.0\n").unwrap();
+        });
+        assert_eq!(
+            r,
+            UpgradeFail::Refused(Refusal::Tarball("has a VERSION that names another version"))
+        );
+    }
+
+    #[test]
+    fn unpack_refuses_what_is_not_a_tarball() {
+        let s = Scratch::new("garbage");
+        let p = s.places();
+        let f = s.0.join("x.tar.gz");
+        fs::write(&f, b"not a tarball").unwrap();
+        assert_eq!(
+            unpack(&p, &f),
+            Err(UpgradeFail::Refused(Refusal::Tarball("does not unpack")))
+        );
+    }
+
+    /// A host with `v0.0.9` installed, its files marked `hand`.
+    fn on_v009(s: &Scratch) -> Places {
+        let p = s.places();
+        let (tb, d) = release_tarball(s, "v0.0.9", "hand");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb, d, false)).unwrap();
+        p
+    }
+
+    /// A host whose binaries and share directory are plain files.
+    fn loose_files(s: &Scratch) -> Places {
+        let p = s.places();
+        let src = s.0.join("hand");
+        let top = release_tree(&src, "v0.0.9", "hand");
+        fs::create_dir_all(&p.bin).unwrap();
+        for b in BINARIES {
+            fs::rename(top.join("bin").join(b), p.bin.join(b)).unwrap();
+        }
+        fs::rename(top.join("share/fstp"), &p.share).unwrap();
+        p
+    }
+
+    fn marker_of_live_admin(p: &Places) -> String {
+        fs::read_to_string(p.admin()).unwrap()
+    }
+
+    /// ADR-028 "Order": a host whose binaries or share directory are
+    /// plain files, not links, is refused before anything stops.
+    #[test]
+    fn adr028_ci_an_upgrade_refuses_files_that_are_not_links_and_changes_nothing() {
+        let s = Scratch::new("first");
+        let p = loose_files(&s);
+        let (tb, d) = release_tarball(&s, "v0.1.0", "new");
+        let mut host = FakeHost::new(&p);
+        let r = upgrade(&p, &mut host, &req(tb, d, true));
+        assert!(
+            matches!(r, Err(UpgradeFail::Refused(Refusal::NotLink(_)))),
+            "{r:?}"
+        );
+        assert!(host.words().is_empty());
+        assert!(fs::read_to_string(p.admin()).unwrap().contains("# hand"));
+        assert!(fs::symlink_metadata(p.current()).is_err());
+    }
+
+    #[test]
+    fn upgrade_without_backup_section_takes_no_backup() {
+        let s = Scratch::new("nobackup");
+        let p = on_v009(&s);
+        let (tb, d) = release_tarball(&s, "v0.1.0", "new");
+        let mut host = FakeHost::new(&p);
+        upgrade(&p, &mut host, &req(tb, d, false)).unwrap();
+        assert!(!host.words().iter().any(|w| w.starts_with("backup")));
+    }
+
+    #[test]
+    fn a_failed_backup_switches_nothing() {
+        let s = Scratch::new("backupfail");
+        let p = on_v009(&s);
+        let (tb, d) = release_tarball(&s, "v0.1.0", "new");
+        let mut host = FakeHost::new(&p).on("backup", &[Some(1)]);
+        assert_eq!(
+            upgrade(&p, &mut host, &req(tb, d, true)),
+            Err(UpgradeFail::Backup(Some(1)))
+        );
+        assert!(marker_of_live_admin(&p).contains("# hand"));
+        assert!(
+            !host
+                .words()
+                .iter()
+                .any(|w| w.starts_with("stop") || w.starts_with("setup"))
+        );
+    }
+
+    #[test]
+    fn a_failed_setup_switches_back_and_runs_the_old_setup() {
+        let s = Scratch::new("setupfail");
+        let p = on_v009(&s);
+        let (tb1, d1) = release_tarball(&s, "v0.1.0", "one");
+        let mut host = FakeHost::new(&p);
+        upgrade(&p, &mut host, &req(tb1, d1, false)).unwrap();
+
+        let (tb2, d2) = release_tarball(&s, "v0.2.0", "two");
+        let mut host = FakeHost::new(&p).on("setup", &[Some(1), Some(0)]);
+        let r = upgrade(&p, &mut host, &req(tb2, d2, false));
+        assert_eq!(
+            r,
+            Err(UpgradeFail::RolledBack {
+                failed: v("v0.2.0"),
+                to: v("v0.1.0"),
+                restore_point: "2026-12-02T19:21:05Z".into(),
+                setup: Some(0),
+            })
+        );
+        assert_eq!(live(&p), Some(v("v0.1.0")));
+        assert!(marker_of_live_admin(&p).contains("# one"));
+        assert_eq!(
+            host.words(),
+            [
+                "status@v0.1.0",
+                "timers-off@v0.1.0",
+                "stop@v0.1.0",
+                "setup@v0.2.0",
+                "status@v0.2.0",
+                "stop@v0.2.0",
+                "setup@v0.1.0",
+                "status@v0.1.0",
+                "timers-on@v0.1.0",
+            ]
+        );
+        // The failed release stays installed for a later look.
+        assert!(p.release(&v("v0.2.0")).is_dir());
+        assert!(
+            fs::read_to_string(&p.log)
+                .unwrap()
+                .contains("rolled-back-to v0.1.0 setup=0")
+        );
+    }
+
+    /// ADR-028 "Going back": a failed release that ships new migrations
+    /// stays live, since its migrations may have run, and the admin
+    /// chooses between a fix and a restore.
+    #[test]
+    fn a_failed_release_with_new_migrations_stays_live() {
+        let s = Scratch::new("migrates");
+        let p = on_v009(&s);
+        let (tb1, d1) = release_tarball(&s, "v0.1.0", "one");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb1, d1, false)).unwrap();
+        let (tb2, d2) = release_tarball(&s, "v0.2.0", "two-migrates");
+        let mut host = FakeHost::new(&p).on("setup", &[Some(1)]);
+        assert_eq!(
+            upgrade(&p, &mut host, &req(tb2, d2, false)),
+            Err(UpgradeFail::MigratedStays {
+                failed: v("v0.2.0"),
+                previous: v("v0.1.0"),
+                restore_point: "2026-12-02T19:21:05Z".into(),
+            })
+        );
+        assert_eq!(live(&p), Some(v("v0.2.0")));
+        assert_eq!(
+            host.words(),
+            [
+                "status@v0.1.0",
+                "timers-off@v0.1.0",
+                "stop@v0.1.0",
+                "setup@v0.2.0",
+                "status@v0.2.0",
+                "timers-on@v0.2.0",
+            ]
+        );
+        assert!(fs::read_to_string(&p.log).unwrap().contains(
+            "upgrade-start v0.2.0 from=v0.1.0 restore-point=2026-12-02T19:21:05Z migrations=new"
+        ));
+    }
+
+    /// A second custodian's machine keeps no database, so a release with
+    /// new migrations goes back like any other there.
+    #[test]
+    fn a_custodian_goes_back_whatever_the_migrations() {
+        let s = Scratch::new("custodian");
+        let p = on_v009(&s);
+        let (tb1, d1) = release_tarball(&s, "v0.1.0", "one");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb1, d1, false)).unwrap();
+        let (tb2, d2) = release_tarball(&s, "v0.2.0", "two-migrates");
+        let mut r = req(tb2, d2, false);
+        r.databases = false;
+        let mut host = FakeHost::new(&p).on("status", &[Some(0), Some(3), Some(0)]);
+        let got = upgrade(&p, &mut host, &r);
+        assert!(
+            matches!(got, Err(UpgradeFail::RolledBack { .. })),
+            "{got:?}"
+        );
+        assert_eq!(live(&p), Some(v("v0.1.0")));
+    }
+
+    #[test]
+    fn adds_migrations_compares_the_migration_files() {
+        let s = Scratch::new("adds");
+        let p = s.places();
+        for (ver, m) in [("v0.1.0", "a"), ("v0.2.0", "b"), ("v0.3.0", "c-migrates")] {
+            let src = s.0.join(format!("t-{ver}"));
+            let top = release_tree(&src, ver, m);
+            fs::create_dir_all(p.releases()).unwrap();
+            fs::rename(top, p.release(&v(ver))).unwrap();
+        }
+        assert!(!adds_migrations(&p, Some(&v("v0.1.0")), &v("v0.2.0")));
+        assert!(adds_migrations(&p, Some(&v("v0.2.0")), &v("v0.3.0")));
+        // Going down drops a file and adds none.
+        assert!(!adds_migrations(&p, Some(&v("v0.3.0")), &v("v0.2.0")));
+        // An unknown previous release may hold anything.
+        assert!(adds_migrations(&p, None, &v("v0.2.0")));
+    }
+
+    #[test]
+    fn a_healthy_host_that_turns_unhealthy_switches_back() {
+        let s = Scratch::new("unhealthy");
+        let p = on_v009(&s);
+        let (tb1, d1) = release_tarball(&s, "v0.1.0", "one");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb1, d1, false)).unwrap();
+        let (tb2, d2) = release_tarball(&s, "v0.2.0", "two");
+        let mut host = FakeHost::new(&p).on("status", &[Some(0), Some(3), Some(0)]);
+        let r = upgrade(&p, &mut host, &req(tb2, d2, false));
+        assert!(matches!(r, Err(UpgradeFail::RolledBack { .. })), "{r:?}");
+        assert_eq!(live(&p), Some(v("v0.1.0")));
+    }
+
+    #[test]
+    fn an_unhealthy_host_that_stays_unhealthy_keeps_the_new_release() {
+        // An upgrade is how a broken release gets fixed, so a host that was
+        // not healthy before does not go back for an unhealthy status.
+        let s = Scratch::new("stillunhealthy");
+        let p = on_v009(&s);
+        let (tb1, d1) = release_tarball(&s, "v0.1.0", "one");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb1, d1, false)).unwrap();
+        let (tb2, d2) = release_tarball(&s, "v0.2.0", "two");
+        let mut host = FakeHost::new(&p).on("status", &[Some(3), Some(3)]);
+        assert_eq!(
+            upgrade(&p, &mut host, &req(tb2, d2, false)),
+            Ok(v("v0.2.0"))
+        );
+        assert_eq!(live(&p), Some(v("v0.2.0")));
+    }
+
+    #[test]
+    fn a_failed_first_release_on_an_empty_host_has_nothing_to_go_back_to() {
+        let s = Scratch::new("empty");
+        let p = s.places();
+        let (tb, d) = release_tarball(&s, "v0.1.0", "one");
+        let mut host = FakeHost::new(&p).on("setup", &[Some(1)]);
+        assert_eq!(
+            upgrade(&p, &mut host, &req(tb, d, false)),
+            Err(UpgradeFail::NoRollback {
+                failed: v("v0.1.0"),
+                restore_point: "2026-12-02T19:21:05Z".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn the_same_build_again_reruns_setup_and_another_build_is_refused() {
+        let s = Scratch::new("again");
+        let p = on_v009(&s);
+        let (tb, d) = release_tarball(&s, "v0.1.0", "one");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb.clone(), d, false)).unwrap();
+        let mut host = FakeHost::new(&p);
+        assert_eq!(upgrade(&p, &mut host, &req(tb, d, false)), Ok(v("v0.1.0")));
+        assert!(host.words().contains(&"setup@v0.1.0".to_owned()));
+        let (tb2, d2) = release_tarball(&s, "v0.1.0", "other");
+        let mut host = FakeHost::new(&p);
+        assert_eq!(
+            upgrade(&p, &mut host, &req(tb2, d2, false)),
+            Err(UpgradeFail::Refused(Refusal::OtherBuild(v("v0.1.0"))))
+        );
+        assert!(host.calls.is_empty());
+        assert!(marker_of_live_admin(&p).contains("# one"));
+    }
+
+    #[test]
+    fn a_second_upgrade_waits_for_the_lock() {
+        let s = Scratch::new("lock");
+        let p = on_v009(&s);
+        let held = lock(&p).unwrap();
+        let (tb, d) = release_tarball(&s, "v0.1.0", "one");
+        let r = upgrade(&p, &mut FakeHost::new(&p), &req(tb, d, false));
+        assert_eq!(r, Err(UpgradeFail::Refused(Refusal::Busy)));
+        assert_eq!(r.unwrap_err().code(), FAILED);
+        drop(held);
+    }
+
+    #[test]
+    fn rollback_switches_to_an_installed_release_and_refuses_others() {
+        let s = Scratch::new("rollback");
+        let p = on_v009(&s);
+        for (ver, m) in [("v0.1.0", "one"), ("v0.2.0", "two")] {
+            let (tb, d) = release_tarball(&s, ver, m);
+            upgrade(&p, &mut FakeHost::new(&p), &req(tb, d, false)).unwrap();
+        }
+        let mut host = FakeHost::new(&p);
+        assert_eq!(
+            rollback(&p, &mut host, &v("v0.3.0")),
+            Err(UpgradeFail::Refused(Refusal::NotInstalled(v("v0.3.0"))))
+        );
+        assert_eq!(
+            rollback(&p, &mut host, &v("v0.2.0")),
+            Err(UpgradeFail::Refused(Refusal::AlreadyLive(v("v0.2.0"))))
+        );
+        assert!(host.calls.is_empty());
+        rollback(&p, &mut host, &v("v0.1.0")).unwrap();
+        assert!(marker_of_live_admin(&p).contains("# one"));
+        assert_eq!(
+            host.words(),
+            [
+                "timers-off@v0.2.0",
+                "stop@v0.2.0",
+                "setup@v0.1.0",
+                "timers-on@v0.1.0",
+                "status@v0.1.0"
+            ]
+        );
+        let mut host = FakeHost::new(&p).on("setup", &[Some(1)]);
+        assert_eq!(
+            rollback(&p, &mut host, &v("v0.2.0")),
+            Err(UpgradeFail::Setup(Some(1)))
+        );
+    }
+
+    #[test]
+    fn prune_keeps_the_newest_and_the_live_and_previous_release() {
+        let s = Scratch::new("prune");
+        let p = s.places();
+        // Eight installs, oldest first, and a directory that is no release.
+        for i in 1..=8u64 {
+            let dir = p.release(&v(&format!("v0.{i}.0")));
+            fs::create_dir_all(&dir).unwrap();
+            let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + i);
+            File::open(&dir).unwrap().set_modified(t).unwrap();
+        }
+        fs::create_dir_all(p.releases().join(".unpack-1")).unwrap();
+        prune(&p, &[&v("v0.8.0"), &v("v0.1.0")]);
+        assert_eq!(
+            installed(&p),
+            ["v0.8.0", "v0.7.0", "v0.6.0", "v0.5.0", "v0.4.0", "v0.1.0"]
+                .map(v)
+                .to_vec()
+        );
+        assert!(p.releases().join(".unpack-1").exists());
+        // Unprotected, the oldest beyond KEEP goes too.
+        prune(&p, &[]);
+        assert_eq!(installed(&p).len(), KEEP);
+        assert!(!p.release(&v("v0.1.0")).exists());
+    }
+
+    #[test]
+    fn switch_refuses_a_binary_path_that_is_not_a_link() {
+        let s = Scratch::new("notalink");
+        let p = s.places();
+        let (tb, d) = release_tarball(&s, "v0.1.0", "one");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb, d, false)).unwrap();
+        fs::remove_file(p.bin.join("fstp-cell")).unwrap();
+        fs::write(p.bin.join("fstp-cell"), "hand copy").unwrap();
+        assert_eq!(
+            switch(&p, &v("v0.1.0")),
+            Err(UpgradeFail::Io("a binary or share path that is not a link"))
+        );
+    }
+
+    /// The real host runs the linked `fstp-admin` as a child with the
+    /// same configuration file, so each release's setup is its own.
+    #[test]
+    fn the_system_host_runs_the_linked_admin_with_the_config() {
+        let s = Scratch::new("system");
+        let p = on_v009(&s);
+        let calls = s.0.join("calls");
+        let src = s.0.join("src-sys");
+        let top = release_tree(&src, "v0.1.0", "sys");
+        let script = format!(
+            "#!/bin/sh\necho \"v0.1.0 $*\" >> {}\n[ \"$3\" = setup ] && exit 7\nexit 0\n",
+            calls.display()
+        );
+        fs::write(top.join("bin/fstp-admin"), script).unwrap();
+        let (tb, d) = tarball(&s.0, &src, "sys");
+        let mut host = System {
+            config: PathBuf::from("/etc/fstp/test.json"),
+        };
+        // The new setup exits 7, so the host goes back to v0.0.9, whose
+        // own fstp-admin (a script that exits 0) runs.
+        let r = upgrade(&p, &mut host, &req(tb, d, false));
+        assert!(
+            matches!(r, Err(UpgradeFail::RolledBack { setup: Some(0), .. })),
+            "{r:?}"
+        );
+        let log = fs::read_to_string(&calls).unwrap();
+        assert_eq!(
+            log,
+            "v0.1.0 --config /etc/fstp/test.json setup\nv0.1.0 --config /etc/fstp/test.json status\nv0.1.0 --config /etc/fstp/test.json stop\n"
+        );
+    }
+
+    #[test]
+    fn exit_codes() {
+        assert_eq!(UpgradeFail::Refused(Refusal::Digest).code(), USAGE);
+        assert_eq!(UpgradeFail::Backup(Some(1)).code(), FAILED);
+        assert_eq!(
+            UpgradeFail::NoRollback {
+                failed: v("v0.1.0"),
+                restore_point: String::new()
+            }
+            .code(),
+            FAILED
+        );
+    }
+
+    #[test]
+    fn adr028_ci_a_file_over_a_link_is_refused_before_the_services_stop() {
+        let s = Scratch::new("hotfix");
+        let p = on_v009(&s);
+        let (tb, d) = release_tarball(&s, "v0.1.0", "one");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb, d, false)).unwrap();
+        // A hot-fix copied over the link.
+        let cell = p.bin.join("fstp-cell");
+        fs::remove_file(&cell).unwrap();
+        fs::write(&cell, "#!/bin/sh\n").unwrap();
+        let (tb, d) = release_tarball(&s, "v0.2.0", "two");
+        let mut host = FakeHost::new(&p);
+        assert_eq!(
+            upgrade(&p, &mut host, &req(tb, d, false)),
+            Err(UpgradeFail::Refused(Refusal::NotLink(cell)))
+        );
+        assert!(host.calls.is_empty(), "{:?}", host.words());
+        assert_eq!(live(&p), Some(v("v0.1.0")));
+        // A rollback is refused the same way.
+        assert!(matches!(
+            rollback(&p, &mut host, &v("v0.0.9")),
+            Err(UpgradeFail::Refused(
+                Refusal::NotInstalled(_) | Refusal::NotLink(_)
+            ))
+        ));
+        assert!(host.calls.is_empty());
+    }
+
+    #[test]
+    fn adr028_ci_a_switch_that_fails_after_the_stop_goes_back() {
+        let s = Scratch::new("halfswitch");
+        let p = on_v009(&s);
+        for (ver, m) in [("v0.1.0", "one"), ("v0.2.0", "two")] {
+            let (tb, d) = release_tarball(&s, ver, m);
+            upgrade(&p, &mut FakeHost::new(&p), &req(tb, d, false)).unwrap();
+        }
+        rollback(&p, &mut FakeHost::new(&p), &v("v0.1.0")).unwrap();
+        // v0.2.0 lost its share directory after it was installed.
+        fs::remove_dir_all(p.release(&v("v0.2.0")).join("share/fstp")).unwrap();
+        let mut host = FakeHost::new(&p);
+        let r = switch_over(
+            &p,
+            &mut host,
+            &v("v0.2.0"),
+            Some(&v("v0.1.0")),
+            Some(0),
+            true,
+        );
+        assert!(
+            matches!(&r, Err(UpgradeFail::RolledBack { to, .. }) if *to == v("v0.1.0")),
+            "{r:?}"
+        );
+        assert_eq!(live(&p), Some(v("v0.1.0")));
+        assert_eq!(
+            host.words(),
+            [
+                "stop@v0.1.0",
+                "stop@v0.1.0",
+                "setup@v0.1.0",
+                "status@v0.1.0"
+            ]
+        );
+    }
+
+    #[test]
+    fn adr028_ci_a_failed_way_back_says_the_services_may_be_stopped() {
+        let s = Scratch::new("backfails");
+        let p = on_v009(&s);
+        for (ver, m) in [("v0.1.0", "one"), ("v0.2.0", "two")] {
+            let (tb, d) = release_tarball(&s, ver, m);
+            upgrade(&p, &mut FakeHost::new(&p), &req(tb, d, false)).unwrap();
+        }
+        fs::remove_dir_all(p.release(&v("v0.1.0")).join("share/fstp")).unwrap();
+        let mut host = FakeHost::new(&p).on("setup", &[Some(1)]);
+        let r = switch_over(
+            &p,
+            &mut host,
+            &v("v0.2.0"),
+            Some(&v("v0.1.0")),
+            Some(0),
+            false,
+        );
+        assert!(
+            matches!(&r, Err(UpgradeFail::BackFailed { to, .. }) if *to == v("v0.1.0")),
+            "{r:?}"
+        );
+        assert_eq!(r.unwrap_err().code(), FAILED);
+    }
+
+    #[test]
+    fn adr028_ci_a_new_server_with_a_backup_section_installs_without_a_backup() {
+        let s = Scratch::new("fresh");
+        let p = s.places();
+        let (tb, d) = release_tarball(&s, "v0.1.0", "one");
+        let mut host = FakeHost::new(&p);
+        assert_eq!(upgrade(&p, &mut host, &req(tb, d, true)), Ok(v("v0.1.0")));
+        assert!(!host.words().iter().any(|w| w.starts_with("backup")));
+        assert!(host.words().contains(&"setup@v0.1.0".to_owned()));
+    }
+
+    #[test]
+    fn adr028_ci_a_backup_that_does_not_start_is_not_status_zero() {
+        let s = Scratch::new("nobackup");
+        let p = on_v009(&s);
+        let (tb, d) = release_tarball(&s, "v0.1.0", "one");
+        let mut host = FakeHost::new(&p).on("backup", &[None]);
+        assert_eq!(
+            upgrade(&p, &mut host, &req(tb, d, true)),
+            Err(UpgradeFail::Backup(None))
+        );
+    }
+
+    #[test]
+    fn adr028_ci_a_rerun_after_a_killed_upgrade_still_goes_back_to_the_start() {
+        let s = Scratch::new("killed");
+        let p = on_v009(&s);
+        let (tb1, d1) = release_tarball(&s, "v0.1.0", "one");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb1, d1, false)).unwrap();
+        let (tb2, d2) = release_tarball(&s, "v0.2.0", "two");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb2.clone(), d2, false)).unwrap();
+        // As if the run from v0.1.0 was killed after the switch.
+        mark(&p, Some(&v("v0.1.0"))).unwrap();
+        let mut host = FakeHost::new(&p).on("setup", &[Some(1)]);
+        let r = upgrade(&p, &mut host, &req(tb2, d2, false));
+        assert!(
+            matches!(&r, Err(UpgradeFail::RolledBack { to, .. }) if *to == v("v0.1.0")),
+            "{r:?}"
+        );
+        assert_eq!(live(&p), Some(v("v0.1.0")));
+        assert!(!marker(&p).exists());
+    }
+
+    #[test]
+    fn adr028_ci_versions_order_by_semantic_versioning() {
+        let order = [
+            "v0.1.0-alpha",
+            "v0.1.0-alpha.1",
+            "v0.1.0-alpha.beta",
+            "v0.1.0-beta",
+            "v0.1.0-beta.2",
+            "v0.1.0-beta.11",
+            "v0.1.0-rc.1",
+            "v0.1.0",
+            "v0.2.0-pilot.3",
+            "v0.2.0",
+            "v0.10.0",
+            "v1.0.0",
+        ];
+        for w in order.windows(2) {
+            assert!(v(w[0]) < v(w[1]), "{} < {}", w[0], w[1]);
+        }
+        assert!(v("v1.0.0") != v("v01.0.0"));
+        assert_ne!(v("v1.0.0").cmp(&v("v01.0.0")), Ordering::Equal);
+    }
+
+    #[test]
+    fn adr028_ci_a_rerun_sweeps_what_a_killed_run_left() {
+        let s = Scratch::new("sweep");
+        let p = on_v009(&s);
+        fs::create_dir_all(p.releases().join(".unpack-999999999/x")).unwrap();
+        fs::create_dir_all(p.incoming()).unwrap();
+        fs::write(p.incoming().join("upload-999999999.tar.gz"), "x").unwrap();
+        let (tb, d) = release_tarball(&s, "v0.1.0", "one");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb, d, false)).unwrap();
+        assert!(!p.releases().join(".unpack-999999999").exists());
+        assert!(!p.incoming().join("upload-999999999.tar.gz").exists());
+    }
+
+    #[test]
+    fn adr028_ci_a_dot_entry_cannot_open_the_unpack_directory() {
+        let s = Scratch::new("dotentry");
+        let p = s.places();
+        let src = s.0.join("src");
+        release_tree(&src, "v0.1.0", "one");
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o777)).unwrap();
+        // Packed as "./", so the archive carries a 0777 "./" entry.
+        let (tb, _) = tarball(&s.0, &src, "dot");
+        let (_, top) = unpack(&p, &tb).unwrap();
+        let tmp = unpack_dir(&top).unwrap();
+        let mode = fs::metadata(&tmp).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+}

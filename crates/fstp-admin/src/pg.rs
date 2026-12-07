@@ -54,6 +54,9 @@ pub enum PgFail {
     Migration(&'static str, u32),
     /// The migration directory is missing or malformed.
     Migrations(PathBuf),
+    /// The database lists a migration this release does not ship: it is
+    /// newer than the release. The cluster and the version.
+    Newer(&'static str, u32),
     /// A file did not read or write.
     Io,
 }
@@ -657,14 +660,25 @@ fn ledger_values(c: Cluster, v: u32, sql: &str) -> Result<(String, usize), PgFai
 /// migration created the table are recorded once it exists. A recorded
 /// version whose file changed is refused. Returns how many ran.
 ///
+/// ADR-028 "Releases and upgrades": each file runs in one
+/// transaction together with its ledger row once the ledger exists, so a
+/// failed migration changes nothing. A database whose ledger lists a
+/// version this release does not ship is newer than the release, and is
+/// refused before anything runs ([`newer_than_release`]).
+///
 /// # Errors
 ///
-/// [`PgFail::Migration`] naming the version that failed or changed.
+/// [`PgFail::Migration`] naming the version that failed or changed, or
+/// [`PgFail::Newer`].
 pub fn migrate(layout: &Layout, c: Cluster, db: &str, migrator: &str) -> Result<u32, PgFail> {
     let files = migration_files(&layout.migrations(c))?;
     let recorded = applied(layout, c, db)?;
+    if let Some(v) = newer_than_release(&files, &recorded) {
+        return Err(PgFail::Newer(c.name(), v));
+    }
     let mut ran = 0u32;
     let mut unrecorded: Vec<(u32, String, String, usize)> = Vec::new();
+    let mut has_table = !recorded.is_empty();
     for (v, path) in &files {
         let sql = std::fs::read_to_string(path)?;
         let (sum, count) = ledger_values(c, *v, &sql)?;
@@ -674,15 +688,6 @@ pub fn migrate(layout: &Layout, c: Cluster, db: &str, migrator: &str) -> Result<
             }
             continue;
         }
-        psql(
-            layout,
-            c,
-            db,
-            &format!("SET ROLE \"{migrator}\";\n{sql}"),
-            "a migration",
-        )
-        .map_err(|_| PgFail::Migration(c.name(), *v))?;
-        ran = ran.saturating_add(1);
         let name = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -690,25 +695,67 @@ pub fn migrate(layout: &Layout, c: Cluster, db: &str, migrator: &str) -> Result<
             .map(|(_, n)| n.to_owned())
             .unwrap_or_default();
         unrecorded.push((*v, name, sum, count));
-        let has_table = psql(
+        // With the ledger in place, the file and its row commit together.
+        let rows = if has_table {
+            ledger_rows(&mut unrecorded)
+        } else {
+            String::new()
+        };
+        psql(
             layout,
             c,
             db,
-            "SELECT to_regclass('fstp_migrate.schema_migrations') IS NOT NULL;",
-            "the migration ledger",
-        )? == "t";
-        if has_table {
-            let mut sql = format!("SET ROLE \"{migrator}\";\n");
-            for (v, name, sum, count) in unrecorded.drain(..) {
-                sql.push_str(&format!(
-                    "INSERT INTO fstp_migrate.schema_migrations (version, name, checksum, statement_count) \
-                     VALUES ({v}, '{name}', '\\x{sum}'::bytea, {count}) ON CONFLICT (version) DO NOTHING;\n"
-                ));
+            &format!("BEGIN;\nSET LOCAL ROLE \"{migrator}\";\n{sql}\n;\n{rows}COMMIT;\n"),
+            "a migration",
+        )
+        .map_err(|_| PgFail::Migration(c.name(), *v))?;
+        ran = ran.saturating_add(1);
+        if !has_table {
+            has_table = psql(
+                layout,
+                c,
+                db,
+                "SELECT to_regclass('fstp_migrate.schema_migrations') IS NOT NULL;",
+                "the migration ledger",
+            )? == "t";
+            if has_table {
+                let rows = ledger_rows(&mut unrecorded);
+                psql(
+                    layout,
+                    c,
+                    db,
+                    &format!("BEGIN;\nSET LOCAL ROLE \"{migrator}\";\n{rows}COMMIT;\n"),
+                    "the migration ledger",
+                )?;
             }
-            psql(layout, c, db, &sql, "the migration ledger")?;
         }
     }
     Ok(ran)
+}
+
+/// The ledger rows of `unrecorded`, which it empties.
+fn ledger_rows(unrecorded: &mut Vec<(u32, String, String, usize)>) -> String {
+    let mut sql = String::new();
+    for (v, name, sum, count) in unrecorded.drain(..) {
+        sql.push_str(&format!(
+            "INSERT INTO fstp_migrate.schema_migrations (version, name, checksum, statement_count) \
+             VALUES ({v}, '{name}', '\\x{sum}'::bytea, {count}) ON CONFLICT (version) DO NOTHING;\n"
+        ));
+    }
+    sql
+}
+
+/// The first version the ledger `recorded` lists that the release's
+/// migration `files` do not hold: the database is newer than the release,
+/// so this release's code must not open it (ADR-028 "Releases and
+/// upgrades", row "Newer database").
+#[must_use]
+pub fn newer_than_release(files: &[(u32, PathBuf)], recorded: &[(u32, String)]) -> Option<u32> {
+    recorded
+        .iter()
+        .map(|(v, _)| *v)
+        .filter(|v| !files.iter().any(|(f, _)| f == v))
+        .min()
 }
 
 #[cfg(test)]
@@ -728,6 +775,20 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    /// ADR-028 "Releases and upgrades", row "Newer database": a
+    /// ledger with a version the release does not ship is newer.
+    #[test]
+    fn adr028_ci_a_database_newer_than_the_release_is_found() {
+        let files: Vec<(u32, PathBuf)> = (1..=3).map(|v| (v, PathBuf::from("x.sql"))).collect();
+        let rec =
+            |vs: &[u32]| -> Vec<(u32, String)> { vs.iter().map(|v| (*v, String::new())).collect() };
+        assert_eq!(newer_than_release(&files, &rec(&[])), None);
+        assert_eq!(newer_than_release(&files, &rec(&[1, 2])), None);
+        assert_eq!(newer_than_release(&files, &rec(&[1, 2, 3])), None);
+        assert_eq!(newer_than_release(&files, &rec(&[1, 2, 3, 5, 4])), Some(4));
+        assert_eq!(newer_than_release(&[], &rec(&[1])), Some(1));
     }
 
     /// ADR-028 "Migrations": the repository's migration files read as

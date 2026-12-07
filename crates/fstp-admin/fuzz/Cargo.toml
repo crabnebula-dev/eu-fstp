@@ -68,6 +68,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "sums_decode"
+path = "fuzz_targets/sums_decode.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]
 
 [lints.rust]

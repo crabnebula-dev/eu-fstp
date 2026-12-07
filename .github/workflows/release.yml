@@ -1,0 +1,305 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  GIT_TERMINAL_PROMPT: "0"
+  # The same ADR-003 pins as ci.yml.
+  NODE_VERSION: "24.11.1"
+  NPM_VERSION: "11.6.2"
+  NODE_SHA256: "60e3b0a8500819514aca603487c254298cd776de0698d3cd08f11dba5b8289a8"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Builds everything with a read-only token: build scripts and proc
+  # macros of dependencies run here, so this job can publish nothing.
+  build:
+    name: build the release files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: The version
+        id: version
+        run: |
+          set -euo pipefail
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            version="$GITHUB_REF_NAME"
+            publish=true
+          else
+            # A manual run is a dry run, named after the commit.
+            version="v0.0.0-dry.$(git rev-parse --short=12 HEAD)"
+            publish=false
+          fi
+          # The grammar of fstp_admin::upgrade::Version.
+          if [[ ! $version =~ ^v[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ || ${#version} -gt 64 ]]; then
+            echo "tag must look like v1.2.3 or v1.2.3-pilot.1, got: $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+      - name: The tagged commit is on main and passed ci
+        if: steps.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "$GITHUB_SHA is not on main: tag a commit of main" >&2
+            exit 1
+          }
+          url="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1"
+          count="$(curl -fsSL --proto '=https' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            -H 'X-GitHub-Api-Version: 2022-11-28' "$url" | jq -r '.total_count')"
+          if [[ $count -lt 1 ]]; then
+            echo "no successful ci run for $GITHUB_SHA: wait for ci on main, then tag" >&2
+            exit 1
+          fi
+          echo "ci passed for $GITHUB_SHA"
+
+      - name: Install the toolchain from rust-toolchain.toml
+        run: |
+          set -euo pipefail
+          rustup toolchain install --no-self-update || rustup show
+          rustc --version
+          cargo --version
+
+      - name: Dependency allowlist, no-Python, fuzz-target and layering gates
+        run: cargo run --locked -p deps-check -- --root .
+
+      - name: Install the pinned Node.js and check its SHA-256 (ADR-003)
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/node.tar.xz"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$archive" \
+            "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz"
+          echo "$NODE_SHA256  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/node"
+          tar -xJf "$archive" -C "$RUNNER_TEMP/node" --strip-components=1
+          echo "$RUNNER_TEMP/node/bin" >> "$GITHUB_PATH"
+
+      - name: npm ci --ignore-scripts in web/
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v$NODE_VERSION"
+          test "$(npm --version)" = "$NPM_VERSION"
+          (cd web && npm ci --ignore-scripts --no-audit --no-fund)
+
+      - name: Build the binaries (release profile)
+        run: |
+          set -euo pipefail
+          cargo build --release --locked \
+            -p fstp-admin --bin fstp-admin \
+            -p fstp-cell --bin fstp-cell \
+            -p fstp-vault --bin fstp-vault \
+            -p fstp-witness --bin fstp-witness \
+            -p fstp-edge --bin fstp-edge \
+            -p fstp-control --bin fstp-control --bin fstp-pgagent \
+            -p fstp-backup --bin fstp-backup \
+            -p fstp-keyd --bin fstp-keyd
+
+      - name: Build the pages (tsc) and pack the journey UI
+        run: |
+          set -euo pipefail
+          web/node_modules/.bin/tsc -p web/tsconfig.json
+          web/node_modules/.bin/tsc -p web/build
+          node web/dist/build/pack.js web/dist web/src web/dist/app shell/main.js
+
+      # The layout fstp_admin::upgrade::check_tree accepts: one top
+      # directory fstp-<version>/ with bin/ (upgrade::BINARIES),
+      # share/fstp/ (upgrade::SHARE_DIRS: the layout fstp-admin, the cell
+      # and the vault read) and VERSION (the tag, then the commit).
+      - name: Pack the tarball and SHA256SUMS
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="fstp-$VERSION"
+          top="$RUNNER_TEMP/stage/$name"
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$top/bin" "$top/share/fstp/migrations" "$top/share/fstp/web" "$out"
+          for b in fstp-admin fstp-cell fstp-vault fstp-witness fstp-edge \
+                   fstp-control fstp-pgagent fstp-backup fstp-keyd; do
+            install -m 0755 "target/release/$b" "$top/bin/$b"
+          done
+          cp -R crates/fstp-pgstore/migrations/app "$top/share/fstp/migrations/app"
+          cp -R crates/fstp-vault/migrations/vault "$top/share/fstp/migrations/vault"
+          web="$top/share/fstp/web"
+          # auth/: the compiled modules with the shell and the stylesheets
+          # beside them, as fstp-cell's run.rs loads Pages::load(auth, auth).
+          cp -R web/dist/auth "$web/auth"
+          cp web/src/auth/shell.html "$web/auth/shell.html"
+          cp web/src/auth/*.css "$web/auth/"
+          # vault/: the compiled vault modules and their shell.
+          mkdir -p "$web/vault"
+          cp web/dist/vault/*.js "$web/vault/"
+          cp web/src/vault/shell.html "$web/vault/shell.html"
+          # app/: the packed journey UI with its asset-manifest.json.
+          cp -R web/dist/app "$web/app"
+          test -f "$web/app/asset-manifest.json"
+          # The cell, the vault and fstp-admin upgrade refuse links and
+          # hidden files, so fail here rather than on the host.
+          if find "$top" -type l -o -name '.*' | grep -q .; then
+            echo "the release holds a link or a hidden file" >&2
+            exit 1
+          fi
+          printf '%s\n%s\n' "$VERSION" "$(git rev-parse HEAD)" > "$top/VERSION"
+          # Every file gets the commit time, so two builds of one commit
+          # differ only where the compiler output differs.
+          epoch="$(git log -1 --format=%ct)"
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$epoch" \
+            -C "$RUNNER_TEMP/stage" -cf - "$name" | gzip -n -9 > "$out/$name-x86_64-linux.tar.gz"
+
+      - name: Write the SBOM and SHA256SUMS
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cargo run --locked -p deps-check -- sbom --root . \
+            --out "$RUNNER_TEMP/out/fstp-$VERSION.cdx.json" \
+            --node-version "$NODE_VERSION" --node-sha256 "$NODE_SHA256" \
+            --npm-version "$NPM_VERSION"
+          (cd "$RUNNER_TEMP/out" && sha256sum -- *.tar.gz *.cdx.json > SHA256SUMS)
+          {
+            echo '```'
+            cat "$RUNNER_TEMP/out/SHA256SUMS"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the release files for the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 3
+
+  # Publishes with the write token. It checks out nothing and builds
+  # nothing: it downloads the build job's files, checks them against
+  # SHA256SUMS, and calls the REST API with curl.
+  publish:
+    name: publish the pre-release
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/out
+
+      - name: Check the files against SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          sha256sum -c --strict SHA256SUMS
+          # Nothing more and nothing less than SHA256SUMS names.
+          test "$(ls -A | grep -vx SHA256SUMS | sort)" = "$(awk '{print $2}' SHA256SUMS | sort)"
+
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The tag, checked again here, where the token is.
+          [[ $VERSION == "$GITHUB_REF_NAME" && $VERSION =~ ^v[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]] || {
+            echo "unexpected version: $VERSION" >&2
+            exit 1
+          }
+          api() {
+            curl -fsSL --proto '=https' \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'Accept: application/vnd.github+json' \
+              -H 'X-GitHub-Api-Version: 2022-11-28' "$@"
+          }
+          # The commands of docs/guide/upgrades.md for this version. The
+          # fences are tildes because the heredoc would run backticks.
+          name="fstp-$VERSION-x86_64-linux.tar.gz"
+          base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$VERSION"
+          body="$(cat <<EOF
+          Build of $GITHUB_SHA. Pilot build: not a release in the sense of the production guide.
+
+          ## Upgrade a host
+
+          On the host, or on a second custodian's machine, in an empty directory:
+
+          ~~~sh
+          curl -fLO $base/$name
+          curl -fLO $base/SHA256SUMS
+          sudo fstp-admin upgrade $name --sums SHA256SUMS
+          ~~~
+
+          It backs up the databases, stops the services, switches and starts them again. When a step fails before any migration, it switches back by itself.
+
+          ## First install
+
+          On a host without fstp-admin:
+
+          ~~~sh
+          curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/refs/heads/main/install.sh | sudo sh -s $VERSION
+          ~~~
+
+          Or by hand, in an empty directory:
+
+          ~~~sh
+          curl -fLO $base/$name
+          curl -fLO $base/SHA256SUMS
+          sha256sum -c --ignore-missing SHA256SUMS
+          tar -xzf $name fstp-$VERSION/bin/fstp-admin
+          sudo ./fstp-$VERSION/bin/fstp-admin upgrade $name --sums SHA256SUMS
+          ~~~
+          EOF
+          )"
+          payload="$(jq -n --arg tag "$VERSION" --arg sha "$GITHUB_SHA" --arg body "$body" \
+            '{tag_name: $tag, target_commitish: $sha, name: $tag, body: $body, prerelease: true, draft: true}')"
+          id="$(api -X POST "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases" -d "$payload" | jq -r '.id')"
+          [[ $id =~ ^[0-9]+$ ]] || { echo "could not create the release" >&2; exit 1; }
+          uploads="https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets"
+          for f in "$RUNNER_TEMP"/out/*; do
+            n="$(basename "$f")"
+            case "$n" in
+              *.tar.gz) type=application/gzip ;;
+              *.json) type=application/json ;;
+              *) type=text/plain ;;
+            esac
+            api -X POST -H "Content-Type: $type" --data-binary "@$f" "$uploads?name=$n" > /dev/null
+            echo "uploaded $n"
+          done
+          # Published once every file is there, so no one sees a release
+          # without its SHA256SUMS.
+          api -X PATCH "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/$id" -d '{"draft": false}' > /dev/null
+          echo "published $VERSION" | tee -a "$GITHUB_STEP_SUMMARY"

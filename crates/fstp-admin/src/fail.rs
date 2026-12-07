@@ -250,6 +250,15 @@ fn cause_line(cause: &Cause) {
             Part::P(p),
             Part::T(" are missing or misnamed. Install them with the binaries."),
         ]),
+        Cause::Pg(PgFail::Newer(c, v)) => err(&[
+            Part::T("  The "),
+            Part::T(c),
+            Part::T(" database already has migration "),
+            Part::N(u64::from(*v)),
+            Part::T(
+                ", which this release does not ship, so a newer release migrated it. Upgrade to that release again, or run fstp-admin restore --to with the restore point that admin/upgrades.log gives for that upgrade.",
+            ),
+        ]),
         Cause::Pg(PgFail::Run(r)) => cause_line(&Cause::Run(r.clone())),
         Cause::Pg(PgFail::Job(word)) => err(&[
             Part::T("  fstp-pgagent run-job "),
