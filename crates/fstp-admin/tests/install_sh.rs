@@ -1,17 +1,21 @@
 //! ADR-028 "Releases and upgrades", first install: `install.sh` at the top
-//! of the repository, run with stand-ins for `curl` and `id` in `PATH`.
-//! The stand-in curl serves files by URL and logs every URL asked for.
-//! The release's `fstp-admin` is a stand-in that logs its arguments.
+//! of the repository, run with the real curl against a local HTTP stand-in
+//! for GitHub (`FSTP_GITHUB_API` and `FSTP_GITHUB`), and a stand-in `id`.
+//! Release downloads redirect, as GitHub's do. The release's `fstp-admin`
+//! is a stand-in that logs its arguments.
 //!
 //! `install.sh` refuses anything but Linux on x86_64, so these tests do
 //! nothing elsewhere.
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "test code")]
 
-use std::fmt::Write as _;
+use std::collections::HashMap;
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
 
 const ID: &str = "1432522352";
 const API: &str = "https://api.github.com/repositories/1432522352";
@@ -21,9 +25,61 @@ fn supported() -> bool {
     cfg!(all(target_os = "linux", target_arch = "x86_64"))
 }
 
+/// The stand-in GitHub: answers by URL path, and logs every path asked.
+#[derive(Clone, Default)]
+struct Github {
+    routes: Arc<Mutex<HashMap<String, Answer>>>,
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+#[derive(Clone)]
+enum Answer {
+    Body(Vec<u8>),
+    Redirect(String),
+}
+
+impl Github {
+    /// Serves on a loopback port and returns its base URL.
+    fn start(&self) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let me = self.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming().flatten() {
+                me.answer(conn);
+            }
+        });
+        base
+    }
+
+    fn answer(&self, mut conn: TcpStream) {
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") && conn.read(&mut byte).is_ok_and(|n| n == 1) {
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8_lossy(&head);
+        let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
+        self.log.lock().unwrap().push(path.clone());
+        let answer = self.routes.lock().unwrap().get(&path).cloned();
+        let (status, location, body) = match answer {
+            Some(Answer::Body(b)) => ("200 OK", String::new(), b),
+            Some(Answer::Redirect(to)) => ("302 Found", format!("Location: {to}\r\n"), Vec::new()),
+            None => ("404 Not Found", String::new(), Vec::new()),
+        };
+        let _ = write!(
+            conn,
+            "HTTP/1.1 {status}\r\n{location}Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = conn.write_all(&body);
+    }
+}
+
 struct Site {
     dir: PathBuf,
-    routes: String,
+    github: Github,
+    base: String,
 }
 
 impl Site {
@@ -33,22 +89,12 @@ impl Site {
         let dir =
             std::env::temp_dir().join(format!("fstp-install-sh-{tag}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for d in ["bin", "srv", "stage"] {
+        for d in ["bin", "stage", "tmp"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
-        let site = Site {
-            dir,
-            routes: String::new(),
-        };
-        site.tool(
-            "curl",
-            "out=''; prev=''; url=''\n\
-             for a; do [ \"$prev\" = -o ] && out=$a; prev=$a; url=$a; done\n\
-             printf '%s\\n' \"$url\" >> \"$0.log\"\n\
-             src=$(awk -F'\\t' -v u=\"$url\" '$1 == u { print $2; exit }' \"$0.routes\")\n\
-             [ -n \"$src\" ] || exit 22\n\
-             if [ \"$out\" = - ]; then cat \"$src\"; else cp \"$src\" \"$out\"; fi\n",
-        );
+        let github = Github::default();
+        let base = github.start();
+        let site = Site { dir, github, base };
         site.root(true);
         site
     }
@@ -63,14 +109,27 @@ impl Site {
         self.tool("id", if yes { "echo 0\n" } else { "echo 1000\n" });
     }
 
+    /// Answers `url`, written as the real GitHub URL. Release downloads
+    /// redirect to an asset path first.
     fn serve(&mut self, url: &str, body: &[u8]) {
-        let file = self
-            .dir
-            .join("srv")
-            .join(self.routes.lines().count().to_string());
-        std::fs::write(&file, body).unwrap();
-        writeln!(self.routes, "{url}\t{}", file.display()).unwrap();
-        std::fs::write(self.dir.join("bin/curl.routes"), &self.routes).unwrap();
+        let path = Self::path(url);
+        let mut routes = self.github.routes.lock().unwrap();
+        if path.contains("/releases/download/") {
+            let asset = format!("/assets/{}", routes.len());
+            routes.insert(path, Answer::Redirect(format!("{}{asset}", self.base)));
+            routes.insert(asset, Answer::Body(body.to_vec()));
+        } else {
+            routes.insert(path, Answer::Body(body.to_vec()));
+        }
+    }
+
+    /// The stand-in's path of a real GitHub URL.
+    fn path(url: &str) -> String {
+        if let Some(rest) = url.strip_prefix("https://api.github.com") {
+            format!("/api{rest}")
+        } else {
+            format!("/site{}", url.strip_prefix("https://github.com").unwrap())
+        }
     }
 
     /// Serves the repository answer, pretty-printed as GitHub does for
@@ -84,7 +143,7 @@ impl Site {
     }
 
     /// Builds the tarball of release `tag`, whose `fstp-admin` logs its
-    /// arguments, and returns it with its SHA-256.
+    /// arguments and exits with `FSTP_TEST_EXIT`, and returns it with its SHA-256.
     fn tarball(&self, tag: &str) -> (Vec<u8>, String) {
         let top = self.dir.join("stage").join(format!("fstp-{tag}"));
         std::fs::create_dir_all(top.join("bin")).unwrap();
@@ -92,7 +151,7 @@ impl Site {
         std::fs::write(
             &admin,
             format!(
-                "#!/bin/sh\necho \"{tag} $*\" >> \"{}\"\n",
+                "#!/bin/sh\necho \"{tag} $*\" >> \"{}\"\nexit ${{FSTP_TEST_EXIT:-0}}\n",
                 self.admin_log().display()
             ),
         )
@@ -140,22 +199,49 @@ impl Site {
     }
 
     fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../install.sh");
+        self.command(env).arg(script()).args(args).output().unwrap()
+    }
+
+    /// Runs `text` as `curl ... | sh -s <args>` does.
+    fn pipe(&self, text: &[u8], args: &[&str]) -> Output {
+        let mut child = self
+            .command(&[])
+            .arg("-s")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(text).unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    fn command(&self, env: &[(&str, &str)]) -> Command {
         let path = format!(
             "{}:{}",
             self.dir.join("bin").display(),
             std::env::var("PATH").unwrap_or_default()
         );
         let mut cmd = Command::new("sh");
-        cmd.arg(script)
-            .args(args)
-            .env("PATH", path)
+        cmd.env("PATH", path)
+            .env("TMPDIR", self.dir.join("tmp"))
+            .env("FSTP_GITHUB_API", format!("{}/api", self.base))
+            .env("FSTP_GITHUB", format!("{}/site", self.base))
             .env_remove("FSTP_REPOSITORY_ID")
             .env_remove("FSTP_REPOSITORY");
+        for proxy in ["http_proxy", "https_proxy", "all_proxy"] {
+            cmd.env_remove(proxy).env_remove(proxy.to_uppercase());
+        }
         for (k, v) in env {
             cmd.env(k, v);
         }
-        cmd.output().unwrap()
+        cmd
+    }
+
+    /// What the runs left in the temporary directory.
+    fn leftovers(&self) -> usize {
+        std::fs::read_dir(self.dir.join("tmp")).unwrap().count()
     }
 
     fn admin_log(&self) -> PathBuf {
@@ -166,12 +252,33 @@ impl Site {
         std::fs::read_to_string(self.admin_log()).unwrap_or_default()
     }
 
+    /// The URLs asked for, written as the real GitHub URLs, without the
+    /// asset paths that downloads redirect to.
     fn urls(&self) -> Vec<String> {
-        std::fs::read_to_string(self.dir.join("bin/curl.log"))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
+        self.github
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|p| {
+                p.strip_prefix("/api")
+                    .map(|r| format!("https://api.github.com{r}"))
+                    .or_else(|| {
+                        p.strip_prefix("/site")
+                            .map(|r| format!("https://github.com{r}"))
+                    })
+            })
             .collect()
+    }
+
+    fn assets_fetched(&self) -> usize {
+        self.github
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.starts_with("/assets/"))
+            .count()
     }
 }
 
@@ -179,6 +286,10 @@ impl Drop for Site {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+fn script() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../install.sh")
 }
 
 fn stderr(o: &Output) -> String {
@@ -212,6 +323,11 @@ fn adr028_ci_install_sh_installs_the_most_recent_release_by_repository_id() {
             format!("{DL}/v0.10.0/SHA256SUMS"),
             format!("{DL}/v0.10.0/fstp-v0.10.0-x86_64-linux.tar.gz"),
         ]
+    );
+    assert_eq!(
+        site.assets_fetched(),
+        2,
+        "both downloads follow the redirect"
     );
 }
 
@@ -418,4 +534,207 @@ fn adr028_ci_install_sh_refuses_a_bad_or_unknown_name_or_both_settings() {
         assert_eq!(site.urls().len(), urls, "{env:?}");
         assert_eq!(site.admin_calls(), "");
     }
+}
+
+#[test]
+fn adr028_ci_install_sh_refuses_another_system_before_any_request() {
+    if !supported() {
+        return;
+    }
+    for (system, machine) in [("Darwin", "x86_64"), ("Linux", "aarch64")] {
+        let site = Site::new("system");
+        site.tool(
+            "uname",
+            &format!("[ \"$1\" = -s ] && echo {system} || echo {machine}\n"),
+        );
+        let o = site.run(&[], &[]);
+        assert!(!o.status.success(), "{system} {machine}");
+        assert!(stderr(&o).contains("x86_64 only"), "{}", stderr(&o));
+        assert!(site.urls().is_empty());
+    }
+}
+
+#[test]
+fn adr028_ci_install_sh_names_a_missing_tool_before_any_request() {
+    if !supported() {
+        return;
+    }
+    let tools = ["curl", "sha256sum", "tar", "awk", "grep"];
+    for missing in tools {
+        let site = Site::new("tools");
+        let only = site.dir.join("only");
+        std::fs::create_dir(&only).unwrap();
+        std::os::unix::fs::symlink(site.dir.join("bin/id"), only.join("id")).unwrap();
+        for tool in tools
+            .iter()
+            .chain(&["sh", "uname"])
+            .filter(|t| **t != missing)
+        {
+            let real = Command::new("sh")
+                .arg("-c")
+                .arg(format!("command -v {tool}"))
+                .output()
+                .unwrap();
+            let real = String::from_utf8(real.stdout).unwrap();
+            std::os::unix::fs::symlink(real.trim(), only.join(tool)).unwrap();
+        }
+        let o = site.run(&[], &[("PATH", only.to_str().unwrap())]);
+        assert!(!o.status.success(), "{missing}");
+        assert!(
+            stderr(&o).contains(&format!("This needs {missing}.")),
+            "{missing}: {}",
+            stderr(&o)
+        );
+        assert!(site.urls().is_empty());
+    }
+}
+
+#[test]
+fn adr028_ci_install_sh_says_so_when_there_is_no_release() {
+    if !supported() {
+        return;
+    }
+    let mut site = Site::new("empty");
+    site.repository(ID, "crabnebula-dev/eu-fstp");
+    site.list(&[]);
+    let o = site.run(&[], &[]);
+    assert!(!o.status.success());
+    assert!(
+        stderr(&o).contains("Could not find a published release of crabnebula-dev/eu-fstp"),
+        "{}",
+        stderr(&o)
+    );
+    assert_eq!(site.urls().len(), 2);
+}
+
+#[test]
+fn adr028_ci_install_sh_stops_when_a_download_is_missing_and_cleans_up() {
+    if !supported() {
+        return;
+    }
+    let name = "fstp-v0.1.0-x86_64-linux.tar.gz";
+    for gone in ["SHA256SUMS", name] {
+        let mut site = Site::new("missing");
+        site.repository(ID, "crabnebula-dev/eu-fstp");
+        site.release("v0.1.0");
+        site.github
+            .routes
+            .lock()
+            .unwrap()
+            .remove(&Site::path(&format!("{DL}/v0.1.0/{gone}")));
+        let o = site.run(&["v0.1.0"], &[]);
+        assert!(!o.status.success(), "{gone}");
+        assert_eq!(site.admin_calls(), "", "{gone}");
+        assert_eq!(site.leftovers(), 0, "{gone}");
+    }
+}
+
+#[test]
+fn adr028_ci_install_sh_refuses_sums_with_a_malformed_digest() {
+    if !supported() {
+        return;
+    }
+    let name = "fstp-v0.1.0-x86_64-linux.tar.gz";
+    for digest in [
+        |hex: &str| hex.to_uppercase(),
+        |hex: &str| hex[..63].to_owned(),
+        |hex: &str| format!("{hex}0"),
+    ] {
+        let mut site = Site::new("digest");
+        site.repository(ID, "crabnebula-dev/eu-fstp");
+        let (bytes, hex) = site.tarball("v0.1.0");
+        site.serve(
+            &format!("{DL}/v0.1.0/SHA256SUMS"),
+            format!("{}  {name}\n", digest(&hex)).as_bytes(),
+        );
+        site.serve(&format!("{DL}/v0.1.0/{name}"), &bytes);
+        let o = site.run(&["v0.1.0"], &[]);
+        assert!(!o.status.success());
+        assert!(stderr(&o).contains("no line for"), "{}", stderr(&o));
+        assert_eq!(site.admin_calls(), "");
+    }
+}
+
+#[test]
+fn adr028_ci_install_sh_refuses_a_tarball_without_fstp_admin() {
+    if !supported() {
+        return;
+    }
+    let mut site = Site::new("noadmin");
+    site.repository(ID, "crabnebula-dev/eu-fstp");
+    let top = site.dir.join("stage/fstp-v0.1.0");
+    std::fs::create_dir_all(&top).unwrap();
+    std::fs::write(top.join("README"), "no binaries\n").unwrap();
+    let out = site.dir.join("stage/empty.tar.gz");
+    let ok = Command::new("tar")
+        .arg("-C")
+        .arg(site.dir.join("stage"))
+        .arg("-czf")
+        .arg(&out)
+        .arg("fstp-v0.1.0")
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    let bytes = std::fs::read(&out).unwrap();
+    let sum = Command::new("sha256sum").arg(&out).output().unwrap();
+    let hex = String::from_utf8(sum.stdout).unwrap()[..64].to_owned();
+    let name = "fstp-v0.1.0-x86_64-linux.tar.gz";
+    site.serve(
+        &format!("{DL}/v0.1.0/SHA256SUMS"),
+        format!("{hex}  {name}\n").as_bytes(),
+    );
+    site.serve(&format!("{DL}/v0.1.0/{name}"), &bytes);
+    let o = site.run(&["v0.1.0"], &[]);
+    assert!(!o.status.success());
+    assert_eq!(site.leftovers(), 0);
+}
+
+#[test]
+fn adr028_ci_install_sh_exits_as_fstp_admin_does_and_cleans_up() {
+    if !supported() {
+        return;
+    }
+    let mut site = Site::new("exit");
+    site.repository(ID, "crabnebula-dev/eu-fstp");
+    site.release("v0.1.0");
+    let o = site.run(&["v0.1.0"], &[]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(site.leftovers(), 0);
+    let o = site.run(&["v0.1.0"], &[("FSTP_TEST_EXIT", "3")]);
+    assert_eq!(o.status.code(), Some(3), "{}", stderr(&o));
+    assert_eq!(site.leftovers(), 0);
+    assert_eq!(site.admin_calls().lines().count(), 2);
+}
+
+#[test]
+fn adr028_ci_install_sh_runs_from_a_pipe_and_a_cut_download_runs_nothing() {
+    if !supported() {
+        return;
+    }
+    let text = std::fs::read(script()).unwrap();
+    let mut site = Site::new("pipe");
+    site.repository(ID, "crabnebula-dev/eu-fstp");
+    site.release("v0.1.0");
+    let o = site.pipe(&text, &["v0.1.0"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    assert_eq!(site.admin_calls().lines().count(), 1);
+    let asked = site.urls().len();
+
+    // Every cut at a line end, and every byte of the last line.
+    let last = text[..text.len() - 1]
+        .iter()
+        .rposition(|b| *b == b'\n')
+        .unwrap();
+    let cuts = text
+        .iter()
+        .enumerate()
+        .filter(|(i, b)| **b == b'\n' || *i > last)
+        .map(|(i, _)| i);
+    for cut in cuts.filter(|c| *c + 1 < text.len()) {
+        site.pipe(&text[..cut], &["v0.1.0"]);
+        assert_eq!(site.urls().len(), asked, "cut at byte {cut}");
+    }
+    assert_eq!(site.admin_calls().lines().count(), 1);
+    assert_eq!(site.leftovers(), 0);
 }

@@ -13,14 +13,18 @@
 # Releases come from the repository with the id 1432522352, since a
 # renamed or deleted repository's name can pass to someone else. For a
 # fork, set FSTP_REPOSITORY_ID=<id>, or FSTP_REPOSITORY=<owner>/<name>.
+# FSTP_GITHUB_API and FSTP_GITHUB replace https://api.github.com and
+# https://github.com, and are trusted as given.
 #
-# Everything sits in main(), called on the last line, so a download cut
-# short runs nothing.
+# Everything sits in main(), called inside braces on the last line, so a
+# download cut short anywhere runs nothing.
 
 set -eu
 
 REPOSITORY_ID="${FSTP_REPOSITORY_ID:-}"
 REPOSITORY="${FSTP_REPOSITORY:-}"
+GITHUB_API="${FSTP_GITHUB_API:-https://api.github.com}"
+GITHUB="${FSTP_GITHUB:-https://github.com}"
 
 main() {
 	if [ "$(id -u)" != 0 ]; then
@@ -47,7 +51,7 @@ main() {
 			echo "Not a repository name: $REPOSITORY" >&2
 			exit 1
 		fi
-		API="https://api.github.com/repos/$REPOSITORY"
+		API="$GITHUB_API/repos/$REPOSITORY"
 		repository="$REPOSITORY"
 	else
 		# An id, the default one included, gives the current name.
@@ -56,7 +60,7 @@ main() {
 			echo "Not a repository id: $REPOSITORY_ID" >&2
 			exit 1
 		fi
-		API="https://api.github.com/repositories/$REPOSITORY_ID"
+		API="$GITHUB_API/repositories/$REPOSITORY_ID"
 		repository="$(repository_name)"
 		if ! is_name "$repository"; then
 			echo "Could not find repository $REPOSITORY_ID on GitHub." >&2
@@ -81,13 +85,13 @@ main() {
 	fi
 
 	name="fstp-$version-x86_64-linux.tar.gz"
-	base="https://github.com/$repository/releases/download/$version"
+	base="$GITHUB/$repository/releases/download/$version"
 
 	dir="$(mktemp -d)"
 	trap 'rm -rf "$dir"' EXIT INT TERM
 	cd "$dir"
 
-	echo "Downloading FSTP $version from github.com/$repository"
+	echo "Downloading FSTP $version from $GITHUB/$repository"
 	fetch "$base/SHA256SUMS" SHA256SUMS
 	fetch "$base/$name" "$name"
 
@@ -137,9 +141,14 @@ newest() {
 		grep -Eo '"tag_name": *"[^"]*"' | head -n 1 | awk -F'"' '{ print $4 }'
 }
 
+# HTTPS only, unless a URL set above says http.
 fetch() {
-	curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
+	case "$GITHUB_API $GITHUB" in
+	*http://*) proto='=http,https' ;;
+	*) proto='=https' ;;
+	esac
+	curl -fsSL --proto "$proto" --proto-redir "$proto" --tlsv1.2 \
 		--connect-timeout 30 --max-time 900 -o "$2" "$1"
 }
 
-main "$@"
+{ main "$@"; }

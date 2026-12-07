@@ -118,6 +118,9 @@ later upgrades and on the second custodian's machine.
 It finds releases by the repository id `1432522352`, since a renamed or
 deleted repository's name can pass to someone else. For a fork, run it
 with `FSTP_REPOSITORY_ID=<id> sh` or `FSTP_REPOSITORY=<owner>/<name> sh`.
+`FSTP_GITHUB_API` and `FSTP_GITHUB` replace `https://api.github.com`
+and `https://github.com`, for a mirror or a test; they are trusted as
+given.
 
 The release description gives the same steps by hand:
 
