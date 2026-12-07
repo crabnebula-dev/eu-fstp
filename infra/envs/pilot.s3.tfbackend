@@ -1,0 +1,4 @@
+bucket    = "cn-fstp-tofu-state"
+key       = "pilot/tofu.tfstate"
+region    = "nbg1"
+endpoints = { s3 = "https://nbg1.your-objectstorage.com" }

@@ -1,0 +1,6 @@
+# Copy to envs/<your env>.s3.tfbackend. Create this bucket by hand first,
+# versioned, without object lock: it holds the state.
+bucket    = "example-fstp-tofu-state"
+key       = "staging/tofu.tfstate"
+region    = "nbg1"
+endpoints = { s3 = "https://nbg1.your-objectstorage.com" }

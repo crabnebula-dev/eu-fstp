@@ -1,0 +1,77 @@
+variable "name_prefix" {
+  description = "Prefix of the names OpenTofu gives (primary IPs, a default firewall name)."
+  type        = string
+  default     = "fstp"
+}
+
+variable "stage" {
+  description = "Label for this deployment, for example pilot or staging. Used in labels and default names."
+  type        = string
+}
+
+variable "domain" {
+  description = "Public name of the cell. The identity origin is id.<domain>."
+  type        = string
+}
+
+variable "sender_domain" {
+  description = "Domain of the proof mail sender address."
+  type        = string
+}
+
+variable "mail_smarthost" {
+  description = "Upstream relay the local Postfix hands proof mail to, as Postfix's relayhost, for example [smtp-relay.gmail.com]:587. It must accept the main server's IPv4 address."
+  type        = string
+}
+
+variable "image" {
+  description = "Image for a server built from scratch. Ignored for imported servers."
+  type        = string
+  default     = "ubuntu-26.04"
+}
+
+variable "ssh_key_names" {
+  description = "Names of Hetzner SSH keys put on a server built from scratch. Ignored for imported servers."
+  type        = list(string)
+  default     = []
+}
+
+variable "main" {
+  description = "The main server: cell, vault, witness, edge, PostgreSQL. A wrong server_type plans an in-place resize; a wrong location plans a replacement, which prevent_destroy refuses."
+  type = object({
+    name        = string
+    server_type = string
+    location    = string
+  })
+}
+
+variable "custodian" {
+  description = "The second custodian: one fstp-keyd guard on TCP 7460 (ADR-028). Best in another location than the main server."
+  type = object({
+    name        = string
+    server_type = string
+    location    = string
+  })
+}
+
+variable "firewall_name" {
+  description = "Name of the Hetzner firewall. Defaults to <name_prefix>-<stage>."
+  type        = string
+  default     = null
+}
+
+variable "ssh_source_ips" {
+  description = "Sources allowed to reach TCP 22."
+  type        = list(string)
+  default     = ["0.0.0.0/0", "::/0"]
+}
+
+variable "backup_bucket" {
+  description = "Versioned bucket for base backups, WAL and keystore snapshots (ADR-012)."
+  type        = string
+}
+
+variable "backup_cold_bucket" {
+  description = "Bucket with object lock for the second copy (ADR-012)."
+  type        = string
+}
