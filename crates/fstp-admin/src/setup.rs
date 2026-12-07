@@ -118,6 +118,31 @@ fn need_file(path: &Path, what: &'static str) -> Result<(), Fail> {
     }
 }
 
+/// The group and other permission bits a secret file must not have.
+const NOT_PRIVATE: u32 = 0o077;
+
+/// Checks that the secret file `path` exists and, when it lies in the
+/// `traversable` directory, that only its owner can read it. A secret
+/// elsewhere, such as a `tls.key` in `/etc/ssl/private`, keeps the
+/// protection of its own directory.
+fn need_secret(path: &Path, what: &'static str, traversable: Option<&Path>) -> Result<(), Fail> {
+    use std::os::unix::fs::PermissionsExt;
+    need_file(path, what)?;
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+    if !traversable.is_some_and(|dir| real(path).starts_with(real(dir))) {
+        return Ok(());
+    }
+    let mode = std::fs::metadata(path)
+        .map_err(|_| Fail::Missing(path.to_owned(), what))?
+        .permissions()
+        .mode();
+    if mode & NOT_PRIVATE == 0 {
+        Ok(())
+    } else {
+        Err(Fail::Exposed(path.to_owned(), what))
+    }
+}
+
 /// Checks what the admin supplies before anything changes.
 ///
 /// # Errors
@@ -168,31 +193,35 @@ pub fn preflight(layout: &Layout) -> Result<(), Fail> {
             return Err(Fail::Missing(dir, "the migration files (paths.share)"));
         }
     }
-    need_file(
+    let traversable = (cfg.services == Services::Systemd).then_some(cfg.paths.etc.as_path());
+    need_secret(
         &cfg.mail.password_file,
         "the mail relay password (mail.password_file)",
+        traversable,
     )?;
     if let Some(t) = &cfg.tls {
         need_file(&t.cert, "the public certificate (tls.cert)")?;
-        need_file(&t.key, "the public certificate key (tls.key)")?;
+        need_secret(&t.key, "the public certificate key (tls.key)", traversable)?;
     }
     if let Some(b) = &cfg.backup {
         need_file(
             &b.access_key_file,
             "the object store access key id (backup.access_key_file)",
         )?;
-        need_file(
+        need_secret(
             &b.secret_key_file,
             "the object store secret key (backup.secret_key_file)",
+            traversable,
         )?;
         for c in &b.copies {
             need_file(
                 &c.access_key_file,
                 "the access key id of a further object store (backup.copies)",
             )?;
-            need_file(
+            need_secret(
                 &c.secret_key_file,
                 "the secret key of a further object store (backup.copies)",
+                traversable,
             )?;
         }
     }
@@ -269,6 +298,63 @@ fn issue_to(
 fn copy(from: &Path, to: &Path, step: &'static str) -> Result<(), Fail> {
     let bytes = std::fs::read(from).map_err(io(step))?;
     write_atomic(to, &bytes, 0o600).map_err(io(step))
+}
+
+/// The public keys that other service users read by name, such as
+/// `fstp-witness register` running as the witness's user.
+const PUBLIC_KEYS: [&str; 3] = ["anchor.pub", "vault-anchor.pub", "ticket.pub"];
+
+/// Sets the permission bits of `path` to `mode` when it is a `kind` and
+/// they differ, whatever the umask did at creation.
+fn set_mode_of(
+    path: &Path,
+    kind: fn(&std::fs::Metadata) -> bool,
+    mode: u32,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let m = std::fs::symlink_metadata(path)?;
+    if kind(&m) && m.permissions().mode() & 0o777 != mode {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+fn copy_public(from: &Path, to: &Path, step: &'static str) -> Result<(), Fail> {
+    let bytes = std::fs::read(from).map_err(io(step))?;
+    write_atomic(to, &bytes, 0o644).map_err(io(step))?;
+    set_mode_of(to, std::fs::Metadata::is_file, 0o644).map_err(io(step))
+}
+
+/// Opens the public keys that hosts set up with 0600 copies still hold.
+fn open_public_keys(public: &Path, step: &'static str) -> Result<(), Fail> {
+    for name in PUBLIC_KEYS {
+        let path = public.join(name);
+        match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(io(step)(e)),
+            Ok(_) => set_mode_of(&path, std::fs::Metadata::is_file, 0o644).map_err(io(step))?,
+        }
+    }
+    Ok(())
+}
+
+fn open_public_dir(public: &Path) -> std::io::Result<()> {
+    set_mode_of(public, std::fs::Metadata::is_dir, 0o755)
+}
+
+const ETC_TRAVERSE: u32 = 0o111;
+
+/// Adds only the search bits to the configuration directory, so each
+/// service user reaches its own credentials, whose modes keep them
+/// private, and nobody can list it. Returns whether the mode changed.
+fn open_etc(etc: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(etc)?.permissions().mode() & 0o7777;
+    if mode & ETC_TRAVERSE == ETC_TRAVERSE {
+        return Ok(false);
+    }
+    std::fs::set_permissions(etc, std::fs::Permissions::from_mode(mode | ETC_TRAVERSE))?;
+    Ok(true)
 }
 
 fn put(to: &Path, bytes: &[u8], step: &'static str) -> Result<(), Fail> {
@@ -784,6 +870,10 @@ fn custodian_step(layout: &Layout) -> Result<(), Fail> {
 )]
 pub fn run(layout: &Layout) -> Result<(), Fail> {
     preflight(layout)?;
+    say_done(
+        "configuration directory traversable",
+        open_etc(&layout.cfg.paths.etc).map_err(io("configuration directory"))?,
+    );
     let m = Manager::new(layout);
     std::fs::create_dir_all(layout.admin_dir()).map_err(io("state"))?;
     let mut state = State::load(&layout.admin_dir().join("state")).map_err(io("state"))?;
@@ -858,6 +948,7 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
     keyd(layout, &m, &[Entry::Witness])?;
     let public = layout.public_dir();
     std::fs::create_dir_all(&public).map_err(io("witness keys"))?;
+    open_public_dir(&public).map_err(io("witness keys"))?;
     write_atomic(
         &layout.config_file("witness"),
         render::witness(layout).as_bytes(),
@@ -889,12 +980,12 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
             &["init-keys".as_ref(), tmp.as_os_str()],
             "cell keys",
         )?;
-        copy(
+        copy_public(
             &tmp.join("anchor.pub"),
             &public.join("anchor.pub"),
             "cell keys",
         )?;
-        copy(
+        copy_public(
             &tmp.join("ticket.pub"),
             &public.join("ticket.pub"),
             "cell keys",
@@ -920,7 +1011,7 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
             &["init-keys".as_ref(), tmp.as_os_str()],
             "vault keys",
         )?;
-        copy(
+        copy_public(
             &tmp.join("anchor.pub"),
             &public.join("vault-anchor.pub"),
             "vault keys",
@@ -935,6 +1026,7 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
         let w = stack::witness(layout);
         m.stop(&w)
             .map_err(|e| Fail::Step("witness registration", e.into()))?;
+        open_public_keys(&public, "witness registration")?;
         crate::witness::register(layout, &crate::pki::hex(&cell), &public)
             .map_err(|e| Fail::Step("witness registration", e.into()))?;
         state
@@ -1180,6 +1272,110 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("fstp-admin-{tag}-{}", random_hex(8).unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    fn set_mode(path: &Path, m: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(m)).unwrap();
+    }
+
+    #[test]
+    fn adr028_preflight_refuses_a_secret_other_users_can_read() {
+        let root = scratch("secret");
+        let f = root.join("mail.password");
+        std::fs::write(&f, b"x").unwrap();
+        for (m, ok) in [
+            (0o600, true),
+            (0o400, true),
+            (0o640, false),
+            (0o644, false),
+            (0o604, false),
+        ] {
+            set_mode(&f, m);
+            match need_secret(&f, "a secret", Some(&root)) {
+                Ok(()) => assert!(ok, "mode {m:o} passed"),
+                Err(Fail::Exposed(p, _)) => assert!(!ok && p == f, "mode {m:o}"),
+                Err(e) => panic!("mode {m:o}: {e:?}"),
+            }
+        }
+        assert!(matches!(
+            need_secret(&root.join("none"), "a secret", Some(&root)),
+            Err(Fail::Missing(..))
+        ));
+        set_mode(&f, 0o644);
+        let elsewhere = scratch("secret-elsewhere");
+        assert!(need_secret(&f, "a secret", Some(&elsewhere)).is_ok());
+        assert!(need_secret(&f, "a secret", None).is_ok());
+        assert!(matches!(
+            need_secret(&root.join("none"), "a secret", None),
+            Err(Fail::Missing(..))
+        ));
+        std::fs::remove_dir_all(&elsewhere).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn adr028_setup_makes_the_configuration_directory_traversable_only() {
+        let root = scratch("etc");
+        let etc = root.join("etc");
+        std::fs::create_dir(&etc).unwrap();
+        for (before, after, changed) in [
+            (0o700, 0o711, true),
+            (0o750, 0o751, true),
+            (0o711, 0o711, false),
+            (0o755, 0o755, false),
+        ] {
+            set_mode(&etc, before);
+            assert_eq!(open_etc(&etc).unwrap(), changed, "mode {before:o}");
+            assert_eq!(mode(&etc), after, "mode {before:o}");
+        }
+        assert_eq!(
+            open_etc(&root.join("missing")).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn adr028_setup_leaves_public_keys_readable() {
+        let root = scratch("public");
+        let src = root.join("src.pub");
+        std::fs::write(&src, b"public").unwrap();
+        copy_public(&src, &root.join("anchor.pub"), "test").unwrap();
+        assert_eq!(mode(&root.join("anchor.pub")), 0o644);
+        assert_eq!(std::fs::read(root.join("anchor.pub")).unwrap(), b"public");
+
+        std::fs::write(root.join("ticket.pub"), b"t").unwrap();
+        set_mode(&root.join("ticket.pub"), 0o600);
+        std::fs::write(root.join("other.key"), b"secret").unwrap();
+        set_mode(&root.join("other.key"), 0o600);
+        open_public_keys(&root, "test").unwrap();
+        assert_eq!(mode(&root.join("ticket.pub")), 0o644);
+        assert_eq!(mode(&root.join("other.key")), 0o600);
+        assert!(!root.join("vault-anchor.pub").exists());
+
+        assert!(copy_public(&root.join("missing.pub"), &root.join("x.pub"), "test").is_err());
+
+        let public = root.join("public");
+        std::fs::create_dir(&public).unwrap();
+        set_mode(&public, 0o750);
+        open_public_dir(&public).unwrap();
+        assert_eq!(mode(&public), 0o755);
+        open_public_dir(&public).unwrap();
+        assert_eq!(mode(&public), 0o755);
+        assert!(open_public_dir(&root.join("absent")).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     /// ADR-028 record of lane `m10/backup-followups`, row "Snapshot key
     /// upgrade": `setup` restarts the cell or the vault only while its

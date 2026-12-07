@@ -18,6 +18,10 @@ pub const WITNESS_USER: &str = "fstp-witness";
 pub const EDGE_USER: &str = "fstp-edge";
 /// The custody OS user.
 pub const KEYD_USER: &str = "fstp-keyd";
+/// The unit line that keeps a custody volume private: a production
+/// `fstp-keyd` refuses one that group or other can read, and systemd makes
+/// a `StateDirectory` 0755 by default.
+pub const PRIVATE_STATE_DIR: &str = "StateDirectoryMode=0700";
 
 /// Every OS user `setup` creates in systemd mode.
 pub const USERS: [&str; 6] = [
@@ -105,6 +109,7 @@ pub fn keyd(layout: &Layout, e: Entry) -> Vec<Service> {
             let run_dir = run.parent().map(PathBuf::from).unwrap_or_default();
             let mut unit_lines = vec![
                 format!("StateDirectory=fstp-keyd-{}", e.name()),
+                PRIVATE_STATE_DIR.into(),
                 format!("RuntimeDirectory=fstp-keyd-{}", e.name()),
                 "RuntimeDirectoryPreserve=yes".into(),
                 format!(
@@ -286,4 +291,36 @@ pub fn all(layout: &Layout) -> Vec<Service> {
     }
     out.push(edge(layout));
     out
+}
+
+#[cfg(test)]
+mod keyd_unit_tests {
+    use super::*;
+
+    #[test]
+    fn adr028_every_custody_unit_keeps_its_volume_private() {
+        let cfg = r#"{"domain":"grants.example.eu","operator_email":"admin@example.eu",
+            "mail":{"relay":"smtp.example.eu","username":"cell"}}"#;
+        let layout =
+            Layout::new(crate::config::decode(cfg.as_bytes()).unwrap_or_else(|_| panic!("config")));
+        for e in Entry::ALL {
+            for s in keyd(&layout, e) {
+                assert!(
+                    s.unit_lines.iter().any(|l| l == "StateDirectoryMode=0700"),
+                    "{}",
+                    s.name
+                );
+            }
+        }
+        let custodian = crate::custodian::custodian_service(
+            std::path::Path::new("/usr/local/bin/fstp-keyd"),
+            7460,
+        );
+        assert!(
+            custodian
+                .unit_lines
+                .iter()
+                .any(|l| l == "StateDirectoryMode=0700")
+        );
+    }
 }

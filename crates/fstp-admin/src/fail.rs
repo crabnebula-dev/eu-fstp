@@ -32,6 +32,10 @@ pub enum Fail {
     Usage,
     /// A file the admin supplies is missing: the path and what it is.
     Missing(PathBuf, &'static str),
+    /// A secret file the admin supplies that group or other can read: the
+    /// path and what it is. Every service user can traverse the
+    /// configuration directory, so its mode does not protect the file.
+    Exposed(PathBuf, &'static str),
     /// Systemd mode needs root.
     NotRoot,
     /// Direct mode needs `FSTP_DEPLOYMENT_MODE=development`.
@@ -364,6 +368,17 @@ pub fn report(f: &Fail) {
             ]);
             err(&[Part::T(
                 "Fix: put it there, then run the same command again.",
+            )]);
+        }
+        Fail::Exposed(path, what) => {
+            err(&[
+                Part::T("Other users can read "),
+                Part::T(what),
+                Part::T(": "),
+                Part::P(path),
+            ]);
+            err(&[Part::T(
+                "Fix: chmod 600 it, then run the same command again.",
             )]);
         }
         Fail::NotRoot => err(&[Part::T("Run this as root, for example with sudo.")]),

@@ -602,3 +602,39 @@ fn adr008_invitation_register_body_form_is_checked() {
     );
     assert_eq!(head(&c), before, "the refused enrolment recorded an entry");
 }
+
+/// The first admin enrols through the split token after another account
+/// signed up with a passkey.
+#[test]
+fn adr008_first_admin_enrols_after_a_self_registered_account() {
+    let c = cell();
+    let other = AccountId::from_raw(0x2b02);
+    c.backend()
+        .seed(
+            c.backend().now(),
+            vec![
+                fstp_cell_core::CellRecord::Auth(fstp_auth::AuthRecord::AccountSelfRegistered {
+                    account: other,
+                }),
+                fstp_cell_core::CellRecord::Auth(fstp_auth::AuthRecord::CredentialRegistered {
+                    account: other,
+                    credential: vec![0x2b; 16],
+                    key: fstp_auth::CoseKey::Ed25519 { x: [0x2b; 32] },
+                    user_verified: true,
+                }),
+            ],
+        )
+        .unwrap();
+    let invitee = AccountId::from_raw(0x1a01);
+    let invitation = [0x1a; 16];
+    seed_invitation(&c, invitation, invitee, true, [0; 32]);
+    let token = split_token();
+    let (id, challenge) = options(&c, &token);
+    let (att, client) = registration(challenge, &format!("https://{HOST}"));
+    let r = c.serve(post(
+        &register_path(&token),
+        &register_body(&id, &att, &client),
+    ));
+    assert_eq!(status(&r), 200, "{} {:?}", text(&r), c.logs().last());
+    assert!(state(&c).auth().first_admin_enrolled(invitee));
+}

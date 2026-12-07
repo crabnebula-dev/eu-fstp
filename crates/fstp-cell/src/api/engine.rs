@@ -187,7 +187,7 @@ where
                 };
                 gate::admit_api_command(
                     s,
-                    &view_of(row),
+                    &super::session::view_at(row, now),
                     action,
                     id,
                     meta.request.0,

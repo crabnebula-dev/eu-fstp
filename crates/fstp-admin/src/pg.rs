@@ -261,6 +261,41 @@ pub fn issue_super(layout: &Layout, c: Cluster, ca: &Ca) -> Result<(), PgFail> {
     Ok(())
 }
 
+/// Each superuser login file in the cluster's directory and the name of
+/// the agent's copy.
+const AGENT_LOGIN: [(&str, &str); 3] = [
+    ("super.pem", "fstp_super.pem"),
+    ("super.key", "fstp_super-key.pem"),
+    ("super.password", "fstp_super.password"),
+];
+
+/// Copies the superuser login of `c` into the agent's credentials where a
+/// copy differs. All sources are read first, so a missing one leaves the
+/// copies untouched. Returns whether a file was copied.
+///
+/// # Errors
+///
+/// [`PgFail`] for a missing source or a failed write.
+pub fn sync_agent_login(layout: &Layout, c: Cluster) -> Result<bool, PgFail> {
+    let creds = layout.creds(&format!("pgagent-{}", c.name()));
+    let su = layout.pg_dir(c);
+    let sources = AGENT_LOGIN
+        .iter()
+        .map(|(from, to)| Ok((*to, std::fs::read(su.join(from))?)))
+        .collect::<Result<Vec<_>, std::io::Error>>()?;
+    let mut copied = false;
+    for (to, b) in sources {
+        if std::fs::read(creds.join(to)).ok().as_deref() != Some(b.as_slice()) {
+            write_atomic(&creds.join(to), &b, 0o600)?;
+            copied = true;
+        }
+    }
+    if copied {
+        chown_pg(layout, &creds)?;
+    }
+    Ok(copied)
+}
+
 /// The agent's configuration file of `c`.
 #[must_use]
 pub fn agent_config(layout: &Layout, c: Cluster) -> PathBuf {
@@ -282,15 +317,7 @@ pub fn write_agent(
 ) -> Result<(), PgFail> {
     let creds = layout.creds(&format!("pgagent-{}", c.name()));
     std::fs::create_dir_all(&creds)?;
-    let su = layout.pg_dir(c);
-    for (from, to) in [
-        ("super.pem", "fstp_super.pem"),
-        ("super.key", "fstp_super-key.pem"),
-        ("super.password", "fstp_super.password"),
-    ] {
-        let b = std::fs::read(su.join(from))?;
-        write_atomic(&creds.join(to), &b, 0o600)?;
-    }
+    sync_agent_login(layout, c)?;
     write_atomic(&creds.join("cluster-ca.pem"), &cluster_ca.pem, 0o600)?;
     write_atomic(&creds.join("control-ca.pem"), &tunnel_ca.pem, 0o600)?;
     if crate::pki::needs_issue(&creds.join("pgagent.pem")) {

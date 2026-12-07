@@ -60,7 +60,27 @@ async function awaitingActivation(api: ApiClient): Promise<boolean> {
   }
 }
 
-async function load(): Promise<RolesAnswer> {
+/**
+ * Whether the caller holds a session, read from `me.sessions`, which the
+ * setup gate admits for everyone (R-LG-04). It tells a visitor with no
+ * session, who goes to sign in (SA-09 rule 2), from an account the gate
+ * holds back.
+ */
+async function hasSession(api: ApiClient): Promise<boolean> {
+  const op = OPERATIONS.find((o) => o.name === "me.sessions");
+  if (op === undefined || op.base !== "api") {
+    return true;
+  }
+  try {
+    const o = await api.call(op, {}, undefined, () => true);
+    return !(o.kind === "refused" && o.code === "unauthenticated");
+  } catch {
+    return true;
+  }
+}
+
+/** Reads the caller's roles through `api`. It never throws. */
+export async function readRoles(api: ApiClient): Promise<RolesAnswer> {
   const op = OPERATIONS.find((o) => o.name === "me.roles");
   const check = VALIDATORS["me.roles"];
   if (op === undefined || op.base !== "api" || check === undefined) {
@@ -71,24 +91,28 @@ async function load(): Promise<RolesAnswer> {
     box.roles = check(v) ? readMyRoles(v) : null;
     return box.roles !== null;
   };
-  client ??= createApi({ fetch: (input, init) => globalThis.fetch(input, init) });
   let o: ApiOutcome;
   try {
-    o = await client.call(op, {}, undefined, validate);
+    o = await api.call(op, {}, undefined, validate);
   } catch {
     return FAILED;
   }
   if (o.kind === "done" && box.roles !== null) {
-    const setup = box.roles.tenantAdmin ? await awaitingActivation(client) : false;
+    const setup = box.roles.tenantAdmin ? await awaitingActivation(api) : false;
     return Object.freeze({ kind: "roles", roles: box.roles, setup });
   }
   if (o.kind === "refused" && o.code === "unauthenticated") {
     return SIGNED_OUT;
   }
   if (o.kind === "refused" && isSetupRefusal(o.code, o.rule)) {
-    return SETTING_UP;
+    return (await hasSession(api)) ? SETTING_UP : SIGNED_OUT;
   }
   return FAILED;
+}
+
+function load(): Promise<RolesAnswer> {
+  client ??= createApi({ fetch: (input, init) => globalThis.fetch(input, init) });
+  return readRoles(client);
 }
 
 /** The caller's roles, read once per page load. It never throws. */

@@ -22,6 +22,7 @@
 //!   over the database of a SaaS witness, and [`serve_local`] over the
 //!   file store of a self-hosted install.
 //! - [`lock`] is the async mutex the service and the cell's link use.
+//! - [`client`] is the connection the cell and the vault keep to a witness.
 //!
 //! [`CATALOGUE`] holds the column maps of the witness database (design
 //! section 4.4): `witness.anchor`, and the receipt, withdrawal, CA and
@@ -44,6 +45,7 @@
 //! [`serve_local`] until SIGTERM (lane F-CP).
 
 pub mod chain_witness;
+pub mod client;
 pub mod config;
 // ADR-012 record of lane m10/declared-restore: the root-only console
 // command that records a declared restore.

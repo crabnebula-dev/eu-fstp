@@ -490,6 +490,13 @@ pub fn page_without_session(path: &str) -> PageAdmission {
     }
 }
 
+/// The route pattern of the `/app/` page at `path`, such as
+/// `/app/proposals/{proposal}`, or `None` for a path no page has.
+#[must_use]
+pub fn page_template(path: &str) -> Option<&'static str> {
+    fstp_access::page_of(path).map(|(row, _)| row.pattern)
+}
+
 /// The future that [`ApiCore::page`] returns.
 type PageFuture<'a> = Pin<Box<dyn Future<Output = PageAdmission> + Send + 'a>>;
 

@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use fstp_auth::{Method, SessionView};
 use fstp_cell::CellError;
 use fstp_cell::engine::{CellEngine, Unanchored, VaultClient};
+use fstp_cell::tasks::erasure::ROOT_EPOCH;
 use fstp_cell::tasks::erasure::snapshot::{self, root_ref, seal_key_aad, wrapped_of};
 use fstp_cell::tasks::erasure::{
     ErasureRunner, Keystore, KeystoreSink, LoginEmailSet, OpenRefusal, SinkFuture, display_key,
@@ -85,6 +86,8 @@ struct Sim {
     made: Mutex<Vec<[u8; 32]>>,
     seals: Mutex<Vec<[u8; 32]>>,
     next: Mutex<u64>,
+    /// The chain and epoch of every create, in order.
+    created: Mutex<Vec<(fstp_custody::Chain, u64)>>,
 }
 
 #[derive(Clone, Default)]
@@ -117,6 +120,7 @@ impl CustodyBackend for Custodian {
             };
             lock(&self.0.roots).insert(handle.clone(), key);
             lock(&self.0.made).push(key);
+            lock(&self.0.created).push((label.chain, label.epoch.0));
             Ok(RootRef {
                 backend: BackendId::Simulator,
                 cell: label.cell,
@@ -569,12 +573,12 @@ fn block_on<F: Future>(f: impl FnOnce(TokioRuntime) -> F) -> F::Output {
 
 /// The erasure of T1 and of the login email of `ERASED`, run to its end. The
 /// first request starts a batch at once, so the second joins the next
-/// one: two batches, epochs 1 and 2.
+/// one: two batches, to epochs 2 and 3 from the first root's epoch 1.
 async fn erase_and_complete(c: &mut Cell) {
     let login = c.runner.keystore().login_text(ERASED).unwrap();
     c.erase(vec![T1, login], 0xB0).await;
     c.runner.run_until_idle().await.unwrap();
-    assert_eq!(c.runner.keystore().epoch(), 2);
+    assert_eq!(c.runner.keystore().epoch(), ROOT_EPOCH + 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -653,6 +657,25 @@ fn i79_login_email_lookup_survives_restart() {
     });
 }
 
+/// ADR-004 "Epochs without gaps": custody refuses any other epoch.
+#[test]
+fn adr004_app_chain_creates_epochs_from_one_without_gaps() {
+    block_on(|rt| async move {
+        let mut c = cell(&rt).await;
+        erase_and_complete(&mut c).await;
+        let app: Vec<u64> = lock(&c.sim.0.created)
+            .iter()
+            .filter(|(chain, _)| *chain == fstp_custody::Chain::App)
+            .map(|(_, e)| *e)
+            .collect();
+        assert_eq!(app.first(), Some(&1), "a new chain starts at epoch 1");
+        for pair in app.windows(2) {
+            assert_eq!(pair[1], pair[0] + 1, "an epoch was skipped or repeated");
+        }
+        assert_eq!(app.last(), Some(&c.runner.keystore().epoch()));
+    });
+}
+
 /// I-81: after a restart, an erased text stays unreadable: the cell
 /// refuses it, the destroyed epoch's root row cannot be unwrapped, and no
 /// seal key that custody still gives opens it from the rows. A live
@@ -669,7 +692,7 @@ fn i81_destroyed_epoch_stays_unreadable_after_restart() {
         ));
         assert!(opens(&c.runner, &c.engine, T2).is_some());
         let rows = c.sink.rows();
-        for old in rows.roots.iter().filter(|r| r.epoch < 2) {
+        for old in rows.roots.iter().filter(|r| r.epoch < ROOT_EPOCH + 2) {
             assert!(matches!(old.status, RootStatus::Destroyed(_)), "I-81");
         }
         let image = c.runner.keystore().image().unwrap();
@@ -684,7 +707,9 @@ fn i81_destroyed_epoch_stays_unreadable_after_restart() {
                 )
                 .await;
             match r.epoch {
-                0 | 1 => assert!(got.is_err(), "I-81: the destroyed epoch unwrapped"),
+                e if e < ROOT_EPOCH + 2 => {
+                    assert!(got.is_err(), "I-81: the destroyed epoch unwrapped");
+                }
                 _ => seals.push(got.unwrap()),
             }
         }
@@ -717,7 +742,11 @@ fn i81_erasure_resumes_from_tables_after_a_restart_at_every_step() {
             }
             c.restart().await;
             c.runner.run_until_idle().await.unwrap();
-            assert_eq!(c.runner.keystore().epoch(), 1, "after step {k}");
+            assert_eq!(
+                c.runner.keystore().epoch(),
+                ROOT_EPOCH + 1,
+                "after step {k}"
+            );
             assert!(
                 matches!(
                     c.runner.open_text(&c.engine.state(), T1),
@@ -767,7 +796,11 @@ fn i81_erasure_resumes_after_a_failed_table_write_at_every_step() {
             assert!(failed, "write {k} never failed");
             c.restart().await;
             c.runner.run_until_idle().await.unwrap();
-            assert_eq!(c.runner.keystore().epoch(), 1, "after write {k}");
+            assert_eq!(
+                c.runner.keystore().epoch(),
+                ROOT_EPOCH + 1,
+                "after write {k}"
+            );
             assert!(
                 matches!(
                     c.runner.open_text(&c.engine.state(), T1),
@@ -777,7 +810,7 @@ fn i81_erasure_resumes_after_a_failed_table_write_at_every_step() {
             );
             assert!(opens(&c.runner, &c.engine, T2).is_some(), "after write {k}");
             let ks = c.runner.keystore();
-            assert_eq!(ks.live_roots(), vec![1], "after write {k}");
+            assert_eq!(ks.live_roots(), vec![ROOT_EPOCH + 1], "after write {k}");
         });
     }
 }

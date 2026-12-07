@@ -60,6 +60,9 @@ pub(crate) enum Rule {
     Adr024,
     /// The spec rule of a domain refusal.
     Spec(&'static str),
+    /// The log class of an internal fault that answered 500. The reply
+    /// never names it.
+    Fault(&'static str),
 }
 
 impl Rule {
@@ -75,7 +78,7 @@ impl Rule {
             Rule::Th05 => "TH-05",
             Rule::Th26 => "TH-26",
             Rule::Adr024 => "ADR-024",
-            Rule::Spec(s) => s,
+            Rule::Spec(s) | Rule::Fault(s) => s,
         }
     }
 }
@@ -314,7 +317,73 @@ pub(crate) fn exec_failed(e: &ExecError) -> Reply {
         | ExecError::Store(_)
         | ExecError::Fold(_)
         | ExecError::Unfoldable(_)
-        | ExecError::Protocol => Reply::refuse(StatusCode::INTERNAL_SERVER_ERROR, None, "internal"),
+        | ExecError::Protocol => Reply::refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            fault_class(e).map(Rule::Fault),
+            "internal",
+        ),
+    }
+}
+
+/// The log class of an execution fault that answers 500, or `None` for
+/// any other error (R-NF-02).
+pub(crate) fn fault_class(e: &ExecError) -> Option<&'static str> {
+    use fstp_ledger::StoreError as S;
+    Some(match e {
+        ExecError::NoCommandId => "fault.no_command_id",
+        ExecError::NotACommand => "fault.not_a_command",
+        ExecError::Protocol => "fault.protocol",
+        ExecError::Store(S::Unavailable) => "fault.store.unavailable",
+        ExecError::Store(S::TimeOutOfRange) => "fault.store.time_out_of_range",
+        ExecError::Store(S::Full) => "fault.store.full",
+        ExecError::Store(S::EmptyBatch) => "fault.store.empty_batch",
+        // `StoreError` is non-exhaustive: a later kind logs as a store fault.
+        ExecError::Store(_) => "fault.store",
+        ExecError::Fold(f) => fold_class(Folding::Stored, *f),
+        ExecError::Unfoldable(f) => fold_class(Folding::Decided, *f),
+        ExecError::ReservedCommandId
+        | ExecError::NotASystemCommandId
+        | ExecError::VaultFault
+        | ExecError::Refused(_)
+        | ExecError::CommandIdMismatch
+        | ExecError::CommandIdTaken { .. }
+        | ExecError::Contended
+        | ExecError::NotImplemented(_) => return None,
+    })
+}
+
+/// Which batch the fold refused: one the store holds, or the one the
+/// command decided.
+#[derive(Clone, Copy)]
+enum Folding {
+    Stored,
+    Decided,
+}
+
+/// The log class of a fold refusal.
+const fn fold_class(at: Folding, f: fstp_cell_core::FoldError) -> &'static str {
+    use Folding::{Decided, Stored};
+    use fstp_cell_core::FoldError::{Engine, NotImplemented};
+    use fstp_domain::FoldError as D;
+    match (at, f) {
+        (Stored, NotImplemented(_)) => "fault.fold.not_implemented",
+        (Stored, Engine(D::NotImplemented)) => "fault.fold.engine_not_implemented",
+        (Stored, Engine(D::UnknownEntity)) => "fault.fold.unknown_entity",
+        (Stored, Engine(D::DuplicateId)) => "fault.fold.duplicate_id",
+        (Stored, Engine(D::TimeBackwards)) => "fault.fold.time_backwards",
+        (Stored, Engine(D::OutOfOrder)) => "fault.fold.out_of_order",
+        (Stored, Engine(D::CorrectionTarget)) => "fault.fold.correction_target",
+        (Stored, Engine(D::SealedStage)) => "fault.fold.sealed_stage",
+        (Stored, Engine(D::Inconsistent)) => "fault.fold.inconsistent",
+        (Decided, NotImplemented(_)) => "fault.unfoldable.not_implemented",
+        (Decided, Engine(D::NotImplemented)) => "fault.unfoldable.engine_not_implemented",
+        (Decided, Engine(D::UnknownEntity)) => "fault.unfoldable.unknown_entity",
+        (Decided, Engine(D::DuplicateId)) => "fault.unfoldable.duplicate_id",
+        (Decided, Engine(D::TimeBackwards)) => "fault.unfoldable.time_backwards",
+        (Decided, Engine(D::OutOfOrder)) => "fault.unfoldable.out_of_order",
+        (Decided, Engine(D::CorrectionTarget)) => "fault.unfoldable.correction_target",
+        (Decided, Engine(D::SealedStage)) => "fault.unfoldable.sealed_stage",
+        (Decided, Engine(D::Inconsistent)) => "fault.unfoldable.inconsistent",
     }
 }
 
@@ -629,6 +698,9 @@ const HTML: &str = "text/html; charset=utf-8";
 /// amendment).
 const HOME: &str = "/app/";
 
+/// Where home sends a browser with no live session (SA-09 rule 2).
+const LOGIN: &str = "/auth/login";
+
 /// The body of a path under `/p/` that no route matches, as the web
 /// adapter's public route decoder refuses it.
 const NO_ROUTE: &[u8] = br#"{"code":"not_found","rule":"route"}"#;
@@ -736,9 +808,9 @@ pub(crate) fn unrouted_public(path: &str) -> bool {
 /// - under `/p/`: a browser page request goes to the programme's public
 ///   home or home ([`unknown_public_page`]), and any other request gets
 ///   404 `{"code":"not_found","rule":"route"}`;
-/// - home `/app/` itself, which this front serves no shell for yet: the
-///   styled "Page not found" page with 404, which the SA-09 redirects
-///   land on (`crate::http::site::not_found`);
+/// - home `/app/` itself, which this front serves no shell for yet: 303
+///   to sign-in without a live session (SA-09 rule 2), and otherwise the
+///   styled "Page not found" page with 404 (`crate::http::site::not_found`);
 /// - every other path: the router's empty 404, which the front turns into
 ///   303 to home for a browser page request.
 pub(crate) async fn unrouted<B: Backend>(ctx: &Ctx<B>, req: &Request) -> (Response, Outcome) {
@@ -760,13 +832,66 @@ pub(crate) async fn unrouted<B: Backend>(ctx: &Ctx<B>, req: &Request) -> (Respon
             Reply::fixed(StatusCode::NOT_FOUND, JSON, NO_ROUTE)
         }
     } else if path == HOME && get {
-        Reply::fixed(
-            StatusCode::NOT_FOUND,
-            HTML,
-            crate::http::site::not_found().as_bytes(),
-        )
+        match signed_in(ctx, req).await {
+            Ok(true) => Reply::fixed(
+                StatusCode::NOT_FOUND,
+                HTML,
+                crate::http::site::not_found().as_bytes(),
+            ),
+            Ok(false) => Reply::see_other(LOGIN),
+            Err(unavailable) => unavailable,
+        }
     } else {
         return (Response::new(StatusCode::NOT_FOUND), Outcome { rule: None });
     };
     reply.into_response()
+}
+
+/// Whether `req` carries a session of this cell that the gate admits now.
+async fn signed_in<B: Backend>(ctx: &Ctx<B>, req: &Request) -> Result<bool, Reply> {
+    let c = match caller(ctx, req).await {
+        Ok(c) => c,
+        Err(r) if r.status == StatusCode::SERVICE_UNAVAILABLE => return Err(r),
+        Err(_) => return Ok(false),
+    };
+    let s = ctx.backend.state().await.map_err(unavailable)?;
+    let now = ctx.backend.now();
+    let holdings = crate::routes::auth::holds(&s, c.row.account, now);
+    Ok(crate::routes::auth::live(&s, &c.row, holdings, now))
+}
+
+#[cfg(test)]
+mod fault_tests {
+    use super::*;
+    use fstp_cell_core::FoldError;
+    use fstp_ledger::StoreError;
+
+    #[test]
+    fn rnf02_internal_faults_log_their_class_and_reply_alike() {
+        for (e, class) in [
+            (
+                ExecError::Store(StoreError::Unavailable),
+                "fault.store.unavailable",
+            ),
+            (
+                ExecError::Unfoldable(FoldError::Engine(fstp_domain::FoldError::Inconsistent)),
+                "fault.unfoldable.inconsistent",
+            ),
+            (
+                ExecError::Fold(FoldError::NotImplemented("op")),
+                "fault.fold.not_implemented",
+            ),
+            (ExecError::Protocol, "fault.protocol"),
+        ] {
+            let r = exec_failed(&e);
+            assert_eq!(r.status, StatusCode::INTERNAL_SERVER_ERROR, "{e:?}");
+            assert_eq!(r.rule, Some(Rule::Fault(class)), "{e:?}");
+            assert_eq!(r.rule.map(Rule::as_str), Some(class));
+            assert_eq!(r.body, br#"{"error":"internal"}"#, "{e:?}");
+        }
+        for e in [ExecError::VaultFault, ExecError::Contended] {
+            assert_eq!(fault_class(&e), None, "{e:?}");
+            assert_ne!(exec_failed(&e).status, StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    }
 }

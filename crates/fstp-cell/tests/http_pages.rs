@@ -272,8 +272,8 @@ fn navigate(f: &Front<MemoryBackend, MemoryLog>, path: &str) -> Response {
 /// SA-09 amendment (Daniel, 2026-11-15): on the cell's page origin, a
 /// browser page request for a path no route serves goes home, 303 to
 /// `/app/`, under the cell CSP. A request that is not a navigation keeps
-/// the 404 of design section 8.7, and so does `/app/` itself, which this
-/// front does not serve, so the redirect never loops.
+/// the 404 of design section 8.7. `/app/` itself sends a signed-out
+/// browser to sign-in, so the redirect never loops.
 #[test]
 fn sa09_unknown_browser_pages_go_home() {
     for f in [front(Some(loaded())), front(None)] {
@@ -293,8 +293,78 @@ fn sa09_unknown_browser_pages_go_home() {
             );
             assert_eq!(get(&f, path).status.as_u16(), 404, "{path}");
         }
-        assert_eq!(navigate(&f, "/app/").status.as_u16(), 404);
+        assert_eq!(navigate(&f, "/app/").status.as_u16(), 303);
         assert_eq!(navigate(&f, "/api/v1/nonexistent").status.as_u16(), 404);
         assert_eq!(navigate(&f, "/auth/magic").status.as_u16(), 200);
+    }
+}
+
+/// A pages directory as a release installs it: modules, shell and
+/// stylesheets side by side.
+fn installed() -> PathBuf {
+    let dir = scratch("installed");
+    std::fs::create_dir_all(dir.join("pages")).unwrap();
+    std::fs::write(dir.join("main.js"), b"import './pages/login.js';\n").unwrap();
+    std::fs::write(dir.join("pages").join("login.js"), b"export {};\n").unwrap();
+    std::fs::write(dir.join("shell.html"), SHELL).unwrap();
+    std::fs::write(dir.join("auth.css"), b"main { margin: 0; }\n").unwrap();
+    std::fs::write(dir.join("tokens.css"), b":root { }\n").unwrap();
+    dir
+}
+
+#[test]
+fn adr003_installed_pages_directory_loads() {
+    let dir = installed();
+    let pages = Pages::load(&dir, &dir).unwrap();
+    assert_eq!(pages.shell(), SHELL);
+    let paths: Vec<&str> = pages.asset_paths().collect();
+    assert_eq!(
+        paths,
+        ["auth.css", "main.js", "pages/login.js", "tokens.css"],
+        "served another set"
+    );
+    assert_eq!(pages.asset("auth.css").unwrap().content_type, CSS);
+    assert_eq!(pages.asset("main.js").unwrap().content_type, JAVASCRIPT);
+}
+
+#[test]
+fn adr003_installed_pages_directory_refuses_planted_files() {
+    for (planted, body) in [
+        ("main.js.map", &b"{}"[..]),
+        ("main.ts", b"source"),
+        ("other.html", b"<html></html>"),
+        ("shell.htm", b"<html></html>"),
+        ("pages/extra.css", b"x { }"),
+    ] {
+        let dir = installed();
+        std::fs::write(dir.join(planted), body).unwrap();
+        assert!(
+            matches!(Pages::load(&dir, &dir), Err(PagesError::Name(_))),
+            "{planted} beside an installed build loaded"
+        );
+    }
+    #[cfg(unix)]
+    {
+        let dir = installed();
+        let shell = dir.join("shell.html");
+        let real = dir.join("real.html");
+        std::fs::rename(&shell, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &shell).unwrap();
+        assert!(
+            Pages::load(&dir, &dir).is_err(),
+            "a shell link in an installed build loaded"
+        );
+    }
+}
+
+#[test]
+fn adr003_separate_compiled_directory_still_refuses_sources() {
+    for planted in ["auth.css", "shell.html"] {
+        let (compiled, sources) = fixture();
+        std::fs::write(compiled.join(planted), b"x").unwrap();
+        assert!(
+            matches!(Pages::load(&compiled, &sources), Err(PagesError::Name(_))),
+            "{planted} in a separate compiled directory loaded"
+        );
     }
 }

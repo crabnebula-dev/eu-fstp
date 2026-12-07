@@ -249,8 +249,45 @@ fn outbox_rows(req: &AppendRequest) -> Option<Vec<fstp_pgstore::OutboxRow>> {
     bodies.next().is_none().then_some(rows)
 }
 
+/// The log class of an append fault that callers see as an unavailable
+/// store, or `None` for a refusal (R-NF-02).
+fn append_fault_class(f: &AppendFault) -> Option<&'static str> {
+    match f {
+        AppendFault::Refused(_)
+        | AppendFault::StepUpStale
+        | AppendFault::StepUpReplayed
+        | AppendFault::PendingConfirmed => None,
+        AppendFault::SessionEndReplayed => Some("fault.append.session_end"),
+        AppendFault::OutboxDuplicate => Some("fault.append.outbox_duplicate"),
+        AppendFault::Unknown => Some("fault.append.unknown"),
+        AppendFault::Pending(s) => Some(match s {
+            StoreFault::Witness(_) => "fault.pending.witness",
+            StoreFault::Database(_) => "fault.pending.database",
+            StoreFault::Pool(_) => "fault.pending.pool",
+            StoreFault::OutOfOrder => "fault.pending.out_of_order",
+            _ => "fault.pending.store",
+        }),
+        AppendFault::Fault(s) => Some(match s {
+            StoreFault::Database(_) => "fault.append.database",
+            StoreFault::Pool(_) => "fault.append.pool",
+            StoreFault::Witness(_) => "fault.append.witness",
+            StoreFault::OutOfOrder => "fault.append.out_of_order",
+            StoreFault::OtherHeadPending => "fault.append.other_head",
+            StoreFault::Audit(_) => "fault.append.audit",
+            StoreFault::ReceiptUnsigned => "fault.append.receipt_unsigned",
+            StoreFault::Corrupt(_) => "fault.append.corrupt",
+            StoreFault::SealRefused => "fault.append.seal_refused",
+            _ => "fault.append.store",
+        }),
+    }
+}
+
 /// The engine's error of a refused append.
 fn append_error(f: AppendFault) -> CellAppendError {
+    if let Some(class) = append_fault_class(&f) {
+        // A failed write loses the line only.
+        let _ = fstp_obs::log_to_stderr(&fstp_obs::LogEvent::StoreFault { class });
+    }
     match f {
         AppendFault::Refused(e) => CellAppendError::Ledger(e),
         AppendFault::StepUpStale => CellAppendError::StepUpStale,
@@ -645,6 +682,27 @@ mod tests {
         );
         let unavailable = CellAppendError::Ledger(AppendError::Store(StoreError::Unavailable));
         assert_eq!(append_error(AppendFault::SessionEndReplayed), unavailable);
+        // R-NF-02
+        for f in [
+            AppendFault::Unknown,
+            AppendFault::SessionEndReplayed,
+            AppendFault::OutboxDuplicate,
+            AppendFault::Pending(StoreFault::OutOfOrder),
+            AppendFault::Pending(StoreFault::WrongRole),
+            AppendFault::Fault(StoreFault::OutOfOrder),
+            AppendFault::Fault(StoreFault::OtherHeadPending),
+            AppendFault::Fault(StoreFault::ReceiptUnsigned),
+            AppendFault::Fault(StoreFault::Corrupt("gap")),
+            AppendFault::Fault(StoreFault::WrongRole),
+        ] {
+            let class = append_fault_class(&f).unwrap_or_else(|| panic!("{f:?}"));
+            assert!(
+                fstp_obs::encode_log(&fstp_obs::LogEvent::StoreFault { class }).is_ok(),
+                "{class}"
+            );
+        }
+        assert_eq!(append_fault_class(&AppendFault::StepUpStale), None);
+        assert_eq!(append_fault_class(&AppendFault::PendingConfirmed), None);
         assert_eq!(append_error(AppendFault::Unknown), unavailable);
         let dup = AppendError::DuplicateCommand {
             at: Seq::from_raw(4),

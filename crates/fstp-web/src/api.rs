@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use fstp_api_core::decode::{Method as ApiMethod, decode_route};
+use fstp_api_core::decode::{Method as ApiMethod, api_template, decode_route};
 use fstp_api_core::{ApiCore, ApiError, Credential, PeerKey, RequestHead};
 use fstp_http::{Headers, Method, Request, Response, StatusCode};
 use fstp_json::ToJson;
@@ -167,7 +167,8 @@ async fn call_core(core: &ApiCore, cred: Credential, req: Request) -> Response {
         Ok(op) => op,
         Err(e) => return api_error(e),
     };
-    match core.dispatch(cred, &head(&req), op).await {
+    let route = api_template(&op);
+    let mut resp = match core.dispatch(cred, &head(&req), op).await {
         Ok(r) => {
             let status = StatusCode::from_u16(r.http_status()).unwrap_or(StatusCode::OK);
             Response::with_body(
@@ -177,7 +178,9 @@ async fn call_core(core: &ApiCore, cred: Credential, req: Request) -> Response {
             )
         }
         Err(e) => api_error(e),
-    }
+    };
+    resp.log.route = route;
+    resp
 }
 
 /// The request head of `req` for the API core. It carries the peer the
@@ -191,14 +194,20 @@ pub(crate) fn head(req: &Request) -> RequestHead {
 }
 
 /// The response for an [`ApiError`]. It carries a stable code only and
-/// never names an account or an operation (R-CF-03).
+/// never names an account or an operation (R-CF-03). Its log note names
+/// the rule of a refusal.
 pub(crate) fn api_error(e: ApiError) -> Response {
     let status = StatusCode::from_u16(e.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    Response::with_body(
+    let mut resp = Response::with_body(
         status,
         "application/json",
         e.to_json().to_compact().into_bytes(),
-    )
+    );
+    resp.log.rule = match e {
+        ApiError::Refused { rule, .. } => Some(rule),
+        ApiError::NotImplemented(_) => None,
+    };
+    resp
 }
 
 #[cfg(test)]

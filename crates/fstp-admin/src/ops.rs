@@ -35,6 +35,71 @@ pub(crate) fn backup_env(layout: &Layout, c: Cluster) -> (&'static str, PathBuf)
     )
 }
 
+/// Issues the replication certificate in `dir` when it is missing or near
+/// its end. Returns whether it issued one.
+fn issue_repl(dir: &Path, ca: &crate::pki::Ca, step: &'static str) -> Result<bool, Fail> {
+    if !crate::pki::needs_issue(&dir.join("repl.pem")) {
+        return Ok(false);
+    }
+    let i = ca
+        .issue(&Leaf {
+            cn: REPL_ROLE,
+            ou: None,
+            kind: CertKind::Client,
+            dns: &[],
+            ips: &[],
+        })
+        .map_err(|e| Fail::Step(step, Cause::Pki(e)))?;
+    write_pair(dir, "repl.pem", "repl.key", &i).map_err(|e| Fail::Step(step, Cause::Pki(e)))?;
+    Ok(true)
+}
+
+/// Gives the backup credentials `dir` to `root:postgres` with the
+/// directory at 0750, in systemd mode.
+fn own_backup_creds(
+    layout: &Layout,
+    m: &Manager,
+    dir: &Path,
+    step: &'static str,
+) -> Result<(), Fail> {
+    if layout.cfg.services == Services::Systemd {
+        // archive_command runs as postgres: it reads the object store
+        // keys and the key file, never the replication login.
+        let mut g = Command::new("chown");
+        g.arg("-R").arg("root:postgres").arg(dir);
+        run_ok(&mut g, &m.log()).map_err(|e| Fail::Step(step, e.into()))?;
+        let mut d = Command::new("chmod");
+        d.arg("0750").arg(dir);
+        run_ok(&mut d, &m.log()).map_err(|e| Fail::Step(step, e.into()))?;
+    }
+    Ok(())
+}
+
+/// Renews the database agent's superuser login and the replication
+/// certificate of each cluster. The agent and `pg_basebackup` read them
+/// at each run, so nothing restarts. Returns whether a login changed.
+fn renew_job_logins(
+    layout: &Layout,
+    m: &Manager,
+    cas: &[(Cluster, &crate::pki::Ca)],
+) -> Result<bool, Fail> {
+    let step = "renew";
+    let mut changed = false;
+    for (c, ca) in cas {
+        let agent = layout.creds(&format!("pgagent-{}", c.name()));
+        if agent.is_dir() && layout.pg_dir(*c).is_dir() {
+            changed |=
+                crate::pg::sync_agent_login(layout, *c).map_err(|e| Fail::Step(step, e.into()))?;
+        }
+        let backup = layout.creds(&format!("backup-{}", c.name()));
+        if layout.cfg.backup.is_some() && backup.is_dir() && issue_repl(&backup, ca, step)? {
+            own_backup_creds(layout, m, &backup, step)?;
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
 /// Sets up the backup agent of each cluster when the configuration names
 /// an object store. `None` when it names none.
 ///
@@ -76,19 +141,7 @@ pub fn setup_backups(
             write_atomic(&dir.join(to), &bytes, 0o640).map_err(io(step))?;
         }
         write_atomic(&dir.join("db-ca.pem"), &ca.pem, 0o600).map_err(io(step))?;
-        if crate::pki::needs_issue(&dir.join("repl.pem")) {
-            let i = ca
-                .issue(&Leaf {
-                    cn: REPL_ROLE,
-                    ou: None,
-                    kind: CertKind::Client,
-                    dns: &[],
-                    ips: &[],
-                })
-                .map_err(|e| Fail::Step(step, Cause::Pki(e)))?;
-            write_pair(&dir, "repl.pem", "repl.key", &i)
-                .map_err(|e| Fail::Step(step, Cause::Pki(e)))?;
-        }
+        issue_repl(&dir, ca, step)?;
         let password = match std::fs::read_to_string(dir.join("repl.password")) {
             Ok(p) if !p.trim().is_empty() => p.trim().to_owned(),
             _ => {
@@ -116,16 +169,7 @@ pub fn setup_backups(
         if let Some(text) = crate::render::backup(layout, c, &id) {
             write_atomic(&backup_env(layout, c).1, text.as_bytes(), 0o644).map_err(io(step))?;
         }
-        if layout.cfg.services == Services::Systemd {
-            // archive_command runs as postgres: it reads the object store
-            // keys and the key file, never the replication login.
-            let mut g = Command::new("chown");
-            g.arg("-R").arg("root:postgres").arg(&dir);
-            run_ok(&mut g, &m.log()).map_err(|e| Fail::Step(step, e.into()))?;
-            let mut d = Command::new("chmod");
-            d.arg("0750").arg(&dir);
-            run_ok(&mut d, &m.log()).map_err(|e| Fail::Step(step, e.into()))?;
-        }
+        own_backup_creds(layout, m, &dir, step)?;
         // ADR-012 record of lane m10/backup-format: the key file is bound
         // to the agent's writer key. A key file from before that lane has
         // no writer key, so `upgrade-keys` binds one, and a base backup
@@ -878,40 +922,14 @@ pub fn backup_entries(route_feed: bool) -> Vec<Entry> {
     crate::custodian::copy_entries(route_feed)
 }
 
-/// `fstp-admin backup-keys <dest>`: one passphrase-sealed copy per custody
-/// entry, each with its copy id in `<entry>.fkx.id`, and the sealed key
-/// files beside them (ADR-028 "Simple key backup", lane L16). Each entry
-/// stops for its copy and starts again. When every copy is guarded, each
-/// entry's passphrase follows as `<entry>.passphrase`, which
-/// `restore-keys` reads (part 3 of the record of lane `m10/guard-key`,
-/// decided by Daniel on 2026-11-24).
-///
-/// # Errors
-///
-/// [`Fail::Waits`] in direct mode or when `fstp-keyd` has no `export` yet,
-/// [`Fail::Missing`] for a directory that holds a copy or a passphrase.
-pub fn backup_keys(layout: &Layout, state: &mut State, dest: &Path) -> Result<(), Fail> {
-    if layout.cfg.custody_simulator.is_some() {
-        return Err(Fail::Waits(
-            "the custody simulator keeps its keys in memory, so there is nothing to copy",
-        ));
-    }
-    // Decided by Daniel on 2026-11-23: every copy is guarded by the
-    // second custodian (ADR-028 record of lane `m10/guard-key`).
-    if layout.cfg.custodian.is_none() && layout.cfg.services == crate::config::Services::Systemd {
-        return Err(Fail::Waits(
-            "the second custodian: run fstp-admin pair-custodian <host> first",
-        ));
-    }
-    let step = "key copy";
-    if let Some(file) = crate::custodian::occupied(dest) {
-        return Err(Fail::Missing(
-            file,
-            "nothing: pick an empty directory for the copy",
-        ));
-    }
-    crate::custodian::private_dir(dest).map_err(io(step))?;
-    let m = Manager::new(layout);
+/// Copies each custody entry to `dest`, stopping its key service for the
+/// copy. Returns whether every copy is guarded.
+fn copy_each_entry(
+    layout: &Layout,
+    m: &Manager,
+    dest: &Path,
+    step: &'static str,
+) -> Result<bool, Fail> {
     let mut guarded = true;
     for e in backup_entries(crate::route::ROUTE_FEED) {
         let file = dest.join(format!("{}.fkx", e.name()));
@@ -973,6 +991,56 @@ pub fn backup_keys(layout: &Layout, state: &mut State, dest: &Path) -> Result<()
             Part::Name(&id),
         ]);
     }
+    Ok(guarded)
+}
+
+/// `fstp-admin backup-keys <dest>`: one passphrase-sealed copy per custody
+/// entry, each with its copy id in `<entry>.fkx.id`, and the sealed key
+/// files beside them (ADR-028 "Simple key backup"). Each entry
+/// stops for its copy and starts again. When every copy is guarded, each
+/// entry's passphrase follows as `<entry>.passphrase`, which
+/// `restore-keys` reads (ADR-028).
+///
+/// # Errors
+///
+/// [`Fail::Waits`] in direct mode or when `fstp-keyd` has no `export` yet,
+/// [`Fail::Missing`] for a directory that holds a copy or a passphrase.
+pub fn backup_keys(layout: &Layout, state: &mut State, dest: &Path) -> Result<(), Fail> {
+    if layout.cfg.custody_simulator.is_some() {
+        return Err(Fail::Waits(
+            "the custody simulator keeps its keys in memory, so there is nothing to copy",
+        ));
+    }
+    // Every copy is guarded by the second custodian (ADR-028).
+    if layout.cfg.custodian.is_none() && layout.cfg.services == crate::config::Services::Systemd {
+        return Err(Fail::Waits(
+            "the second custodian: run fstp-admin pair-custodian <host> first",
+        ));
+    }
+    let step = "key copy";
+    if let Some(file) = crate::custodian::occupied(dest) {
+        return Err(Fail::Missing(
+            file,
+            "nothing: pick an empty directory for the copy",
+        ));
+    }
+    crate::custodian::private_dir(dest).map_err(io(step))?;
+    let m = Manager::new(layout);
+    // Stopping a key service also stops every unit that needs it.
+    let before = m.running_of(stack::all(layout));
+    let copied = copy_each_entry(layout, &m, dest, step);
+    let again = m.start_all(&before).map_err(|c| Fail::Step(step, c.into()));
+    let guarded = match copied {
+        Ok(g) => g,
+        Err(e) => {
+            if again.is_err() {
+                out(&[Part::T(
+                    "  failed   some services did not start again: run fstp-admin start",
+                )]);
+            }
+            return Err(e);
+        }
+    };
     for (from, to) in [
         (
             layout.creds("cell").join("cell-keys.sealed"),
@@ -1011,6 +1079,8 @@ pub fn backup_keys(layout: &Layout, state: &mut State, dest: &Path) -> Result<()
             &crate::pki::now().to_string(),
         )
         .map_err(io(step))?;
+    // Only now, so a rerun never meets a half-filled directory.
+    again?;
     if with_passphrases {
         out(&[
             Part::T("The copy and the passphrases that open it are in "),
@@ -1036,6 +1106,9 @@ fn fstp_keyd_credential() -> &'static str {
     "fstp-keyd-passphrase"
 }
 
+/// The origin certificate file a service serves, public and in PEM.
+const ORIGIN_CERT: &str = "origin.pem";
+
 fn sidecars(layout: &Layout) -> String {
     let mut out = String::new();
     for dir in ["cell", "vault", "witness", "edge"] {
@@ -1043,7 +1116,10 @@ fn sidecars(layout: &Layout) -> String {
             let mut names: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
             names.sort();
             for p in names {
-                if p.extension().is_some_and(|x| x == "expires") {
+                // An admin's own certificate has no expiry file.
+                if p.extension().is_some_and(|x| x == "expires")
+                    || p.file_name().is_some_and(|n| n == ORIGIN_CERT)
+                {
                     out.push_str(&std::fs::read_to_string(&p).unwrap_or_default());
                 }
             }
@@ -1081,12 +1157,13 @@ pub fn renew(layout: &Layout) -> Result<(), Fail> {
     if layout.cfg.services == crate::config::Services::Systemd
         && crate::custodian::ensure_clients(layout)?
     {
-        for e in crate::custodian::guarded_entries() {
-            for s in stack::keyd(layout, e) {
-                m.stop(&s).map_err(|e| Fail::Step("renew", e.into()))?;
-                m.ensure(&s).map_err(|e| Fail::Step("renew", e.into()))?;
-            }
-        }
+        let before = m.running_of(stack::all(layout));
+        let keyd: Vec<crate::svc::Service> = crate::custodian::guarded_entries()
+            .into_iter()
+            .flat_map(|e| stack::keyd(layout, e))
+            .collect();
+        m.restart_keeping(&keyd, &before)
+            .map_err(|e| Fail::Step("renew", e.into()))?;
         out(&[Part::T(
             "  done     custodian certificates renewed and key custody restarted",
         )]);
@@ -1118,6 +1195,15 @@ pub fn renew(layout: &Layout) -> Result<(), Fail> {
         )]);
     }
     crate::route::ensure_own(layout, &m, cell)?;
+    if renew_job_logins(
+        layout,
+        &m,
+        &[(Cluster::App, &cas.app_db), (Cluster::Vault, &cas.vault_db)],
+    )? {
+        out(&[Part::T(
+            "  done     database agent and backup logins renewed",
+        )]);
+    }
     Ok(())
 }
 
@@ -1150,6 +1236,151 @@ pub fn stop(layout: &Layout) -> Result<(), Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_layout(tag: &str, backup: bool) -> (PathBuf, Layout) {
+        let root = std::env::temp_dir().join(format!(
+            "fstp-admin-{tag}-{}-{}",
+            std::process::id(),
+            crate::pki::now()
+        ));
+        let store = if backup {
+            r#""backup":{"endpoint":"s3.example.eu","region":"gra","bucket":"fstp-backups","port":443},"#
+        } else {
+            ""
+        };
+        let cfg = format!(
+            r#"{{"domain":"grants.example.eu","operator_email":"admin@example.eu",
+            "mail":{{"relay":"smtp.example.eu","username":"cell"}},"services":"direct",{store}
+            "paths":{{"etc":"{0}/etc","state":"{0}/state","bin":"{0}/bin","pg_bin":"/usr/lib/postgresql/16/bin"}}}}"#,
+            root.display()
+        );
+        let layout =
+            Layout::new(crate::config::decode(cfg.as_bytes()).unwrap_or_else(|_| panic!("config")));
+        (root, layout)
+    }
+
+    fn put(dir: &Path, name: &str, text: &str) {
+        std::fs::create_dir_all(dir).unwrap_or_else(|_| panic!("dir"));
+        std::fs::write(dir.join(name), text).unwrap_or_else(|_| panic!("{name}"));
+    }
+
+    fn read(p: &Path) -> String {
+        std::fs::read_to_string(p).unwrap_or_else(|_| panic!("{}", p.display()))
+    }
+
+    #[test]
+    fn adr028_renew_reissues_the_logins_only_setup_wrote() {
+        let (root, layout) = temp_layout("job-logins", true);
+        let app_ca = crate::pki::Ca::open_or_create(&root.join("ca"), "app-db")
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        let vault_ca = crate::pki::Ca::open_or_create(&root.join("ca"), "vault-db")
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        let su = layout.pg_dir(Cluster::App);
+        let agent = layout.creds("pgagent-app");
+        for (from, to) in [
+            ("super.pem", "fstp_super.pem"),
+            ("super.key", "fstp_super-key.pem"),
+            ("super.password", "fstp_super.password"),
+        ] {
+            put(&su, from, &format!("renewed {from}"));
+            put(&agent, to, "old");
+        }
+        let soon = crate::pki::now().saturating_add(3_600);
+        let later = crate::pki::now().saturating_add(30 * 86_400);
+        let app_backup = layout.creds("backup-app");
+        put(&app_backup, "repl.pem", "old cert");
+        put(&app_backup, "repl.pem.expires", &soon.to_string());
+        let vault_backup = layout.creds("backup-vault");
+        put(&vault_backup, "repl.pem", "current cert");
+        put(&vault_backup, "repl.pem.expires", &later.to_string());
+
+        let m = Manager::new(&layout);
+        let cas = [(Cluster::App, &app_ca), (Cluster::Vault, &vault_ca)];
+        assert!(renew_job_logins(&layout, &m, &cas).unwrap_or_else(|e| panic!("{e:?}")));
+
+        assert_eq!(read(&agent.join("fstp_super.pem")), "renewed super.pem");
+        assert_eq!(read(&agent.join("fstp_super-key.pem")), "renewed super.key");
+        assert_eq!(
+            read(&agent.join("fstp_super.password")),
+            "renewed super.password"
+        );
+        assert!(!crate::pki::needs_issue(&app_backup.join("repl.pem")));
+        assert!(read(&app_backup.join("repl.pem")).starts_with("-----BEGIN CERTIFICATE-----"));
+        assert!(app_backup.join("repl.key").is_file());
+        assert_eq!(read(&vault_backup.join("repl.pem")), "current cert");
+        assert_eq!(
+            crate::pki::expires(&vault_backup.join("repl.pem")),
+            Some(later)
+        );
+
+        assert!(!renew_job_logins(&layout, &m, &cas).unwrap_or_else(|e| panic!("{e:?}")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn adr028_renew_leaves_logins_a_host_does_not_use() {
+        let (root, layout) = temp_layout("job-logins-none", false);
+        let ca = crate::pki::Ca::open_or_create(&root.join("ca"), "app-db")
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        put(&layout.pg_dir(Cluster::App), "super.pem", "renewed");
+        let backup = layout.creds("backup-app");
+        let soon = crate::pki::now().saturating_add(3_600);
+        put(&backup, "repl.pem", "old cert");
+        put(&backup, "repl.pem.expires", &soon.to_string());
+
+        let m = Manager::new(&layout);
+        assert!(
+            !renew_job_logins(&layout, &m, &[(Cluster::App, &ca)])
+                .unwrap_or_else(|e| panic!("{e:?}"))
+        );
+        assert_eq!(read(&backup.join("repl.pem")), "old cert");
+        assert!(!layout.creds("pgagent-app").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn adr028_renew_refuses_an_agent_without_its_source_login() {
+        let (root, layout) = temp_layout("job-logins-missing", false);
+        let ca = crate::pki::Ca::open_or_create(&root.join("ca"), "app-db")
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        put(&layout.pg_dir(Cluster::App), "super.pem", "renewed");
+        put(&layout.creds("pgagent-app"), "fstp_super.pem", "old");
+
+        let m = Manager::new(&layout);
+        assert!(matches!(
+            renew_job_logins(&layout, &m, &[(Cluster::App, &ca)]),
+            Err(Fail::Step("renew", _))
+        ));
+        assert_eq!(
+            read(&layout.creds("pgagent-app").join("fstp_super.pem")),
+            "old"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn adr028_renew_sees_a_new_origin_certificate() {
+        let (root, layout) = temp_layout("sidecars", false);
+        assert_eq!(sidecars(&layout), "", "no credentials yet");
+        let cell = layout.creds("cell");
+        std::fs::create_dir_all(&cell).unwrap_or_else(|_| panic!("dir"));
+        let write = |name: &str, text: &str| {
+            std::fs::write(cell.join(name), text).unwrap_or_else(|_| panic!("{name}"));
+        };
+        write(ORIGIN_CERT, "cert one");
+        write("origin.key", "key one");
+        write("client.expires", "100");
+        let first = sidecars(&layout);
+        write("origin.key", "key two");
+        write("notes.txt", "other");
+        assert_eq!(sidecars(&layout), first, "a file that is neither counted");
+        write(ORIGIN_CERT, "cert two");
+        let second = sidecars(&layout);
+        assert_ne!(second, first, "a renewed origin certificate");
+        write("client.expires", "200");
+        assert_ne!(sidecars(&layout), second, "a renewed expiry");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// I-81, ADR-012 record of lane m10/backup-followups, row "Database
     /// restart": the services restarted after a database cluster restart

@@ -175,12 +175,16 @@ pub fn write(data_dir: &Path, target: Option<u64>, run: Run) -> Result<(), Backu
     Ok(())
 }
 
+/// The search path of every tool this module runs. Debian and Ubuntu keep
+/// `runuser`, which a restore as root needs, only in an sbin directory.
+const TOOL_PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
+
 /// Whether this process runs as root.
 fn is_root() -> bool {
     Command::new("id")
         .arg("-u")
         .env_clear()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", TOOL_PATH)
         .output()
         .is_ok_and(|o| o.stdout.trim_ascii() == b"0")
 }
@@ -226,7 +230,7 @@ pub fn check(pg_bindir: &Path, data_dir: &Path, target: Option<u64>) -> Result<(
     let mut cmd = if root {
         let ok = Command::new("chown")
             .env_clear()
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", TOOL_PATH)
             .arg("-R")
             .arg(format!("{PG_OS_USER}:{PG_OS_USER}"))
             .arg(data_dir)
@@ -243,7 +247,7 @@ pub fn check(pg_bindir: &Path, data_dir: &Path, target: Option<u64>) -> Result<(
     };
     let port = free_port()?;
     cmd.env_clear()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", TOOL_PATH)
         .env("LC_ALL", "C")
         .arg("-D")
         .arg(data_dir)
@@ -297,6 +301,32 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn restore_finds_runuser_on_the_tool_path() {
+        use std::process::Command;
+        let in_sbin = ["/usr/sbin/runuser", "/sbin/runuser"]
+            .iter()
+            .any(|p| std::path::Path::new(p).is_file());
+        let in_bin = ["/usr/bin/runuser", "/bin/runuser"]
+            .iter()
+            .any(|p| std::path::Path::new(p).is_file());
+        if !in_sbin {
+            return;
+        }
+        let run = |path: &str| {
+            Command::new("runuser")
+                .arg("--version")
+                .env_clear()
+                .env("PATH", path)
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
+        assert!(run(super::TOOL_PATH));
+        if !in_bin {
+            assert!(!run("/usr/bin:/bin"));
+        }
+    }
 
     /// ADR-012 record of lane `m10/backup-pitr`: the target time reaches
     /// PostgreSQL in UTC, the check run shuts down, the final run

@@ -138,6 +138,9 @@ pub fn router(core: Arc<ApiCore>, config: WebConfig) -> Result<WebRouter, WebErr
     build(Backend::Core(core), config)
 }
 
+/// The route of the verified assets.
+const ASSETS: &str = "/app/assets/{file}";
+
 /// The router over `backend`.
 pub(crate) fn build(backend: Backend, config: WebConfig) -> Result<WebRouter, WebError> {
     let shell = shell::render(&config.assets, None);
@@ -173,13 +176,16 @@ pub(crate) fn build(backend: Backend, config: WebConfig) -> Result<WebRouter, We
         )
         .map_err(route)?
         .get(
-            "/app/assets/{file}",
+            ASSETS,
             handler_fn(move |req: Request| {
                 let s = Arc::clone(&to_assets);
                 async move {
-                    s.assets
+                    let mut resp = s
+                        .assets
                         .response_for(req.target.path().as_bytes())
-                        .unwrap_or_else(reply::not_found)
+                        .unwrap_or_else(reply::not_found);
+                    resp.log.route = Some(ASSETS);
+                    resp
                 }
             }),
         )
@@ -200,7 +206,8 @@ pub(crate) fn build(backend: Backend, config: WebConfig) -> Result<WebRouter, We
 
 /// Every `/app` path the routes do not match: 404 under `/app/assets`,
 /// 405 for a method other than `GET` and `HEAD`, and otherwise the page
-/// gate of SA-09 before the shell ([`page`]).
+/// gate of SA-09 before the shell ([`page`]). The log names the page
+/// pattern.
 async fn app_fallback(s: &Shared, req: &Request) -> Response {
     let path = req.target.path();
     if path == "/app/assets" || path.starts_with("/app/assets/") {
@@ -231,7 +238,9 @@ async fn app_fallback(s: &Shared, req: &Request) -> Response {
         },
         Backend::Refusing => fstp_api_core::page_without_session(path),
     };
-    page(s, path, admission, &look(s, theme))
+    let mut resp = page(s, path, admission, &look(s, theme));
+    resp.log.route = fstp_api_core::page_template(path);
+    resp
 }
 
 /// The look of the shell for a viewer whose theme is `theme`: the

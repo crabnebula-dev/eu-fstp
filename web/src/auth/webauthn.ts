@@ -16,6 +16,7 @@ import { record } from './api.js';
 /** Why a ceremony did not complete. Each code has a catalogue message. */
 export type FailureCode =
   | 'cancelled'
+  | 'not_saved'
   | 'unsupported'
   | 'refused'
   | 'session'
@@ -86,11 +87,17 @@ function available(): void {
   }
 }
 
-/** The failure of a browser ceremony error. */
-function ceremonyFailure(e: unknown): Failure {
+/**
+ * The failure of a browser ceremony error. A password manager that cannot
+ * save a new passkey ends the ceremony as if the person cancelled it, so a
+ * failed `create` says the passkey was not saved.
+ */
+function ceremonyFailure(e: unknown, creating = false): Failure {
   if (e instanceof Failure) return e;
   const name = e instanceof Error ? e.name : '';
-  if (name === 'NotAllowedError' || name === 'AbortError') return new Failure('cancelled');
+  if (name === 'NotAllowedError' || name === 'AbortError') {
+    return new Failure(creating ? 'not_saved' : 'cancelled');
+  }
   if (name === 'NotSupportedError' || name === 'SecurityError') return new Failure('unsupported');
   if (name === 'InvalidStateError') return new Failure('refused');
   return new Failure('malformed');
@@ -149,6 +156,6 @@ export async function registration(
       credential_id: member(j, 'rawId'),
     };
   } catch (e) {
-    throw ceremonyFailure(e);
+    throw ceremonyFailure(e, true);
   }
 }
