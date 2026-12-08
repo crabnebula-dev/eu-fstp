@@ -828,7 +828,7 @@ async fn elfa(seed: &mut Seeder<'_>, opens: i64, deadline: i64) -> Result<(), St
             ),
             ("funder.action_number", "101298715"),
             ("funder.action_acronym", "ELFA"),
-            ("funder.coordinator_name", "CrabNebula Ltd"),
+            ("funder.coordinator_name", "CrabNebula Ltd."),
             ("funder.coordinator_contact", "privacy@crabnebula.dev"),
         ],
     )
@@ -2028,7 +2028,7 @@ mod tests {
             let card = fstp_api_core::port::funding_card(&state, PROGRAMME).unwrap();
             assert_eq!(card.name, "SuperSAFE");
             assert_eq!(card.grant_number.as_deref(), Some("101342989"));
-            assert_eq!(card.coordinator_name.as_deref(), Some("CrabNebula Ltd"));
+            assert_eq!(card.coordinator_name.as_deref(), Some("CrabNebula Ltd."));
             assert_eq!(
                 card.coordinator_contact.as_deref(),
                 Some("privacy@crabnebula.dev")
@@ -2071,7 +2071,7 @@ mod tests {
             let card = fstp_api_core::port::funding_card(&state, ELFA).unwrap();
             assert_eq!(card.name, "ELFA");
             assert_eq!(card.grant_number.as_deref(), Some("101298715"));
-            assert_eq!(card.coordinator_name.as_deref(), Some("CrabNebula Ltd"));
+            assert_eq!(card.coordinator_name.as_deref(), Some("CrabNebula Ltd."));
             assert_eq!(
                 card.coordinator_contact.as_deref(),
                 Some("privacy@crabnebula.dev")

@@ -8,7 +8,7 @@ Replaces: `agreements.text.sub_processors` in `crates/fstp-signup/src/render.rs`
 
 ---
 
-## Sub-processors of CrabNebula Ltd for the FSTP platform
+## Sub-processors of CrabNebula Ltd. for the FSTP platform
 
 | Sub-processor | Service | Data | Location | Contract |
 | --- | --- | --- | --- | --- |

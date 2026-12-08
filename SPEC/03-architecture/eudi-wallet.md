@@ -5,7 +5,7 @@
 | Mode | Registered party | Where it runs |
 | --- | --- | --- |
 | Tenant registration | The tenant operator | Inside the tenant cell |
-| Intermediary | CrabNebula Ltd, acting on behalf of the tenant | Stateless intermediary service in the SaaS |
+| Intermediary | CrabNebula Ltd., acting on behalf of the tenant | Stateless intermediary service in the SaaS |
 
 ## Rules
 

@@ -6,7 +6,7 @@ Legal party: CrabNebula Ltd. Data Protection Officer (DPO): Daniel Thompson-Yvet
 
 Used where: the sign-up page and the sign-in page ("Terms and privacy wording" and "access terms" in `docs/design/03-applicant-screens.md`). No catalogue entry or route for terms exists yet.
 
-Scope: people who use the platform: applicants, team members, guardians, reviewers, programme staff and tenant admins. The tenant's own agreement with CrabNebula Ltd is separate (`tenant-agreements/saas-terms.md`). The programme rules sit in each call's Guide for Applicants and in the grant contract.
+Scope: people who use the platform: applicants, team members, guardians, reviewers, programme staff and tenant admins. The tenant's own agreement with CrabNebula Ltd. is separate (`tenant-agreements/saas-terms.md`). The programme rules sit in each call's Guide for Applicants and in the grant contract.
 
 Drafting notes for Daniel (not part of the terms):
 
@@ -17,7 +17,7 @@ Drafting notes for Daniel (not part of the terms):
 
 ## 1. Who we are
 
-The platform is operated by CrabNebula Ltd, 27 Triq it-Tramuntana, Birgu BRG1160, Malta. Company Registration Number: C 103590. Each funding programme on the platform is run by an organisation, called the "programme operator" here. The programme operator decides on proposals, grants and payments. For most programmes, the programme operator is a funder, and CrabNebula Ltd only operates the platform. For two programmes, CrabNebula Ltd is itself the programme operator (SuperSAFE, grant agreement 101342989, and ELFA, grant agreement 101298715).
+The platform is operated by CrabNebula Ltd., 27, Triq it-Tramuntana, Birgu, BRG 1160, Malta. Company Registration Number: C 103590. Each funding programme on the platform is run by an organisation, called the "programme operator" here. The programme operator decides on proposals, grants and payments. For most programmes, the programme operator is a funder, and CrabNebula Ltd. only operates the platform. For two programmes, CrabNebula Ltd. is itself the programme operator (SuperSAFE, grant agreement 101342989, and ELFA, grant agreement 101298715).
 
 ## 2. Your account
 
@@ -57,7 +57,7 @@ TODO(legal): L-14, the governing law and any external redress for applicants and
 
 We aim to keep the platform available. We may need to interrupt it for maintenance or security. Deadlines are set by each programme. Submit well before a deadline.
 
-TODO(legal): whether a platform outage near a deadline needs a stated remedy, and who decides it (CrabNebula Ltd or the programme operator).
+TODO(legal): whether a platform outage near a deadline needs a stated remedy, and who decides it (CrabNebula Ltd. or the programme operator).
 
 ## 8. Illegal content and notices
 
@@ -65,7 +65,7 @@ TODO(legal): the point of contact for authorities and users, the notice and acti
 
 ## 9. Suspension
 
-The programme operator or CrabNebula Ltd may suspend an account that breaks these terms or puts the service at risk. We tell you why, unless the law or security prevents it.
+The programme operator or CrabNebula Ltd. may suspend an account that breaks these terms or puts the service at risk. We tell you why, unless the law or security prevents it.
 
 ## 10. Liability
 

@@ -2,8 +2,10 @@
 
 Status: drafts for Daniel's review, 2026-11-21 (lane L14). Nothing here is approved, and nothing is wired into the product.
 
-- Legal party: **CrabNebula Ltd**.
-- Data Protection Officer (DPO) of CrabNebula Ltd: **Daniel Thompson-Yvetot**, formally designated (Daniel, 2026-11-21).
+- Legal party: **CrabNebula Ltd.**.
+- Data Protection Officer (DPO) of CrabNebula Ltd.: **Daniel Thompson-Yvetot**, formally designated (Daniel, 2026-11-21).
+
+**Basis for all legal content.** CrabNebula Ltd. is established in Malta. Maltese law is the basis for every legal page, disclosure and legal reading in this repository. CrabNebula's German branch has no legal power and must never be used as a basis for any content, disclosure or legal reading. (Instruction recorded by Elizabeth Duck, 2026-12-08.)
 
 Daniel's instruction of 2026-11-21: "I want you to draft all the legal texts, but create a folder for them under /legal and write them in markdown. CrabNebula Ltd. Is the legal party and I am the responsible data officer."
 
@@ -35,7 +37,7 @@ Daniel's instruction of 2026-11-21: "I want you to draft all the legal texts, bu
 | [14-complaints-grant-and-contract-texts.md](14-complaints-grant-and-contract-texts.md) | Complaint screens, negotiation summary, grant acceptance, signature and decline, payment texts, support note | W5, W6, W9 |
 | [15-footer-texts.md](15-footer-texts.md) | The mandatory footer elements | W8, P-68, I-69 |
 | [16-data-act-information.md](16-data-act-information.md) | Data Act information for tenant organisations | P4, L-04 |
-| [tenant-agreements/saas-terms.md](tenant-agreements/saas-terms.md) | SaaS terms between CrabNebula Ltd and a tenant | P1 |
+| [tenant-agreements/saas-terms.md](tenant-agreements/saas-terms.md) | SaaS terms between CrabNebula Ltd. and a tenant | P1 |
 | [tenant-agreements/dpa.md](tenant-agreements/dpa.md) | Data processing agreement | P2 |
 | [tenant-agreements/sub-processors.md](tenant-agreements/sub-processors.md) | Sub-processor list | P2, P3, L-15 |
 | [funder-profiles/horizon-europe/guide.v1.md](funder-profiles/horizon-europe/guide.v1.md) | Guide for Applicants template with sections 9 and 11 drafted | L-08, L-12 |
@@ -45,19 +47,19 @@ Daniel's instruction of 2026-11-21: "I want you to draft all the legal texts, bu
 
 **Q1. Who is controller, and who is processor? Answered by Daniel, 2026-11-21.**
 
-- On a funder tenant, the funder is the controller of its programme data, and CrabNebula Ltd is its processor, as in `SPEC/05-compliance/gdpr.md`.
-- CrabNebula Ltd also coordinates two grant programmes of its own. For those it is the controller, as tenant and coordinator. They are SuperSAFE, grant agreement 101342989, and ELFA, grant agreement 101298715 (supplied by Daniel, 2026-11-21).
-- CrabNebula Ltd is controller of control plane data (tenant sign-up, billing) and licence registration data.
-- The earlier alternative, CrabNebula Ltd as controller of platform accounts, is dropped.
+- On a funder tenant, the funder is the controller of its programme data, and CrabNebula Ltd. is its processor, as in `SPEC/05-compliance/gdpr.md`.
+- CrabNebula Ltd. also coordinates two grant programmes of its own. For those it is the controller, as tenant and coordinator. They are SuperSAFE, grant agreement 101342989, and ELFA, grant agreement 101298715 (supplied by Daniel, 2026-11-21).
+- CrabNebula Ltd. is controller of control plane data (tenant sign-up, billing) and licence registration data.
+- The earlier alternative, CrabNebula Ltd. as controller of platform accounts, is dropped.
 - The controller identity is a per-tenant value, `{{controller.legal_name}}`, `{{controller.address}}`, `{{controller.privacy_contact}}`, `{{controller.dpo_contact}}` and `{{controller.supervisory_authority}}`. A funder tenant names itself. The tenant of the two CrabNebula programmes names CrabNebula Ltd. No setting holds this value yet (see Q4).
 - Where the value cannot be a placeholder, the drafts give one text per case. The Guide summary has a platform default for funders (02, A1) and a tenant override for CrabNebula's programmes (02, A2), through the existing `GuideNoticeOverride`.
 - Updated drafts: `01-privacy-notice.md` sections 1, 2 and 13; `02-...` sections A, C and D; `04-terms-of-use.md` section 1; `tenant-agreements/dpa.md`; `tenant-agreements/saas-terms.md` section 4.
 
-**Q2. Daniel's title. Answered by Daniel, 2026-11-21.** Daniel Thompson-Yvetot is the formally designated Data Protection Officer (DPO) of CrabNebula Ltd. The drafts name him as DPO with a dedicated DPO contact. DPO contact, supplied by Daniel on 2026-11-21: privacy@crabnebula.dev, 27 Triq it-Tramuntana, Birgu BRG1160, Malta.
+**Q2. Daniel's title. Answered by Daniel, 2026-11-21.** Daniel Thompson-Yvetot is the formally designated Data Protection Officer (DPO) of CrabNebula Ltd. The drafts name him as DPO with a dedicated DPO contact. DPO contact, supplied by Daniel on 2026-11-21: privacy@crabnebula.dev, 27, Triq it-Tramuntana, Birgu, BRG 1160, Malta.
 
 **Q3. The Guide's privacy statement address. Answered by Daniel, 2026-11-21.** `PLATFORM_PRIVACY_STATEMENT_URL` stays the address of the platform privacy notice. The Guide sentence is reworded to name the platform notice. The Funding & Tenders Portal Privacy Statement gets a separate sentence where Horizon Europe requires it: section 12 of the Horizon Europe Guide and the two R-NG-06 notices. Its address stays TODO(legal) (L-09).
 
-**Q4. Tenant values. Answered by Daniel, 2026-11-22.** A tenant setting, "Legal details", which the non-technical operator fills on the admin branding page. It holds the controller's legal name, address, registered address, privacy contact, DPO name and contact, supervisory authority, accessibility contact, accessibility response time, company registration number, VAT number and EU Transparency Register number. These fill the `{{controller.*}}` and `{{tenant.*}}` placeholders. Built by lane L36 (`docs/adr/ADR-037-tenant-legal-details-and-legal-pages.md`, operation `tenant.set_legal_details`). The demo cell seeds CrabNebula Ltd's values. `06-imprint.md` gained a section "This programme portal" with these placeholders. Daniel, 2026-11-23: saving the details needs no step-up. The imprint names no governing law, which stays in the terms of use, so the governing law field is gone. The accessibility response time is a new field. The demo seeds privacy@crabnebula.dev as the accessibility contact and "15 working days" as the response time.
+**Q4. Tenant values. Answered by Daniel, 2026-11-22.** A tenant setting, "Legal details", which the non-technical operator fills on the admin branding page. It holds the controller's legal name, address, registered address, privacy contact, DPO name and contact, supervisory authority, accessibility contact, accessibility response time, company registration number, VAT number and EU Transparency Register number. These fill the `{{controller.*}}` and `{{tenant.*}}` placeholders. Built by lane L36 (`docs/adr/ADR-037-tenant-legal-details-and-legal-pages.md`, operation `tenant.set_legal_details`). The demo cell seeds CrabNebula Ltd.'s values. `06-imprint.md` gained a section "This programme portal" with these placeholders. Daniel, 2026-11-23: saving the details needs no step-up. The imprint names no governing law, which stays in the terms of use, so the governing law field is gone. The accessibility response time is a new field. The demo seeds privacy@crabnebula.dev as the accessibility contact and "15 working days" as the response time.
 
 **Q5. Outcome emails. Answered by Daniel, 2026-11-22.** One template per outcome. The code has the template ids `outcome-selected`, `outcome-not-selected`, `outcome-ineligible` and `outcome-declined`, wired to drafts A1 to A4 of `09-emails.md` (ADR-036 section 7). The wording stays a draft, pending Daniel's approval.
 
@@ -166,24 +168,24 @@ The drafts do not claim these. Each is marked `[NOT BUILT]` where it appears.
 
 ## Everything Daniel must supply or verify
 
-Facts about CrabNebula Ltd (items 1, 2, 3 and 5 supplied by Daniel on 2026-11-21; the others stay open):
+Facts about CrabNebula Ltd. (items 1, 2, 3 and 5 supplied by Daniel on 2026-11-21; items 4, 11 and 12 supplied by Elizabeth Duck on 2026-12-08; items 6 to 10 confirmed by Elizabeth Duck on 2026-12-08):
 
-1. Registered address. Supplied 2026-11-21: 27 Triq it-Tramuntana, Birgu BRG1160, Malta.
+1. Registered address. Supplied 2026-11-21: 27, Triq it-Tramuntana, Birgu, BRG 1160, Malta.
 2. Company number. Supplied 2026-11-21: Company Registration Number C 103590. The registry name is not stated and is not used.
 3. VAT number. Supplied 2026-11-21: MT29710913. Also supplied: EU Transparency Register number 3419964101239-38, now in the imprint.
-4. General contact email.
-5. Dedicated DPO email and postal address. Supplied 2026-11-21: privacy@crabnebula.dev, 27 Triq it-Tramuntana, Birgu BRG1160, Malta. The same email is the general privacy contact.
-6. Support email or URL.
-7. Accessibility contact email.
-8. Switching contact.
-9. Address of the platform attribution link.
-10. DSA points of contact for authorities and users (G-14).
-11. Vulnerability reporting contact (CRA, L-03).
-12. Size category under the SME definition, with linked enterprises (L-16).
+4. General contact email. Supplied 2026-12-08: info@crabnebula.dev. Applied to the imprint.
+5. Dedicated DPO email and postal address. Supplied 2026-11-21: privacy@crabnebula.dev, 27, Triq it-Tramuntana, Birgu, BRG 1160, Malta. The same email is the general privacy contact.
+6. Support email or URL. Confirmed 2026-12-08: info@crabnebula.dev. Applied to the support note (`14-complaints-grant-and-contract-texts.md` section F and `web/src/operations/messages.en.ts`).
+7. Accessibility contact email. Confirmed 2026-12-08: info@crabnebula.dev, for CrabNebula Ltd. as platform operator. Applied to the accessibility statement. The demo tenant seed keeps privacy@crabnebula.dev.
+8. Switching contact. Confirmed 2026-12-08: info@crabnebula.dev. Applied to the Data Act information.
+9. Address of the platform attribution link. Confirmed 2026-12-08: https://crabnebula.dev. Recorded in `15-footer-texts.md`. The footer code renders plain text with no link today, so the link itself waits for a build lane.
+10. DSA points of contact for authorities and users (G-14). Confirmed 2026-12-08: info@crabnebula.dev for both. Applied to the imprint. Whether the contacts are owed at all is item 33.
+11. Vulnerability reporting contact (CRA, L-03). Supplied 2026-12-08: security@crabnebula.dev, PGP keys at https://crabnebula.dev/.well-known/pgp.txt, with the commitments already published on crabnebula.dev (acknowledge within 5 working days, update every 2 weeks, aim to resolve within 90 days). Applied to the imprint.
+12. Size category under the SME definition, with linked enterprises (L-16). Supplied 2026-12-08 by Elizabeth Duck: small enterprise under Recommendation 2003/361/EC, calculated at group level. CrabNebula Inc. is a holding company and is counted as a linked enterprise. The group does not exceed EUR 10 million. Brief item P5 can now be asked.
 
 Decisions:
 
-13. Q4 to Q8 above. The names of the two programmes CrabNebula Ltd coordinates (Q1) were supplied on 2026-11-21.
+13. Q4 to Q8 above. The names of the two programmes CrabNebula Ltd. coordinates (Q1) were supplied on 2026-11-21.
 14. Versions and dates of each approved text.
 15. Fees, service levels, liability, term and termination of the SaaS terms.
 16. Sub-processor change notice and objection periods; breach notification time; audit terms in the DPA.
@@ -193,7 +195,7 @@ Legal readings and citations:
 
 18. Legal basis for each purpose in section 5 of the privacy notice.
 19. The list of data subject rights to state, per basis, and the response time.
-20. The lead supervisory authority. Supplied 2026-11-21: the Information and Data Protection Commissioner (IDPC) of Malta. Its postal and web contact details stay open.
+20. The lead supervisory authority. Supplied 2026-11-21: the Information and Data Protection Commissioner (IDPC) of Malta. Contact supplied 2026-12-08: Floor 2, Airways House, Triq il-Kbira, Sliema SLM 1549, Malta, +356 2328 7100, idpc.info@idpc.org.mt. Applied to the privacy notice. No web address was supplied.
 21. The information duty on automated decisions, and whether section 7 of the privacy notice meets it.
 22. L-01: the DPIA for AI assessment.
 23. L-02: date of birth, country and guardian data before negotiation; children's consent.
@@ -206,7 +208,7 @@ Legal readings and citations:
 30. L-12: the flow-down obligations and contract clauses against the signed grant agreement.
 31. L-14: governing law and external redress for applicants and grant recipients under the subgrant contract and the programme rules; complaint windows P-61 to P-64. Maltese law covers only the terms of use, the SaaS terms and the DPA.
 32. L-15: OVHcloud entity, terms, locations, backup retention and second provider.
-33. L-16 and L-17: DSA status of CrabNebula Ltd and of tenant portals.
+33. L-16 and L-17: DSA status of CrabNebula Ltd. and of tenant portals. Unblocked 2026-12-08: the size category (item 12) is supplied.
 34. Calibration consent (D5): basis, content, and results kept after withdrawal.
 35. Health data in hardship evidence: basis and consent.
 36. Reviewers' relatives (Q31): basis and minimum attributes.
@@ -217,7 +219,7 @@ Legal readings and citations:
 41. AI Act provisions the disclosure serves; application dates; reviewer AI literacy.
 42. Cookie consent for the session cookie and session storage.
 43. Which accessibility law applies to tenant portals, the conformance status and the enforcement route.
-44. Which provider information the imprint must carry.
+44. Which provider information the imprint must carry. Daniel, 2026-12-08 (chat with Elizabeth Duck): the imprint is to be an option the tenant administrator turns on when needed, off by default, filled from the tenant's legal details. CrabNebula Ltd. will not populate it for its own portals. Not built: see `docs/adr/ADR-037-tenant-legal-details-and-legal-pages.md` open question 10. Counsel question kept, under Maltese law.
 45. Signature and seal levels, and their legal effect (P-30, P-47, sigval).
 46. The legal nature of payments per instrument (P-44).
 47. When a contractual notice counts as received (O-20).

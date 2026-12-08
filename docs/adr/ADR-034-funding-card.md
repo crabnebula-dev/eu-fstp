@@ -74,7 +74,7 @@ The labels "Grant agreement number", "Coordinator" and "Contact" are interface l
 | Tenant defaults | A tenant record `FundingDefaultsSet { name, contact }` through the operation `tenant.set_funding_defaults`. Each value is 1 to 200 bytes of text with no control character and no angle bracket |
 | Who and how | A tenant admin, on the web, with a step-up, like `tenant.set_guide_notice`. The form sits on the branding page under "Funding card". No MCP tool |
 | What the defaults do | (a) The creator's step 1 page fills an empty coordinator name and contact with the defaults, so a new programme needs no typing; the admin saves the step as usual. (b) A programme that was activated before the contact field existed shows the default contact on its card |
-| The pilot | The pilot tenant sets "CrabNebula Ltd" and "privacy@crabnebula.dev" on the branding page once. Shared code holds neither value. The demo cell seeds them for the demo tenant |
+| The pilot | The pilot tenant sets "CrabNebula Ltd." and "privacy@crabnebula.dev" on the branding page once. Shared code holds neither value. The demo cell seeds them for the demo tenant |
 
 Interim, pending Daniel: the defaults are kept inline in the ledger record, not in the text store. They are meant to name an organisation and a role address. The form says so: "Use an organisation name and a role address such as privacy@, not a person."
 
@@ -122,7 +122,7 @@ The app and sign-in pages read `GET /brand/funding`, a JSON answer of the `/bran
 5. Decided by the lead on 2026-11-22 (usability): a contact that is one e-mail address is a `mailto:` link on web pages. Only the `href` of an `a` takes it, for one address with no query, in `fstp_html` (`SafeUrl::mailto`, checked again by the well-formedness check) and in both DOM builders (`mailtoHref`). Any other contact stays text. Emails and PDFs show it as text.
 6. Interim, pending Daniel: `tenant.set_funding_defaults` asks for a step-up like the other tenant settings.
 7. Interim, pending Daniel: only the contract PDF carries the card, as only it carries a letterhead (ADR-030 open question 7). Funder reports and the Guide PDF get it when their letterhead is pinned in their records.
-8. Interim, pending Daniel: the demo cell seeds the defaults "CrabNebula Ltd" and "privacy@crabnebula.dev" for its tenant. They name an organisation and a role address, not a person.
+8. Interim, pending Daniel: the demo cell seeds the defaults "CrabNebula Ltd." and "privacy@crabnebula.dev" for its tenant. They name an organisation and a role address, not a person.
 9. Interim, pending Daniel: the protection area's x is read as the artwork's own gap between the flag and the words (section 1a).
 10. Interim, pending Daniel: no dark-ground version is used, since the card is white in both themes. A placement on a dark ground needs the official negative version, which the repository does not hold (section 1a).
 11. Decided by Daniel, 2026-11-23: the funding card shows the "Funded by the European Union" logo alone, with no programme name beside it. The programme name appears only inside the acknowledgement sentence below, on every surface (section 1a, "Programme name").
