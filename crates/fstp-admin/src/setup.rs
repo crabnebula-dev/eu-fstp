@@ -860,13 +860,45 @@ pub fn credentials(
     facts(layout, state, cell)
 }
 
-/// The facts of the configuration files, from the files on disk.
+/// Reads the published public key `name` of `kind` in `public` for the
+/// configuration files, through [`read_staged_key`]. `None` while the key
+/// does not exist yet.
 ///
 /// # Errors
 ///
-/// [`Fail::Step`] when a needed file is missing.
+/// [`Fail::BadPublicKey`] for a file that is not a valid key of its kind,
+/// such as a link, a FIFO or other text, or [`Fail::Step`] for another
+/// read error.
+fn published_key(
+    public: &Path,
+    name: &str,
+    kind: StagedKey,
+    step: &'static str,
+) -> Result<Option<String>, Fail> {
+    let path = public.join(name);
+    match read_staged_key(&path, kind) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Err(Fail::BadPublicKey(path)),
+        Err(e) => Err(io(step)(e)),
+        Ok(line) => match String::from_utf8(line) {
+            Ok(text) => Ok(Some(text.trim_end().to_owned())),
+            Err(_) => Err(Fail::BadPublicKey(path)),
+        },
+    }
+}
+
+/// The facts of the configuration files, from the files on disk. The
+/// receipt and ticket keys are validated before anything uses them.
+///
+/// # Errors
+///
+/// [`Fail::Step`] when a needed file is missing, or
+/// [`Fail::BadPublicKey`] when a published key is not a valid key.
 pub fn facts(layout: &Layout, state: &State, cell: [u8; 16]) -> Result<Facts, Fail> {
     let step = "configuration files";
+    let public = layout.public_dir();
+    let receipt = published_key(&public, "receipt.pub", StagedKey::Composite, step)?;
+    let ticket = published_key(&public, "ticket.pub", StagedKey::Ed25519, step)?;
     let spki = |c: Cluster| -> Result<[u8; 32], Fail> {
         state
             .get(&format!("server-spki.{}", c.name()))
@@ -876,18 +908,13 @@ pub fn facts(layout: &Layout, state: &State, cell: [u8; 16]) -> Result<Facts, Fa
     };
     let witness_ca = Ca::open_or_create(&layout.ca_dir(), "fstp-witness-ca")
         .map_err(|e| Fail::Step(step, Cause::Pki(e)))?;
-    let public = layout.public_dir();
-    let receipt = std::fs::read_to_string(public.join("receipt.pub")).ok();
-    let ticket = std::fs::read_to_string(public.join("ticket.pub")).ok();
     Ok(Facts {
         cell,
         app_server_spki: spki(Cluster::App)?,
         vault_server_spki: spki(Cluster::Vault)?,
         witness_ca_spki: witness_ca.spki_sha256(),
-        receipt_keys: receipt
-            .map(|r| vec![r.trim().to_owned()])
-            .unwrap_or_default(),
-        ticket_key: ticket.map(|t| t.trim().to_owned()),
+        receipt_keys: receipt.into_iter().collect(),
+        ticket_key: ticket,
         assets: layout.assets().is_dir(),
         edge_id: state.get("edge-id").map(str::to_owned),
     })
@@ -1840,6 +1867,111 @@ mod tests {
             assert_eq!(std::fs::read(&path).unwrap(), bytes, "{name}");
             std::fs::remove_dir_all(&root).unwrap();
         }
+    }
+
+    /// A layout under `root` whose state holds both server digests, so
+    /// [`facts`] reaches the public keys.
+    fn facts_layout(root: &Path) -> (Layout, State) {
+        let layout = layout_in(root, "direct");
+        std::fs::create_dir_all(layout.admin_dir()).unwrap();
+        std::fs::create_dir_all(layout.public_dir()).unwrap();
+        let mut state = State::load(&layout.admin_dir().join("state")).unwrap();
+        for c in Cluster::ALL {
+            state
+                .set(&format!("server-spki.{}", c.name()), &"ab".repeat(32))
+                .unwrap();
+        }
+        (layout, state)
+    }
+
+    /// ADR-028: the configuration files take the receipt and ticket keys
+    /// only once they read as valid keys. A private line, a small-order
+    /// ticket key, a link or a FIFO stops setup and renewal with the
+    /// file's path, and no configuration file is written.
+    #[test]
+    fn adr028_configs_never_take_an_invalid_public_key() {
+        let mut small_order = vec![b'0'; fstp_crypto::sig::ED25519_PUBLIC_KEY_LEN * 2];
+        small_order.push(b'\n');
+        for (name, entry) in [
+            ("ticket.pub", "private"),
+            ("ticket.pub", "small"),
+            ("ticket.pub", "link"),
+            ("receipt.pub", "private"),
+            ("receipt.pub", "link"),
+            ("receipt.pub", "fifo"),
+        ] {
+            let root = scratch("facts-bad");
+            let (layout, state) = facts_layout(&root);
+            let path = layout.public_dir().join(name);
+            match entry {
+                "private" => {
+                    std::fs::write(&path, b"secret-password-1\n").unwrap();
+                    set_mode(&path, 0o600);
+                }
+                "small" => std::fs::write(&path, &small_order).unwrap(),
+                "link" => {
+                    let target = root.join("target.pub");
+                    let line = if name == "ticket.pub" {
+                        ed25519_line()
+                    } else {
+                        composite_line()
+                    };
+                    std::fs::write(&target, line).unwrap();
+                    std::os::unix::fs::symlink(&target, &path).unwrap();
+                }
+                _ => {
+                    let made = std::process::Command::new("mkfifo")
+                        .arg(&path)
+                        .status()
+                        .unwrap();
+                    assert!(made.success());
+                }
+            }
+            let cfg = layout.config_file("cell");
+            std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+            std::fs::write(&cfg, b"before").unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let l = layout.clone();
+            std::thread::spawn(move || {
+                let r = facts(&l, &state, [7; 16]).and_then(|f| write_configs(&l, &f));
+                let _ = tx.send(r);
+            });
+            let r = rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("{name} {entry}: waited"));
+            match r {
+                Err(Fail::BadPublicKey(p)) => assert_eq!(p, path, "{name} {entry}"),
+                other => panic!("{name} {entry}: {other:?}"),
+            }
+            assert_eq!(std::fs::read(&cfg).unwrap(), b"before", "{name} {entry}");
+            assert!(!layout.config_file("vault").exists(), "{name} {entry}");
+            assert!(
+                !layout.creds("cell").join("witness-receipt-keys").exists(),
+                "{name} {entry}"
+            );
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
+    /// ADR-028: valid receipt and ticket keys reach the facts as their hex
+    /// lines, and a key that does not exist yet is left out.
+    #[test]
+    fn adr028_facts_take_valid_public_keys() {
+        let root = scratch("facts-good");
+        let (layout, state) = facts_layout(&root);
+        let f = facts(&layout, &state, [7; 16]).unwrap();
+        assert!(f.receipt_keys.is_empty());
+        assert_eq!(f.ticket_key, None);
+
+        let receipt = composite_line();
+        let ticket = ed25519_line();
+        std::fs::write(layout.public_dir().join("receipt.pub"), &receipt).unwrap();
+        std::fs::write(layout.public_dir().join("ticket.pub"), &ticket).unwrap();
+        let f = facts(&layout, &state, [7; 16]).unwrap();
+        let text = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap().trim_end().to_owned();
+        assert_eq!(f.receipt_keys, vec![text(&receipt)]);
+        assert_eq!(f.ticket_key, Some(text(&ticket)));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// ADR-028 record of lane `m10/backup-followups`, row "Snapshot key
