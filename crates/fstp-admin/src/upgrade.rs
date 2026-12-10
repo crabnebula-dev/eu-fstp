@@ -1785,7 +1785,7 @@ mod tests {
                 "--sha256".into(),
                 digest.hex(),
             ];
-            crate::dispatch(&config, &args, &p).unwrap()
+            crate::dispatch(&config, &args, &p, || false).unwrap()
         };
         assert_eq!(run(Digest([0; 32])), USAGE);
         assert!(!p.current().exists());

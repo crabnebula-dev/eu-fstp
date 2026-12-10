@@ -169,7 +169,12 @@ fn upgrade_with(
     })
 }
 
-fn dispatch(config_path: &Path, args: &[String], defaults: &upgrade::Places) -> Result<u8, Fail> {
+fn dispatch(
+    config_path: &Path,
+    args: &[String],
+    defaults: &upgrade::Places,
+    is_custodian: impl FnOnce() -> bool,
+) -> Result<u8, Fail> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     // A second custodian's machine has no configuration file.
     if words.first() == Some(&"upgrade")
@@ -180,7 +185,7 @@ fn dispatch(config_path: &Path, args: &[String], defaults: &upgrade::Places) -> 
         return match words.as_slice() {
             ["upgrade", tarball, option, value] => {
                 upgrade_with(tarball, option, value, |tarball, digest| {
-                    if upgrade::Custodian::here(config_path) {
+                    if is_custodian() {
                         upgrade::upgrade_custodian(tarball, digest)
                     } else {
                         upgrade::first_install(defaults, tarball, digest)
@@ -305,7 +310,9 @@ pub fn main_with(args: &[String]) -> u8 {
             rest.to_vec(),
         ),
     };
-    match dispatch(&config_path, &rest, &upgrade::Custodian::places()) {
+    match dispatch(&config_path, &rest, &upgrade::Custodian::places(), || {
+        upgrade::Custodian::here(&config_path)
+    }) {
         Ok(code) => code,
         Err(f) => {
             fail::report(&f);
