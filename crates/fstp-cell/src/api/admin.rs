@@ -40,16 +40,6 @@ use super::{Inner, login_method, session_bytes, session_id};
 use crate::engine::VaultClient;
 use crate::routes::{Backend, SessionRow};
 
-fn view_of(row: &SessionRow) -> SessionView {
-    SessionView {
-        id: row.id,
-        account: row.account,
-        method: row.method,
-        started: row.started,
-        last_used: row.last_used,
-    }
-}
-
 fn session_rows(rows: &[SessionRow]) -> SessionRows {
     let logins = rows
         .iter()
@@ -60,7 +50,7 @@ fn session_rows(rows: &[SessionRow]) -> SessionRows {
             })
         })
         .collect();
-    SessionRows::new(rows.iter().map(view_of).collect(), logins)
+    SessionRows::new(rows.iter().map(SessionRow::view).collect(), logins)
 }
 
 /// The live sessions of `a` on `s`, by id, as `GET /auth/sessions` lists
@@ -103,7 +93,7 @@ impl<R: Runtime, V: VaultClient> SessionsAdmin for CellSessionsAdmin<R, V> {
         let id = session_bytes(s);
         let state = self.0.engine.state();
         let rows = live_rows(&self.0, &state, a).await?;
-        let views: Vec<SessionView> = rows.iter().map(view_of).collect();
+        let views: Vec<SessionView> = rows.iter().map(SessionRow::view).collect();
         // R-LG-04: only the session's own account ends it.
         if !fstp_auth::session::may_end_session(&views, a, id) {
             return Err(PortError::Refused);
@@ -113,7 +103,7 @@ impl<R: Runtime, V: VaultClient> SessionsAdmin for CellSessionsAdmin<R, V> {
         let command_id = fstp_crypto::random_array::<16>().map_err(|_| PortError::Unavailable)?;
         let admitted = gate::admit_command(
             &state,
-            &view_of(row),
+            &row.view(),
             Action::Command(command),
             command_id,
             None,
@@ -173,7 +163,7 @@ impl<R: Runtime, V: VaultClient> Recovery for CellRecovery<R, V> {
         let command_id = fstp_crypto::random_array::<16>().map_err(|_| PortError::Unavailable)?;
         let admitted = gate::admit_api_command(
             &state,
-            &view_of(row),
+            &row.view(),
             Action::Command(command),
             command_id,
             proof.action.0,

@@ -515,13 +515,7 @@ async fn caller<B: Backend>(ctx: &Ctx<B>, req: &Request) -> Result<Caller, Reply
             return Err(no_session(Rule::Th05));
         }
     }
-    let view = SessionView {
-        id: row.id,
-        account: row.account,
-        method: row.method,
-        started: row.started,
-        last_used: row.last_used,
-    };
+    let view = row.view();
     Ok(Caller { row, view })
 }
 

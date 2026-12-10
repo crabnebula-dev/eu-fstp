@@ -1726,20 +1726,10 @@ pub(crate) async fn add_passkey<B: Backend>(ctx: &Ctx<B>, req: &Request, caller:
 /// start, and inside P-72 under I-77 (design sections 5.4 and 8.2). The API
 /// core's session port reads the same rule (ADR-026 record of lane L5).
 pub(crate) fn live(s: &CellState, row: &SessionRow, holdings: bool, now: Timestamp) -> bool {
-    let view = view_of(row);
+    let view = row.view();
     !s.auth().session_ended(row.id)
         && !s.binding_ended_between(row.account, row.started, now)
         && fstp_auth::admit_session(holdings, &view, now, &lifetimes(s)).is_ok()
-}
-
-fn view_of(row: &SessionRow) -> SessionView {
-    SessionView {
-        id: row.id,
-        account: row.account,
-        method: row.method,
-        started: row.started,
-        last_used: row.last_used,
-    }
 }
 
 const fn method_name(m: Method) -> &'static str {
@@ -1765,7 +1755,7 @@ fn session_rows(rows: &[SessionRow]) -> SessionRows {
             })
         })
         .collect();
-    SessionRows::new(rows.iter().map(view_of).collect(), logins)
+    SessionRows::new(rows.iter().map(SessionRow::view).collect(), logins)
 }
 
 /// The live sessions of the caller's account.
@@ -1859,7 +1849,7 @@ pub(crate) async fn end_session<B: Backend>(ctx: &Ctx<B>, req: &Request, caller:
         Ok(r) => r,
         Err(reply) => return reply,
     };
-    let views: Vec<SessionView> = rows.iter().map(view_of).collect();
+    let views: Vec<SessionView> = rows.iter().map(SessionRow::view).collect();
     if !may_end_session(&views, caller.view.account, id) {
         return Reply::refuse(StatusCode::NOT_FOUND, None, "session");
     }

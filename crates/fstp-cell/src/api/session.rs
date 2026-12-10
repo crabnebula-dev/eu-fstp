@@ -173,11 +173,8 @@ pub(super) fn view_at(row: &crate::routes::SessionRow, now: Timestamp) -> Sessio
         row.last_used
     };
     SessionView {
-        id: row.id,
-        account: row.account,
-        method: row.method,
-        started: row.started,
         last_used,
+        ..row.view()
     }
 }
 
