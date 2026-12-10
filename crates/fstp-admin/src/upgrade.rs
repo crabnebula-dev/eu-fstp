@@ -330,6 +330,15 @@ pub enum Refusal {
     /// A binary, share or `current` path that must be a link is a file or
     /// a directory, so the switch could not finish.
     NotLink(PathBuf),
+    /// An earlier upgrade did not finish: its marker remains.
+    Interrupted {
+        /// The release it started from, when the marker names one.
+        from: Option<Version>,
+        /// The marker.
+        marker: PathBuf,
+        /// The upgrade log, which holds the restore point.
+        log: PathBuf,
+    },
 }
 
 /// Why `upgrade` or `rollback` failed.
@@ -346,6 +355,9 @@ pub enum UpgradeFail {
     /// After the stop, systemd still reports these services as running,
     /// or could not report them (empty).
     StillRunning(Vec<String>),
+    /// The services stopped, but the restore point could not be written
+    /// to this upgrade log, so nothing was switched.
+    NoRestorePoint(PathBuf),
     /// Setup or the health check of the new release failed and the host
     /// switched back.
     RolledBack {
@@ -465,6 +477,32 @@ fn report_refusal(r: &Refusal) {
             ),
             Part::T(nothing),
         ]),
+        Refusal::Interrupted { from, marker, log } => {
+            err(&[
+                Part::T("An earlier upgrade from "),
+                Part::Name(from.as_ref().map_or("an unknown release", Version::as_str)),
+                Part::T(" did not finish. "),
+                Part::T(nothing),
+            ]);
+            err(&[Part::T(
+                "1. Check the live release with fstp-admin releases and the services with fstp-admin status.",
+            )]);
+            err(&[
+                Part::T("2. Read the lines after the last upgrade-begin in "),
+                Part::P(log),
+                Part::T(
+                    ". An upgrade-start line there gives the restore-point, when the services stopped. Without one, no setup ran.",
+                ),
+            ]);
+            err(&[Part::T(
+                "3. As needed, run fstp-admin restore --to <that time>, then fstp-admin rollback <version>.",
+            )]);
+            err(&[
+                Part::T("4. When the host is as it should be, run sudo rm "),
+                Part::P(marker),
+                Part::T(" and upgrade again."),
+            ]);
+        }
     }
 }
 
@@ -506,6 +544,16 @@ pub fn report(f: &UpgradeFail) {
             }
             err(&[Part::T(
                 "Stop them with systemctl stop, check fstp-admin status, then retry.",
+            )]);
+        }
+        UpgradeFail::NoRestorePoint(log) => {
+            err(&[
+                Part::T("The services stopped, but the restore point could not be written to "),
+                Part::P(log),
+                Part::T(", so nothing was switched."),
+            ]);
+            err(&[Part::T(
+                "Check the disk and the permissions, start the services again with fstp-admin setup, then retry.",
             )]);
         }
         UpgradeFail::Backup(code) => {
@@ -627,7 +675,7 @@ pub trait Host {
     /// release's `fstp-admin`.
     fn stop_units(&mut self);
     /// The services systemd still reports as running, or `None` when
-    /// it could not tell.
+    /// it could not tell, which includes a unit list that does not read.
     fn active_units(&mut self) -> Option<Vec<String>>;
 }
 
@@ -666,11 +714,15 @@ impl Host for System {
     }
 
     fn stop_units(&mut self) {
-        stop_units(&service_units(&self.unit_dir));
+        // A unit list that does not read stops nothing, and the check
+        // that follows reports it.
+        if let Ok(units) = service_units(&self.unit_dir) {
+            stop_units(&units);
+        }
     }
 
     fn active_units(&mut self) -> Option<Vec<String>> {
-        active_units(&service_units(&self.unit_dir))
+        active_units(&service_units(&self.unit_dir).ok()?)
     }
 }
 
@@ -740,25 +792,39 @@ impl Host for Custodian {
 }
 
 /// The long-running services that `fstp-admin` wrote units for in
-/// `dir`, of any release. Timer jobs are not among them.
-fn service_units(dir: &Path) -> Vec<String> {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return Vec::new();
+/// `dir`, of any release. Timer jobs are not among them. A missing
+/// directory holds none.
+///
+/// # Errors
+///
+/// [`UpgradeFail::Io`] when the directory or a unit file of fstp does
+/// not read, so no service goes unchecked.
+fn service_units(dir: &Path) -> Result<Vec<String>, UpgradeFail> {
+    let fail = |_| UpgradeFail::Io("the systemd unit directory");
+    let rd = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(fail(e)),
     };
-    let mut units: Vec<String> = rd
-        .filter_map(Result::ok)
-        .filter_map(|e| {
-            let name = e.file_name().to_str()?.to_owned();
-            let text = read_small(&e.path())?;
-            (name.starts_with("fstp")
-                && name.ends_with(".service")
-                && text.starts_with("# Written by fstp-admin")
-                && !text.contains("Type=oneshot"))
-            .then_some(name)
-        })
-        .collect();
+    let mut units = Vec::new();
+    for e in rd {
+        let e = e.map_err(fail)?;
+        let Some(name) = e.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !name.starts_with("fstp") || !name.ends_with(".service") {
+            continue;
+        }
+        let mut text = String::new();
+        File::open(e.path())
+            .and_then(|f| f.take(64 * 1024).read_to_string(&mut text))
+            .map_err(fail)?;
+        if text.starts_with("# Written by fstp-admin") && !text.contains("Type=oneshot") {
+            units.push(name);
+        }
+    }
     units.sort();
-    units
+    Ok(units)
 }
 
 /// Asks systemd to stop `units` in one job, which follows their order.
@@ -787,7 +853,7 @@ fn active_units(units: &[String]) -> Option<Vec<String>> {
             .ok()
             .filter(|o| o.status.success())?;
         let state = String::from_utf8_lossy(&out.stdout);
-        if !matches!(state.trim(), "inactive" | "failed") {
+        if !crate::svc::stopped_state(state.trim()) {
             running.push(u.clone());
         }
     }
@@ -849,18 +915,27 @@ pub fn lock(places: &Places) -> Result<File, UpgradeFail> {
     Err(Refusal::Busy.into())
 }
 
+/// Appends `line` to the upgrade log, best effort.
 fn log(places: &Places, now: u64, line: &str) {
-    if let Some(dir) = places.log.parent() {
-        let _ = fs::create_dir_all(dir);
-    }
-    if let Ok(mut f) = File::options()
+    let _ = record(places, now, line);
+}
+
+/// Appends `line` to the upgrade log and synchronizes the file and its
+/// directory, so the line survives a power cut.
+fn record(places: &Places, now: u64, line: &str) -> std::io::Result<()> {
+    let dir = places
+        .log
+        .parent()
+        .ok_or_else(|| std::io::Error::other("the upgrade log has no directory"))?;
+    fs::create_dir_all(dir)?;
+    let mut f = File::options()
         .create(true)
         .append(true)
         .mode(0o600)
-        .open(&places.log)
-    {
-        let _ = writeln!(f, "{} {line}", crate::pitr::format_time(now));
-    }
+        .open(&places.log)?;
+    writeln!(f, "{} {line}", crate::pitr::format_time(now))?;
+    f.sync_all()?;
+    File::open(dir)?.sync_all()
 }
 
 /// Copies `from` into `places.incoming()` and checks its SHA-256 on the
@@ -1264,98 +1339,13 @@ fn marker(places: &Places) -> PathBuf {
     places.root.join("upgrade-from")
 }
 
-/// What an unfinished upgrade recorded in its marker, so a rerun starts
-/// from the host as it was before the first run changed it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Progress {
-    /// The release it started from, or none.
-    from: Option<Version>,
-    /// The release it went to.
-    to: Option<Version>,
-    /// The status of the host before anything changed, once surveyed.
-    /// `Some(None)` is a status that did not run or died.
-    health: Option<Option<i32>>,
-    /// Whether the configured backup completed.
-    backup: bool,
-    /// When the services stopped.
-    restore_point: Option<String>,
-}
-
-impl Progress {
-    fn encode(&self) -> String {
-        let mut t = format!(
-            "from={}\n",
-            self.from.as_ref().map_or("none", Version::as_str)
-        );
-        if let Some(to) = &self.to {
-            t.push_str(&format!("to={}\n", to.as_str()));
-        }
-        if let Some(h) = self.health {
-            t.push_str(&format!("health={}\n", code_word(h)));
-        }
-        if self.backup {
-            t.push_str("backup=done\n");
-        }
-        if let Some(rp) = &self.restore_point {
-            t.push_str(&format!("restore-point={rp}\n"));
-        }
-        t
-    }
-
-    /// Reads a marker. One written before the marker held progress is a
-    /// bare version: the release the upgrade started from.
-    fn decode(text: &str) -> Option<Progress> {
-        if !text.contains('=') {
-            return Some(Progress {
-                from: Some(Version::parse(text.trim())?),
-                ..Progress::default()
-            });
-        }
-        let mut p = Progress::default();
-        let mut from = false;
-        for line in text.lines() {
-            let (key, value) = line.split_once('=')?;
-            match key {
-                "from" if value == "none" => from = true,
-                "from" => {
-                    p.from = Some(Version::parse(value)?);
-                    from = true;
-                }
-                "to" => p.to = Some(Version::parse(value)?),
-                "health" if value == "none" => p.health = Some(None),
-                "health" => p.health = Some(Some(value.parse().ok()?)),
-                "backup" if value == "done" => p.backup = true,
-                "restore-point" => {
-                    crate::pitr::parse_time(value)?;
-                    p.restore_point = Some(value.to_owned());
-                }
-                _ => return None,
-            }
-        }
-        from.then_some(p)
-    }
-}
-
-/// Writes the marker.
-fn mark(places: &Places, p: &Progress) -> Result<(), UpgradeFail> {
-    crate::state::write_atomic(&marker(places), p.encode().as_bytes(), 0o644)
+/// Writes the marker: the release the upgrade starts from, or `none`.
+/// The rename is synchronized, so the marker survives a power cut.
+fn mark(places: &Places, from: Option<&Version>) -> Result<(), UpgradeFail> {
+    let text = format!("{}\n", from.map_or("none", Version::as_str));
+    crate::state::write_atomic(&marker(places), text.as_bytes(), 0o644)
+        .and_then(|()| File::open(&places.root)?.sync_all())
         .map_err(|_| UpgradeFail::Io("the upgrade marker"))
-}
-
-/// The restore point of the upgrade under way: the one its marker holds,
-/// or `now`, which then goes into the marker. Its write is best effort:
-/// the services are stopped, and the upgrade log keeps the time too.
-fn stopped_at(places: &Places, now: u64) -> String {
-    let Some(mut p) = read_small(&marker(places)).and_then(|t| Progress::decode(&t)) else {
-        return crate::pitr::format_time(now);
-    };
-    if let Some(rp) = &p.restore_point {
-        return rp.clone();
-    }
-    let rp = crate::pitr::format_time(now);
-    p.restore_point = Some(rp.clone());
-    let _ = mark(places, &p);
-    rp
 }
 
 /// Removes the marker.
@@ -1368,13 +1358,19 @@ fn unmark(places: &Places) -> Result<(), UpgradeFail> {
     }
 }
 
-/// What an unfinished upgrade recorded, when the release it started
-/// from is still installed.
-fn interrupted(places: &Places) -> Option<Progress> {
-    let p = Progress::decode(&read_small(&marker(places))?)?;
-    match &p.from {
-        Some(v) if !places.release(v).is_dir() => None,
-        _ => Some(p),
+/// Refuses to start while the marker of an earlier upgrade remains: that
+/// upgrade stopped part way, and the operator checks the host first.
+fn refuse_if_interrupted(places: &Places) -> Result<(), UpgradeFail> {
+    let path = marker(places);
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(UpgradeFail::Io("the upgrade marker")),
+        Ok(_) => Err(Refusal::Interrupted {
+            from: read_small(&path).and_then(|t| Version::parse(t.trim())),
+            marker: path,
+            log: places.log.clone(),
+        }
+        .into()),
     }
 }
 
@@ -1505,6 +1501,20 @@ fn stage(places: &Places, tarball: &Path, digest: Digest) -> Result<Version, Upg
     Ok(v)
 }
 
+/// Whether `current` is absent, or links to a release installed under
+/// `places`. A dangling link, or one that leads elsewhere, is neither.
+fn links_a_release(places: &Places) -> bool {
+    let current = places.current();
+    match fs::read_link(&current) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_) => false,
+        Ok(target) => live(places).is_some_and(|v| {
+            let dir = places.release(&v);
+            target == dir && fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
+        }),
+    }
+}
+
 /// Places a first release before the operator runs interactive setup.
 pub(crate) fn first_install(places: &Places, tarball: &Path, digest: Digest) -> u8 {
     finish((|| {
@@ -1513,11 +1523,12 @@ pub(crate) fn first_install(places: &Places, tarball: &Path, digest: Digest) -> 
         }
         let _lock = lock(places)?;
         // Services or state mean an installed host whose configuration
-        // is elsewhere. A release link without them is an earlier first
-        // install, which may have stopped short: it is repeated.
+        // is elsewhere. A link to an installed release without them is an
+        // earlier first install, which may have stopped short: it is
+        // repeated. Any other `current` is not ours to replace.
         if places.has_state()?
-            || !service_units(&places.units).is_empty()
-            || (places.current().symlink_metadata().is_ok() && live(places).is_none())
+            || !service_units(&places.units)?.is_empty()
+            || !links_a_release(places)
         {
             return Err(Refusal::NeedsConfig.into());
         }
@@ -1543,22 +1554,12 @@ pub fn upgrade(
     req: &Request,
 ) -> Result<Version, UpgradeFail> {
     let _lock = lock(places)?;
+    // An earlier upgrade that did not finish left its marker. Its host
+    // may be stopped, switched or migrated, so the operator checks it.
+    refuse_if_interrupted(places)?;
     let v = stage(places, &req.tarball, req.sha256)?;
 
-    // A killed upgrade left in its marker the release it started from,
-    // and how far it got.
-    let resumed = interrupted(places);
-    let prev = match &resumed {
-        Some(r) => {
-            out(&[
-                Part::T("  an earlier upgrade from "),
-                Part::Name(r.from.as_ref().map_or("none", Version::as_str)),
-                Part::T(" did not finish; going back still leads there"),
-            ]);
-            r.from.clone()
-        }
-        None => live(places),
-    };
+    let prev = live(places);
     preflight(places, &v)?;
     if let Some(p) = &prev {
         preflight(places, p)?;
@@ -1580,14 +1581,9 @@ pub fn upgrade(
     } else {
         None
     };
-    // The earlier run surveyed the host before it changed anything; the
-    // host now may be stopped or on another release.
-    let before = match resumed.as_ref().and_then(|r| r.health) {
-        Some(h) => h,
-        None => admin
-            .as_ref()
-            .and_then(|bin| host.admin(bin, &["status"], true)),
-    };
+    let before = admin
+        .as_ref()
+        .and_then(|bin| host.admin(bin, &["status"], true));
     out(&[
         Part::T("  live release "),
         Part::Name(prev.as_ref().map_or("none", Version::as_str)),
@@ -1597,12 +1593,7 @@ pub fn upgrade(
             ", not healthy before the upgrade"
         }),
     ]);
-    let backed_up = resumed.as_ref().is_some_and(|r| r.backup);
-    if req.backups && backed_up {
-        out(&[Part::T(
-            "  the earlier upgrade's backup completed: not taking another",
-        )]);
-    } else if let Some(bin) = admin.as_ref().filter(|_| req.backups) {
+    if let Some(bin) = admin.as_ref().filter(|_| req.backups) {
         out(&[Part::T("  taking a backup first")]);
         match host.admin(bin, &["backup"], false) {
             Some(0) => {}
@@ -1618,14 +1609,16 @@ pub fn upgrade(
         )]);
     }
     // The timers run the linked fstp-admin, which is about to move.
-    let progress = Progress {
-        from: prev.clone(),
-        to: Some(v.clone()),
-        health: Some(before),
-        backup: backed_up || (req.backups && admin.is_some()),
-        restore_point: resumed.and_then(|r| r.restore_point),
-    };
-    mark(places, &progress)?;
+    log(
+        places,
+        host.now(),
+        &format!(
+            "upgrade-begin {} from={}",
+            v.as_str(),
+            prev.as_ref().map_or("none", Version::as_str)
+        ),
+    );
+    mark(places, prev.as_ref())?;
     host.timers(false);
     let r = switch_over(
         places,
@@ -1691,11 +1684,12 @@ fn switch_over(
     if let Some(bin) = stop_admin {
         stop(bin, host)?;
     }
-    // The services are stopped, so nothing writes after this time. A
-    // rerun keeps the time of the first stop.
-    let restore_point = stopped_at(places, host.now());
+    // The services are stopped, so nothing writes after this time. The
+    // time is on disk before the switch, so setup never migrates a
+    // database the log has no restore point for.
+    let restore_point = crate::pitr::format_time(host.now());
     let migrates = databases && adds_migrations(places, prev, v);
-    log(
+    record(
         places,
         host.now(),
         &format!(
@@ -1704,7 +1698,8 @@ fn switch_over(
             prev.map_or("none", Version::as_str),
             if migrates { "new" } else { "none" }
         ),
-    );
+    )
+    .map_err(|_| UpgradeFail::NoRestorePoint(places.log.clone()))?;
     let (setup, after) = match switch_and_setup(places, host, v) {
         Ok(setup) => (setup, host.admin(&admin, &["status"], false)),
         Err(e) => {
@@ -1810,9 +1805,9 @@ pub fn rollback(places: &Places, host: &mut dyn Host, v: &Version) -> Result<(),
     host.timers(false);
     let setup = activate(places, host, v);
     host.timers(true);
+    // A killed upgrade's marker stays: the operator removes it once the
+    // host is checked.
     let setup = setup?;
-    // The admin chose this release, so a killed upgrade's marker is void.
-    let _ = unmark(places);
     log(
         places,
         host.now(),
@@ -2084,21 +2079,24 @@ mod tests {
     }
 
     fn req(tarball: PathBuf, sha256: Digest, backups: bool) -> Request {
+        let archiver = Some(owner_of(tarball.parent().unwrap()));
         Request {
             tarball,
             sha256,
             backups,
-            archiver: Some(test_account()),
+            archiver,
             databases: true,
         }
     }
 
-    /// The owner of the temporary directory, who may search it.
-    fn test_account() -> Account {
+    /// The owner and group of `path`, which the test made, so its owner
+    /// bits apply to this account.
+    fn owner_of(path: &Path) -> Account {
         use std::os::unix::fs::MetadataExt as _;
+        let m = fs::metadata(path).unwrap();
         Account {
-            uid: fs::metadata(std::env::temp_dir()).unwrap().uid(),
-            gids: Vec::new(),
+            uid: m.uid(),
+            gids: vec![m.gid()],
         }
     }
 
@@ -2158,6 +2156,28 @@ mod tests {
             assert!(p.bin.join(b).is_file(), "{b}");
         }
         assert!(p.share.is_dir());
+    }
+
+    /// ADR-028 "Install": a `current` link that ends in a version but
+    /// dangles, or leads outside the release tree, is not an earlier
+    /// first install. It is refused and stays as it was.
+    #[test]
+    fn adr028_a_foreign_current_link_is_not_a_first_install() {
+        let s = Scratch::new("bootstrap-foreign");
+        let p = s.places();
+        let (tb, digest) = release_tarball(&s, "v0.1.0", "first");
+        fs::create_dir_all(&p.root).unwrap();
+        let elsewhere = s.0.join("elsewhere/v0.1.0");
+        for target in [p.release(&v("v0.1.0")), elsewhere.clone()] {
+            let _ = fs::remove_file(p.current());
+            symlink(&target, p.current()).unwrap();
+            if target == elsewhere {
+                fs::create_dir_all(&elsewhere).unwrap();
+            }
+            assert_eq!(first_install(&p, &tb, digest), USAGE, "{target:?}");
+            assert_eq!(fs::read_link(p.current()).unwrap(), target);
+            assert!(p.admin().symlink_metadata().is_err());
+        }
     }
 
     /// ADR-028 "Install": a configuration named with --config or
@@ -2495,7 +2515,8 @@ mod tests {
                     "timers-on@v0.0.9"
                 ]
             );
-            assert_eq!(fs::read(&p.log).unwrap(), old_log);
+            let log = fs::read_to_string(&p.log).unwrap();
+            assert!(!log[old_log.len()..].contains("upgrade-start"), "{log}");
         }
     }
 
@@ -2525,7 +2546,8 @@ mod tests {
             );
             assert_eq!(live(&p), Some(v("v0.0.9")));
             assert!(marker_of_live_admin(&p).contains("# hand"));
-            assert_eq!(fs::read(&p.log).unwrap(), old_log);
+            let log = fs::read_to_string(&p.log).unwrap();
+            assert!(!log[old_log.len()..].contains("upgrade-start"), "{log}");
             assert_eq!(
                 host.words(),
                 [
@@ -2608,11 +2630,58 @@ mod tests {
         fs::write(dir.join("nginx.service"), svc).unwrap();
         fs::write(dir.join("fstp-hand.service"), "[Unit]\n").unwrap();
         assert_eq!(
-            service_units(&dir),
+            service_units(&dir).unwrap(),
             ["fstp-cell.service", "fstp-vault.service"]
         );
-        assert!(service_units(&s.0.join("missing")).is_empty());
+        assert!(service_units(&s.0.join("missing")).unwrap().is_empty());
         assert_eq!(active_units(&[]), Some(Vec::new()));
+    }
+
+    /// ADR-028 "Services": a unit list that does not read is an error,
+    /// never an empty list, so no stop counts as confirmed without it.
+    #[test]
+    fn adr028_a_unit_list_that_does_not_read_confirms_no_stop() {
+        let s = Scratch::new("units-unread");
+        let not_dir = s.0.join("units-file");
+        fs::write(&not_dir, "").unwrap();
+        assert_eq!(
+            service_units(&not_dir),
+            Err(UpgradeFail::Io("the systemd unit directory"))
+        );
+        // A unit file of fstp that does not open.
+        let dir = s.0.join("units");
+        fs::create_dir_all(&dir).unwrap();
+        symlink(s.0.join("gone"), dir.join("fstp-cell.service")).unwrap();
+        assert_eq!(
+            service_units(&dir),
+            Err(UpgradeFail::Io("the systemd unit directory"))
+        );
+        let mut host = System {
+            config: PathBuf::from("/etc/fstp/test.json"),
+            unit_dir: not_dir,
+        };
+        assert_eq!(host.active_units(), None);
+    }
+
+    /// ADR-028 "Going back": a rollback whose unit list does not read
+    /// keeps the live release.
+    #[test]
+    fn adr028_a_rollback_without_a_unit_list_keeps_the_live_release() {
+        let s = Scratch::new("rollback-unread");
+        let p = on_v009(&s);
+        let (tb, d) = release_tarball(&s, "v0.1.0", "one");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb, d, false)).unwrap();
+        let not_dir = s.0.join("units-file");
+        fs::write(&not_dir, "").unwrap();
+        let mut host = System {
+            config: PathBuf::from("/etc/fstp/test.json"),
+            unit_dir: not_dir,
+        };
+        assert_eq!(
+            rollback(&p, &mut host, &v("v0.0.9")),
+            Err(UpgradeFail::StillRunning(Vec::new()))
+        );
+        assert_eq!(live(&p), Some(v("v0.1.0")));
     }
 
     /// ADR-028 "Install": PostgreSQL runs `fstp-backup` as its own user,
@@ -2622,7 +2691,7 @@ mod tests {
     #[test]
     fn adr028_backup_tool_must_be_runnable_by_the_database_user() {
         let s = Scratch::new("pg-access");
-        let me = test_account();
+        let me = owner_of(&s.0);
         let other = Account {
             uid: me.uid.wrapping_add(4242),
             gids: vec![me.uid.wrapping_add(4242)],
@@ -2657,13 +2726,34 @@ mod tests {
         assert!(!me.may_run(&link));
         assert!(!me.may_run(&s.0.join("missing")));
         assert!(!me.may_run(&shared));
+        // The owner, group and other bits each apply to their account
+        // only, on a file whose owner and group are the fixture's own.
+        let group = Account {
+            uid: me.uid.wrapping_add(4242),
+            gids: me.gids.clone(),
+        };
+        let file = s.0.join("modes");
+        fs::write(&file, "").unwrap();
+        for (mode, want) in [
+            (0o100, [true, false, false]),
+            (0o010, [false, true, false]),
+            (0o001, [false, false, true]),
+        ] {
+            fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+            let m = fs::metadata(&file).unwrap();
+            let got = [&me, &group, &other].map(|a| a.granted(&m, 1));
+            assert_eq!(got, want, "{mode:o}");
+        }
     }
 
     #[test]
     fn adr028_marker_failure_leaves_timers_running() {
         let s = Scratch::new("marker-failed");
         let p = on_v009(&s);
-        fs::create_dir(marker(&p)).unwrap();
+        // The temporary file of the marker cannot be made.
+        let tmp = p.root.join("upgrade-from.tmp");
+        fs::create_dir(&tmp).unwrap();
+        fs::write(tmp.join("x"), "").unwrap();
         let (tb, d) = release_tarball(&s, "v0.1.0", "new");
         let mut host = FakeHost::new(&p);
         assert_eq!(
@@ -3137,146 +3227,93 @@ mod tests {
         );
     }
 
+    /// The names in `dir`, sorted.
+    fn names(dir: &Path) -> Vec<String> {
+        let mut n: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        n.sort();
+        n
+    }
+
+    /// ADR-028 "Interrupted upgrade": while the marker of an upgrade that
+    /// did not finish remains, an upgrade refuses with a non-zero status
+    /// and changes nothing: no release is unpacked, no command runs, the
+    /// log and the marker stay. Once the marker is removed it proceeds.
     #[test]
-    fn adr028_ci_a_rerun_after_a_killed_upgrade_still_goes_back_to_the_start() {
+    fn adr028_ci_an_interrupted_upgrade_is_refused_and_changes_nothing() {
         let s = Scratch::new("killed");
         let p = on_v009(&s);
         let (tb1, d1) = release_tarball(&s, "v0.1.0", "one");
         upgrade(&p, &mut FakeHost::new(&p), &req(tb1, d1, false)).unwrap();
+        // As if an upgrade from v0.0.9 was killed after the switch.
+        fs::write(marker(&p), "v0.0.9\n").unwrap();
+        let releases = names(&p.releases());
+        let log = fs::read(&p.log).unwrap();
         let (tb2, d2) = release_tarball(&s, "v0.2.0", "two");
-        upgrade(&p, &mut FakeHost::new(&p), &req(tb2.clone(), d2, false)).unwrap();
-        // As if the run from v0.1.0 was killed after the switch, by a
-        // release whose marker held the version only.
-        fs::write(marker(&p), "v0.1.0\n").unwrap();
-        let mut host = FakeHost::new(&p).on("setup", &[Some(1)]);
-        let r = upgrade(&p, &mut host, &req(tb2, d2, false));
-        assert!(
-            matches!(&r, Err(UpgradeFail::RolledBack { to, .. }) if *to == v("v0.1.0")),
-            "{r:?}"
+        let mut host = FakeHost::new(&p);
+        let r = upgrade(&p, &mut host, &req(tb2.clone(), d2, false));
+        assert_eq!(
+            r,
+            Err(UpgradeFail::Refused(Refusal::Interrupted {
+                from: Some(v("v0.0.9")),
+                marker: marker(&p),
+                log: p.log.clone(),
+            }))
         );
+        assert_ne!(r.unwrap_err().code(), OK);
+        assert!(host.calls.is_empty());
         assert_eq!(live(&p), Some(v("v0.1.0")));
+        assert_eq!(names(&p.releases()), releases);
+        assert_eq!(fs::read(&p.log).unwrap(), log);
+        assert_eq!(fs::read_to_string(marker(&p)).unwrap(), "v0.0.9\n");
+        // A marker that names no release is refused the same way.
+        fs::write(marker(&p), "garbled").unwrap();
+        assert!(matches!(
+            upgrade(&p, &mut host, &req(tb2.clone(), d2, false)),
+            Err(UpgradeFail::Refused(Refusal::Interrupted {
+                from: None,
+                ..
+            }))
+        ));
+        // A rollback leaves the marker for the operator to remove.
+        rollback(&p, &mut host, &v("v0.0.9")).unwrap();
+        assert!(marker(&p).exists());
+        fs::remove_file(marker(&p)).unwrap();
+        assert_eq!(
+            upgrade(&p, &mut FakeHost::new(&p), &req(tb2, d2, false)),
+            Ok(v("v0.2.0"))
+        );
         assert!(!marker(&p).exists());
     }
 
-    /// The marker an upgrade from v0.0.9 to v0.1.0 leaves when it is
-    /// killed after the stop: the host was healthy and backed up.
-    fn killed_after_stop(p: &Places) -> Progress {
-        let progress = Progress {
-            from: Some(v("v0.0.9")),
-            to: Some(v("v0.1.0")),
-            health: Some(Some(0)),
-            backup: true,
-            restore_point: Some("2026-12-01T10:00:00Z".to_owned()),
-        };
-        mark(p, &progress).unwrap();
-        progress
-    }
-
-    /// ADR-028 "Order": a rerun after a run killed once the services
-    /// stopped keeps that run's health, backup and restore point. The
-    /// stopped host now fails its status and could not be backed up, and
-    /// a failed health check after setup still goes back.
+    /// ADR-028 "Order": the restore point is on disk before the switch.
+    /// When it cannot be written, the upgrade stops with the services
+    /// stopped and nothing switched, and no setup runs.
     #[test]
-    fn adr028_a_rerun_after_the_stop_keeps_the_first_survey() {
-        let s = Scratch::new("resume-stop");
+    fn adr028_ci_a_restore_point_that_does_not_write_switches_nothing() {
+        let s = Scratch::new("no-restore-point");
         let p = on_v009(&s);
-        killed_after_stop(&p);
+        fs::remove_file(&p.log).unwrap();
+        fs::create_dir(&p.log).unwrap();
         let (tb, d) = release_tarball(&s, "v0.1.0", "new");
-        let mut host = FakeHost::new(&p)
-            .on("status", &[Some(1), Some(0)])
-            .on("backup", &[Some(1)]);
-        let r = upgrade(&p, &mut host, &req(tb, d, true));
-        assert!(
-            matches!(&r, Err(UpgradeFail::RolledBack { to, restore_point, .. })
-                if *to == v("v0.0.9") && restore_point == "2026-12-01T10:00:00Z"),
-            "{r:?}"
+        let mut host = FakeHost::new(&p);
+        assert_eq!(
+            upgrade(&p, &mut host, &req(tb, d, false)),
+            Err(UpgradeFail::NoRestorePoint(p.log.clone()))
         );
         assert_eq!(
             host.words(),
             [
+                "status@v0.0.9",
                 "timers-off@v0.0.9",
                 "stop@v0.0.9",
-                "setup@v0.1.0",
-                "status@v0.1.0",
-                "stop-units@v0.1.0",
-                "setup@v0.0.9",
-                "status@v0.0.9",
                 "timers-on@v0.0.9"
             ]
         );
-        let log = fs::read_to_string(&p.log).unwrap();
-        assert!(
-            log.contains("upgrade-start v0.1.0 from=v0.0.9 restore-point=2026-12-01T10:00:00Z"),
-            "{log}"
-        );
-        assert!(!marker(&p).exists());
-    }
-
-    /// ADR-028 "Order": a rerun after a run killed once it switched goes
-    /// back to the release the first run started from, with the first
-    /// restore point, when setup passes but the host lost its health.
-    #[test]
-    fn adr028_a_rerun_after_the_switch_goes_back_to_the_start() {
-        let s = Scratch::new("resume-switch");
-        let p = on_v009(&s);
-        let (tb, d) = release_tarball(&s, "v0.1.0", "new");
-        // The first run got as far as the switch.
-        upgrade(&p, &mut FakeHost::new(&p), &req(tb.clone(), d, false)).unwrap();
-        assert_eq!(live(&p), Some(v("v0.1.0")));
-        killed_after_stop(&p);
-        let mut host = FakeHost::new(&p).on("status", &[Some(1)]);
-        let r = upgrade(&p, &mut host, &req(tb, d, false));
-        assert!(
-            matches!(&r, Err(UpgradeFail::RolledBack { to, restore_point, setup: Some(0), .. })
-                if *to == v("v0.0.9") && restore_point == "2026-12-01T10:00:00Z"),
-            "{r:?}"
-        );
         assert_eq!(live(&p), Some(v("v0.0.9")));
-        assert!(!host.words().iter().any(|w| w.starts_with("backup")));
-    }
-
-    /// ADR-028 "Order": the marker records the survey and the backup
-    /// before the timers pause, and the restore point once the services
-    /// stop; an unreadable marker counts as none.
-    #[test]
-    fn adr028_the_marker_round_trips_and_refuses_what_it_does_not_know() {
-        let s = Scratch::new("marker");
-        let p = on_v009(&s);
-        let progress = killed_after_stop(&p);
-        assert_eq!(interrupted(&p), Some(progress.clone()));
-        let none = Progress {
-            from: None,
-            to: Some(v("v0.1.0")),
-            health: Some(None),
-            ..Progress::default()
-        };
-        assert_eq!(Progress::decode(&none.encode()), Some(none));
-        for bad in [
-            "",
-            "to=v0.1.0\n",
-            "from=v0.0.9\nhealth=bad\n",
-            "from=v0.0.9\nrestore-point=yesterday\n",
-            "from=v0.0.9\nother=1\n",
-        ] {
-            assert_eq!(Progress::decode(bad), None, "{bad:?}");
-        }
-        // A marker naming a release no longer installed counts as none.
-        fs::write(marker(&p), "from=v0.0.1\n").unwrap();
-        assert_eq!(interrupted(&p), None);
-        // A fresh run records its restore point at the stop.
-        fs::write(marker(&p), "from=v0.0.9\n").unwrap();
-        assert_eq!(
-            stopped_at(&p, 1_796_239_265),
-            crate::pitr::format_time(1_796_239_265)
-        );
-        assert_eq!(
-            interrupted(&p).and_then(|r| r.restore_point),
-            Some(crate::pitr::format_time(1_796_239_265))
-        );
-        assert_eq!(
-            stopped_at(&p, 1_796_239_999),
-            crate::pitr::format_time(1_796_239_265)
-        );
+        assert!(marker_of_live_admin(&p).contains("# hand"));
     }
 
     #[test]
