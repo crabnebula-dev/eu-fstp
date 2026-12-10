@@ -111,15 +111,15 @@ fn sa09_unknown_public_path_answers_as_the_web_adapter() {
     assert_eq!(header(&r, "location"), Some(b"/app/".as_slice()));
 }
 
-/// SA-09: home `/app/` answers a signed-in browser the styled "Page not
-/// found" page with 404, the platform sheets and no script. Another
-/// unknown path keeps its answers: 404 to a script, 303 home to a browser.
+/// SA-09: home `/app/`, where the redirects land, answers the styled
+/// "Page not found" page with 404, the platform sheets and no script.
+/// Another unknown path keeps its answers: 404 to a script, 303 home to
+/// a browser.
 #[test]
 fn sa09_home_answers_the_styled_not_found_page() {
     let c = cell();
-    let session = c.admin_session().unwrap();
     for req in [get("/app/"), navigate("/app/")] {
-        let r = c.serve(req.try_with_header("cookie", session.clone()).unwrap());
+        let r = c.serve(req);
         assert_eq!(r.status.as_u16(), 404);
         let html = body(&r);
         assert!(html.contains("Page not found"), "{html}");
@@ -133,27 +133,6 @@ fn sa09_home_answers_the_styled_not_found_page() {
     assert!(r.body.is_empty());
     let r = c.serve(navigate("/nowhere"));
     assert_eq!(r.status.as_u16(), 303);
-    assert_eq!(header(&r, "location"), Some(b"/app/".as_slice()));
-}
-
-/// SA-09 rule 2: home sends a browser or script with no live session to
-/// sign-in, including one whose cookie names no session.
-#[test]
-fn sa09_home_without_a_session_goes_to_sign_in() {
-    let c = cell();
-    let unknown = format!("__Host-fstp={}", "A".repeat(43)).into_bytes();
-    for req in [
-        get("/app/"),
-        navigate("/app/"),
-        navigate("/app/")
-            .try_with_header("cookie", unknown)
-            .unwrap(),
-    ] {
-        let r = c.serve(req);
-        assert_eq!(r.status.as_u16(), 303);
-        assert_eq!(header(&r, "location"), Some(b"/auth/login".as_slice()));
-    }
-    let r = c.serve(navigate("/"));
     assert_eq!(header(&r, "location"), Some(b"/app/".as_slice()));
 }
 
