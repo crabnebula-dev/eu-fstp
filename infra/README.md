@@ -38,11 +38,19 @@ Open a pull request with the change, and paste the plan summary into it if you r
 
 [`.github/workflows/infra.yml`](../.github/workflows/infra.yml) runs three jobs:
 
-- **check**, on every pull request: `fmt` and `validate`. It uses no secret.
-- **plan**, on each push to `main`: a plan in the `pilot-infra-plan` environment with a read-only token. The plan and its digest go to the run summary.
-- **apply**, only when the plan has changes: it runs in the `pilot-infra` environment, which needs a required reviewer. It plans again, then applies only if the digest matches the plan the reviewer approved.
+- **check**, on every pull request, push to `main` and manual run: `fmt`, `validate`, the module tests in `tests/` and the tests of `ci/plan-guard.sh`. It uses no secret.
+- **plan**, after check passes, on each push to `main` and each manual run on `main`: a plan in the `pilot-infra-plan` environment. The plan and its digest go to the run summary. Then `ci/plan-guard.sh` decides whether the plan may be applied, and the job fails if it may not.
+- **apply**, only when the plan has changes and the guard allowed them: it runs in the `pilot-infra` environment, which has required reviewers. It waits for a reviewer to approve. It then plans again, runs the guard again, and applies only if the digest matches the plan in the run summary.
 
-CI refuses any plan that deletes or replaces a resource. That includes a resource removed from the code, which `prevent_destroy` does not cover. Make such a change by hand, and give the reason in the pull request. Don't use `-target`, `-replace` or `state rm` on a server without a written reason either.
+The guard sorts every resource change of the plan:
+
+- No change, a read and an import are always allowed.
+- A create or an update is refused unless applies are enabled. Enable them for one run with the `allow_changes` input of a manual run, or for every run with the repository variable `INFRA_ALLOW_CHANGES` set to `true`.
+- A delete, a replacement or a forget is always refused. That includes a resource removed from the code, which `prevent_destroy` does not cover. Make such a change by hand, and give the reason in the pull request. Don't use `-target`, `-replace` or `state rm` on a server without a written reason either.
+
+The pilot servers were adopted, not built by OpenTofu. A create or an update in a plan on `main` can be drift between the code and a live host, and the fix may belong in the code. Leave `INFRA_ALLOW_CHANGES` unset until the plans on `main` report no changes. After that, a reviewer still approves each apply.
+
+Runs on `main` and manual runs share one queue, so one run at a time reaches the account. A newer queued run replaces an older one that has not started, and its plan covers both commits. Each pull request has its own queue.
 
 Each environment holds four secrets:
 
@@ -52,7 +60,7 @@ Each environment holds four secrets:
 | Object Storage key | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | the same |
 | State passphrase | `TOFU_STATE_PASSPHRASE` | the same |
 
-Both environments allow deployments from `main` only.
+Only the Hetzner token differs: the plan job holds the same Object Storage key as the apply job. Both environments allow deployments from `main` only.
 
 `.terraform.lock.hcl` holds provider hashes for `darwin_arm64`, `linux_amd64` and `linux_arm64`, and CI reads it with `-lockfile=readonly`. After you change a provider constraint, regenerate it:
 
