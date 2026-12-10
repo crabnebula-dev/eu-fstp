@@ -1040,11 +1040,11 @@ fn custodian_step(layout: &Layout) -> Result<(), Fail> {
 )]
 pub fn run(layout: &Layout) -> Result<(), Fail> {
     preflight(layout)?;
-    say_done(
-        "configuration directory traversable",
-        open_etc(&layout.cfg.paths.etc, layout.cfg.services)
-            .map_err(io("configuration directory"))?,
-    );
+    let traversable = open_etc(&layout.cfg.paths.etc, layout.cfg.services)
+        .map_err(io("configuration directory"))?;
+    if layout.cfg.services == Services::Systemd {
+        say_done("configuration directory traversable", traversable);
+    }
     let m = Manager::new(layout);
     std::fs::create_dir_all(layout.admin_dir()).map_err(io("state"))?;
     let mut state = State::load(&layout.admin_dir().join("state")).map_err(io("state"))?;
