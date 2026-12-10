@@ -75,6 +75,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "version_parse"
+path = "fuzz_targets/version_parse.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]
 
 [lints.rust]
