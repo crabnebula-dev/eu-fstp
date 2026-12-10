@@ -352,36 +352,37 @@ pub(crate) fn fault_class(e: &ExecError) -> Option<&'static str> {
     })
 }
 
-/// Which batch the fold refused: one the store holds, or the one the
-/// command decided.
+/// Whether folding failed on stored events or on the command's proposed
+/// events.
 #[derive(Clone, Copy)]
 enum Folding {
     Stored,
     Decided,
 }
 
-/// The log class of a fold refusal.
+/// The log class of a fold refusal. Each class fits the log encoder's
+/// 32-byte limit, or the encoder drops the whole request line.
 const fn fold_class(at: Folding, f: fstp_cell_core::FoldError) -> &'static str {
     use Folding::{Decided, Stored};
     use fstp_cell_core::FoldError::{Engine, NotImplemented};
     use fstp_domain::FoldError as D;
     match (at, f) {
         (Stored, NotImplemented(_)) => "fault.fold.not_implemented",
-        (Stored, Engine(D::NotImplemented)) => "fault.fold.engine_not_implemented",
+        (Stored, Engine(D::NotImplemented)) => "fault.fold.engine_missing",
         (Stored, Engine(D::UnknownEntity)) => "fault.fold.unknown_entity",
         (Stored, Engine(D::DuplicateId)) => "fault.fold.duplicate_id",
         (Stored, Engine(D::TimeBackwards)) => "fault.fold.time_backwards",
         (Stored, Engine(D::OutOfOrder)) => "fault.fold.out_of_order",
-        (Stored, Engine(D::CorrectionTarget)) => "fault.fold.correction_target",
+        (Stored, Engine(D::CorrectionTarget)) => "fault.fold.bad_correction",
         (Stored, Engine(D::SealedStage)) => "fault.fold.sealed_stage",
         (Stored, Engine(D::Inconsistent)) => "fault.fold.inconsistent",
         (Decided, NotImplemented(_)) => "fault.unfoldable.not_implemented",
-        (Decided, Engine(D::NotImplemented)) => "fault.unfoldable.engine_not_implemented",
+        (Decided, Engine(D::NotImplemented)) => "fault.unfoldable.engine_missing",
         (Decided, Engine(D::UnknownEntity)) => "fault.unfoldable.unknown_entity",
         (Decided, Engine(D::DuplicateId)) => "fault.unfoldable.duplicate_id",
         (Decided, Engine(D::TimeBackwards)) => "fault.unfoldable.time_backwards",
         (Decided, Engine(D::OutOfOrder)) => "fault.unfoldable.out_of_order",
-        (Decided, Engine(D::CorrectionTarget)) => "fault.unfoldable.correction_target",
+        (Decided, Engine(D::CorrectionTarget)) => "fault.unfoldable.bad_correction",
         (Decided, Engine(D::SealedStage)) => "fault.unfoldable.sealed_stage",
         (Decided, Engine(D::Inconsistent)) => "fault.unfoldable.inconsistent",
     }
@@ -872,6 +873,63 @@ mod fault_tests {
         for e in [ExecError::VaultFault, ExecError::Contended] {
             assert_eq!(fault_class(&e), None, "{e:?}");
             assert_ne!(exec_failed(&e).status, StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    /// R-NF-02: every class an execution fault emits is the exact class
+    /// listed here, and the log encoder accepts it. A refused class would
+    /// drop the whole request line.
+    #[test]
+    fn rnf02_every_fault_class_is_exact_and_encodes() {
+        use fstp_domain::FoldError as D;
+        let fold_kinds = [
+            (FoldError::NotImplemented("op"), "not_implemented"),
+            (FoldError::Engine(D::NotImplemented), "engine_missing"),
+            (FoldError::Engine(D::UnknownEntity), "unknown_entity"),
+            (FoldError::Engine(D::DuplicateId), "duplicate_id"),
+            (FoldError::Engine(D::TimeBackwards), "time_backwards"),
+            (FoldError::Engine(D::OutOfOrder), "out_of_order"),
+            (FoldError::Engine(D::CorrectionTarget), "bad_correction"),
+            (FoldError::Engine(D::SealedStage), "sealed_stage"),
+            (FoldError::Engine(D::Inconsistent), "inconsistent"),
+        ];
+        let mut cases: Vec<(ExecError, String)> = vec![
+            (ExecError::NoCommandId, "fault.no_command_id".into()),
+            (ExecError::NotACommand, "fault.not_a_command".into()),
+            (ExecError::Protocol, "fault.protocol".into()),
+            (
+                ExecError::Store(StoreError::Unavailable),
+                "fault.store.unavailable".into(),
+            ),
+            (
+                ExecError::Store(StoreError::TimeOutOfRange),
+                "fault.store.time_out_of_range".into(),
+            ),
+            (
+                ExecError::Store(StoreError::Full),
+                "fault.store.full".into(),
+            ),
+            (
+                ExecError::Store(StoreError::EmptyBatch),
+                "fault.store.empty_batch".into(),
+            ),
+        ];
+        for (f, kind) in fold_kinds {
+            cases.push((ExecError::Fold(f), format!("fault.fold.{kind}")));
+            cases.push((ExecError::Unfoldable(f), format!("fault.unfoldable.{kind}")));
+        }
+        for (e, want) in &cases {
+            let class = fault_class(e).unwrap_or_else(|| panic!("{e:?} has no class"));
+            assert_eq!(class, want, "{e:?}");
+            let line = fstp_obs::encode_log(&fstp_obs::LogEvent::Fault {
+                method: fstp_obs::Method::Post,
+                route: "/api/v1/{op}",
+                class,
+                status: 500,
+                elapsed: std::time::Duration::from_micros(1),
+            })
+            .unwrap_or_else(|err| panic!("{class} does not encode: {err:?}"));
+            assert!(line.contains(&format!("\"class\":\"{class}\"")), "{line}");
         }
     }
 }
