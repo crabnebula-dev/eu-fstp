@@ -1528,6 +1528,7 @@ pub(crate) fn first_install(places: &Places, tarball: &Path, digest: Digest) -> 
             return Err(Refusal::NotRoot.into());
         }
         let _lock = lock(places)?;
+        refuse_if_interrupted(places)?;
         // Services or state mean an installed host whose configuration
         // is elsewhere. A link to an installed release without them is an
         // earlier first install, which may have stopped short: it is
@@ -1614,8 +1615,9 @@ pub fn upgrade(
             "  no backup section in the configuration: upgrading without a backup first",
         )]);
     }
-    // The timers run the linked fstp-admin, which is about to move.
-    log(
+    // The begin record ties the restore point that follows to this
+    // attempt. Without it on disk, nothing stops.
+    record(
         places,
         host.now(),
         &format!(
@@ -1623,8 +1625,10 @@ pub fn upgrade(
             v.as_str(),
             prev.as_ref().map_or("none", Version::as_str)
         ),
-    );
+    )
+    .map_err(|_| UpgradeFail::Io("the upgrade log"))?;
     mark(places, prev.as_ref())?;
+    // The timers run the linked fstp-admin, which is about to move.
     host.timers(false);
     let r = switch_over(
         places,
@@ -2028,6 +2032,8 @@ mod tests {
         calls: Vec<(String, Option<String>)>,
         /// What each check after a stop finds still running; then none.
         running: VecDeque<Option<Vec<String>>>,
+        /// Makes the upgrade log unwritable when the stop runs.
+        break_log_at_stop: bool,
     }
 
     impl FakeHost {
@@ -2037,6 +2043,7 @@ mod tests {
                 codes: Vec::new(),
                 calls: Vec::new(),
                 running: VecDeque::new(),
+                break_log_at_stop: false,
             }
         }
         fn on(mut self, word: &'static str, codes: &[Option<i32>]) -> FakeHost {
@@ -2056,6 +2063,10 @@ mod tests {
             let word = args[0];
             self.calls
                 .push((word.to_owned(), live(&self.places).map(|v| v.0)));
+            if word == "stop" && self.break_log_at_stop {
+                fs::remove_file(&self.places.log).unwrap();
+                fs::create_dir(&self.places.log).unwrap();
+            }
             // As on the real host, a program that is not there never starts.
             if !admin.exists() {
                 return None;
@@ -2677,17 +2688,18 @@ mod tests {
         let p = on_v009(&s);
         let (tb, d) = release_tarball(&s, "v0.1.0", "one");
         upgrade(&p, &mut FakeHost::new(&p), &req(tb, d, false)).unwrap();
-        let not_dir = s.0.join("units-file");
-        fs::write(&not_dir, "").unwrap();
-        let mut host = System {
-            config: PathBuf::from("/etc/fstp/test.json"),
-            unit_dir: not_dir,
-        };
+        // As System reports a unit directory that does not read.
+        let mut host = FakeHost::new(&p);
+        host.running.push_back(None);
         assert_eq!(
             rollback(&p, &mut host, &v("v0.0.9")),
             Err(UpgradeFail::StillRunning(Vec::new()))
         );
         assert_eq!(live(&p), Some(v("v0.1.0")));
+        assert_eq!(
+            host.words(),
+            ["timers-off@v0.1.0", "stop-units@v0.1.0", "timers-on@v0.1.0"]
+        );
     }
 
     /// ADR-028 "Install": PostgreSQL runs `fstp-backup` as its own user,
@@ -3301,10 +3313,10 @@ mod tests {
     fn adr028_ci_a_restore_point_that_does_not_write_switches_nothing() {
         let s = Scratch::new("no-restore-point");
         let p = on_v009(&s);
-        fs::remove_file(&p.log).unwrap();
-        fs::create_dir(&p.log).unwrap();
         let (tb, d) = release_tarball(&s, "v0.1.0", "new");
+        // Only the write after the stop fails.
         let mut host = FakeHost::new(&p);
+        host.break_log_at_stop = true;
         assert_eq!(
             upgrade(&p, &mut host, &req(tb, d, false)),
             Err(UpgradeFail::NoRestorePoint(p.log.clone()))
@@ -3320,6 +3332,75 @@ mod tests {
         );
         assert_eq!(live(&p), Some(v("v0.0.9")));
         assert!(marker_of_live_admin(&p).contains("# hand"));
+    }
+
+    /// ADR-028 "Order": the upgrade-begin record ties the restore point
+    /// to its attempt. After an earlier successful upgrade, a begin record
+    /// that cannot be written stops the upgrade before the marker, the
+    /// timers or the stop, though the marker directory is writable.
+    #[test]
+    fn adr028_ci_a_begin_record_that_does_not_write_stops_nothing() {
+        let s = Scratch::new("no-begin");
+        let p = on_v009(&s);
+        let (tb1, d1) = release_tarball(&s, "v0.1.0", "one");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb1, d1, false)).unwrap();
+        assert!(
+            fs::read_to_string(&p.log)
+                .unwrap()
+                .contains("upgrade-done v0.1.0")
+        );
+        fs::remove_file(&p.log).unwrap();
+        fs::create_dir(&p.log).unwrap();
+        // The marker directory stays writable.
+        fs::write(p.root.join("writable"), "").unwrap();
+        let (tb2, d2) = release_tarball(&s, "v0.2.0", "two");
+        let mut host = FakeHost::new(&p);
+        assert_eq!(
+            upgrade(&p, &mut host, &req(tb2, d2, false)),
+            Err(UpgradeFail::Io("the upgrade log"))
+        );
+        assert_eq!(host.words(), ["status@v0.1.0"]);
+        assert_eq!(live(&p), Some(v("v0.1.0")));
+        assert!(!marker(&p).exists());
+        assert!(fs::read_dir(&p.log).unwrap().next().is_none());
+    }
+
+    /// ADR-028 "Interrupted upgrade": a first install refuses while the
+    /// marker of an earlier upgrade remains. It stages nothing and leaves
+    /// the marker, the log and the links as they were.
+    #[test]
+    fn adr028_ci_a_first_install_refuses_an_interrupted_upgrade() {
+        let s = Scratch::new("first-killed");
+        let p = s.places();
+        fs::create_dir_all(&p.root).unwrap();
+        fs::write(
+            marker(&p),
+            "v0.0.9
+",
+        )
+        .unwrap();
+        let (tb, digest) = release_tarball(&s, "v0.1.0", "first");
+        let config = s.0.join("missing.json");
+        let args = [
+            "upgrade".into(),
+            tb.display().to_string(),
+            "--sha256".into(),
+            digest.hex(),
+        ];
+        assert_eq!(
+            crate::dispatch(&config, false, &args, &p, || false).unwrap(),
+            USAGE
+        );
+        assert_eq!(first_install(&p, &tb, digest), USAGE);
+        assert!(p.current().symlink_metadata().is_err());
+        assert!(p.admin().symlink_metadata().is_err());
+        assert!(!p.releases().join("v0.1.0").exists());
+        assert!(!p.log.exists());
+        assert_eq!(
+            fs::read_to_string(marker(&p)).unwrap(),
+            "v0.0.9
+"
+        );
     }
 
     #[test]
