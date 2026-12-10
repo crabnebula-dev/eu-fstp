@@ -222,14 +222,14 @@ jobs:
 
           ## Upgrade a host
 
-          On the host, or on a second custodian's machine, in an empty directory:
+          On the host, or on a second custodian's machine. Run the following as one command chain in an empty directory. Extraction and installation run only if the tarball checksum matches.
 
           ~~~sh
-          curl -fLO $base/$name
-          curl -fLO $base/SHA256SUMS
-          sha256sum -c --ignore-missing SHA256SUMS
-          tar -xzf $name fstp-$VERSION/bin/fstp-admin
-          sudo ./fstp-$VERSION/bin/fstp-admin upgrade $name --sums SHA256SUMS
+          curl -fLO $base/$name &&
+            curl -fLO $base/SHA256SUMS &&
+            awk '\$2 == "$name"' SHA256SUMS | sha256sum -c - &&
+            tar -xzf $name fstp-$VERSION/bin/fstp-admin &&
+            sudo ./fstp-$VERSION/bin/fstp-admin upgrade $name --sums SHA256SUMS
           ~~~
 
           Use the admin from the release you are installing so it can verify shutdown before switching.
@@ -248,14 +248,14 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/refs/heads/main/install.sh | sudo sh -s $VERSION
           ~~~
 
-          Or by hand, in an empty directory:
+          Or by hand. Run the following as one command chain in an empty directory. Extraction and installation run only if the tarball checksum matches.
 
           ~~~sh
-          curl -fLO $base/$name
-          curl -fLO $base/SHA256SUMS
-          sha256sum -c --ignore-missing SHA256SUMS
-          tar -xzf $name fstp-$VERSION/bin/fstp-admin
-          sudo ./fstp-$VERSION/bin/fstp-admin upgrade $name --sums SHA256SUMS
+          curl -fLO $base/$name &&
+            curl -fLO $base/SHA256SUMS &&
+            awk '\$2 == "$name"' SHA256SUMS | sha256sum -c - &&
+            tar -xzf $name fstp-$VERSION/bin/fstp-admin &&
+            sudo ./fstp-$VERSION/bin/fstp-admin upgrade $name --sums SHA256SUMS
           ~~~
 
           On a new host without a configuration file, run sudo fstp-admin setup next.

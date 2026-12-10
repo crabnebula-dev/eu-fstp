@@ -23,15 +23,17 @@ publishing them. Use it to check that a commit packs.
 
 ## How to upgrade a host
 
-Open the release page and copy the commands from its description. On the
-host, in an empty directory, they look like this:
+Open the release page and copy the commands from its description. Run
+them as one command chain in an empty directory on the host. Extraction
+and installation run only if the tarball checksum matches. They look
+like this:
 
 ```sh
-curl -fLO https://github.com/crabnebula-dev/eu-fstp/releases/download/v0.2.0-pilot.3/fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz
-curl -fLO https://github.com/crabnebula-dev/eu-fstp/releases/download/v0.2.0-pilot.3/SHA256SUMS
-sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz fstp-v0.2.0-pilot.3/bin/fstp-admin
-sudo ./fstp-v0.2.0-pilot.3/bin/fstp-admin upgrade fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz --sums SHA256SUMS
+curl -fLO https://github.com/crabnebula-dev/eu-fstp/releases/download/v0.2.0-pilot.3/fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz &&
+  curl -fLO https://github.com/crabnebula-dev/eu-fstp/releases/download/v0.2.0-pilot.3/SHA256SUMS &&
+  awk '$2 == "fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz"' SHA256SUMS | sha256sum -c - &&
+  tar -xzf fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz fstp-v0.2.0-pilot.3/bin/fstp-admin &&
+  sudo ./fstp-v0.2.0-pilot.3/bin/fstp-admin upgrade fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz --sums SHA256SUMS
 ```
 
 Use the admin from the release you are installing so it can verify
@@ -149,12 +151,15 @@ drops the caller's environment.
 and `https://github.com`, for a mirror or a test; they are trusted as
 given.
 
-The release description gives the same steps by hand:
+The release description gives the same steps by hand, as one command
+chain, in an empty directory:
 
 ```sh
-sha256sum -c --ignore-missing SHA256SUMS
-tar -xzf fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz fstp-v0.2.0-pilot.3/bin/fstp-admin
-sudo ./fstp-v0.2.0-pilot.3/bin/fstp-admin upgrade fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz --sums SHA256SUMS
+curl -fLO https://github.com/crabnebula-dev/eu-fstp/releases/download/v0.2.0-pilot.3/fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz &&
+  curl -fLO https://github.com/crabnebula-dev/eu-fstp/releases/download/v0.2.0-pilot.3/SHA256SUMS &&
+  awk '$2 == "fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz"' SHA256SUMS | sha256sum -c - &&
+  tar -xzf fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz fstp-v0.2.0-pilot.3/bin/fstp-admin &&
+  sudo ./fstp-v0.2.0-pilot.3/bin/fstp-admin upgrade fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz --sums SHA256SUMS
 ```
 
 On a new host without a configuration file, the installer places the
