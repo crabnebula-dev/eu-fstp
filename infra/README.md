@@ -38,19 +38,20 @@ Open a pull request with the change, and paste the plan summary into it if you r
 
 [`.github/workflows/infra.yml`](../.github/workflows/infra.yml) runs three jobs:
 
-- **check**, on every pull request, push to `main` and manual run: `fmt`, `validate`, the module tests in `tests/` and the tests of `ci/plan-guard.sh`. It uses no secret.
-- **plan**, after check passes, on each push to `main` and each manual run on `main`: a plan in the `pilot-infra-plan` environment. The plan and its digest go to the run summary. Then `ci/plan-guard.sh` decides whether the plan may be applied, and the job fails if it may not.
-- **apply**, only when the plan has changes and the guard allowed them: it runs in the `pilot-infra` environment, which has required reviewers. It waits for a reviewer to approve. It then plans again, runs the guard again, and applies only if the digest matches the plan in the run summary.
+- **check**, on pull requests and deployment-branch pushes that change infrastructure files or this workflow, and on manual runs: `fmt`, `validate`, the module tests in `tests/` and the tests of `ci/plan-guard.sh`. It uses no secret.
+- **plan**, after check passes, on each push to the deployment branch and each manual run on it: a plan in the `pilot-infra-plan` environment. The plan and its digest go to the run summary. Then `ci/plan-guard.sh` reads the plan JSON through a pipe and decides whether the plan may be applied. The job fails if it may not.
+- **apply**, only when the plan has changes and the guard allowed them. It runs in the `pilot-infra` environment. The pilot-infra environment requires a reviewer before apply. After approval the job plans again, runs the guard again, and applies only if the digest matches the plan in the run summary.
 
-The guard sorts every resource change of the plan:
+The guard refuses input that is not one OpenTofu plan document. It then sorts every change of the plan:
 
-- No change, a read and an import are always allowed.
-- A create or an update is refused unless applies are enabled. Enable them for one run with the `allow_changes` input of a manual run, or for every run with the repository variable `INFRA_ALLOW_CHANGES` set to `true`.
-- A delete, a replacement or a forget is always refused. That includes a resource removed from the code, which `prevent_destroy` does not cover. Make such a change by hand, and give the reason in the pull request. Don't use `-target`, `-replace` or `state rm` on a server without a written reason either.
+- A plan without changes is allowed.
+- While applies are off, every plan with changes is refused, so apply never starts. That covers resource creates and updates, imports and output changes. Enable applies for one run with the `allow_changes` input of a manual run, or for every run with the repository variable `INFRA_ALLOW_CHANGES` set to `true`.
+- With applies on, creates, updates, imports and output changes are allowed.
+- A delete, a replacement, a forget, an empty action list or an unknown action is always refused. That includes a resource removed from the code, which `prevent_destroy` does not cover. Make such a change by hand, and give the reason in the pull request. Don't use `-target`, `-replace` or `state rm` on a server without a written reason either.
 
-The pilot servers were adopted, not built by OpenTofu. A create or an update in a plan on `main` can be drift between the code and a live host, and the fix may belong in the code. Leave `INFRA_ALLOW_CHANGES` unset until the plans on `main` report no changes. After that, a reviewer still approves each apply.
+The pilot servers were adopted, not built by OpenTofu. A change in a plan on the deployment branch can be drift between the code and a live host, and the fix may belong in the code. Leave `INFRA_ALLOW_CHANGES` unset until the plans on the deployment branch report no changes. After that, a reviewer still approves each apply.
 
-Runs on `main` and manual runs share one queue, so one run at a time reaches the account. A newer queued run replaces an older one that has not started, and its plan covers both commits. Each pull request has its own queue.
+Pilot deployments share one concurrency group. A newer queued deployment can replace an older one. Check-only runs use separate groups.
 
 Each environment holds four secrets:
 
@@ -60,7 +61,7 @@ Each environment holds four secrets:
 | Object Storage key | `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | the same |
 | State passphrase | `TOFU_STATE_PASSPHRASE` | the same |
 
-Only the Hetzner token differs: the plan job holds the same Object Storage key as the apply job. Both environments allow deployments from `main` only.
+Only the Hetzner token differs: the plan job holds the same Object Storage key as the apply job. Both environments allow deployments from the deployment branch only.
 
 `.terraform.lock.hcl` holds provider hashes for `darwin_arm64`, `linux_amd64` and `linux_arm64`, and CI reads it with `-lockfile=readonly`. After you change a provider constraint, regenerate it:
 
@@ -97,9 +98,21 @@ Use this for a new environment or after losing a host. A new main server starts 
 1. Point `<domain>` and `id.<domain>` at the new IPv4 address. `tofu output dns_records` prints the A records. Leave AAAA out until `fstp-edge` listens on IPv6.
 2. Get the certificate: `sudo certbot certonly --standalone --key-type ecdsa -d <domain> -d id.<domain>`. Cloud-init installs a deploy hook that passes renewed certificates to the services.
 3. Make sure the upstream mail relay accepts the new IPv4 address.
-4. Write the relay password, readable by root only. Setup refuses to start without it: `sudo sh -c 'umask 077; openssl rand -hex 32 > /etc/fstp/mail.password'`.
+4. Write the relay password. Setup refuses to start without it. On first setup, create a root-owned mode-0600 password file without overwriting an existing file. On retry, check the existing file's ownership, permissions and contents before reusing it for SASL and setup. This command generates the secret in a private temporary file and installs it only if the destination is absent. It fails if generation fails or the file exists:
+
+   ```sh
+   sudo sh -eu -c '
+     f=/etc/fstp/mail.password
+     t=$(mktemp /etc/fstp/.mail.password.XXXXXX)
+     trap "rm -f $t" EXIT
+     openssl rand -hex 32 > "$t"
+     ln "$t" "$f"
+   '
+   ```
+
+   On retry, `sudo stat -c '%U:%G %a' /etc/fstp/mail.password` must print `root:root 600`, and the file must hold one line of 64 hex digits.
 5. Add the relay account `cell` with that password: `sudo sh -c 'saslpasswd2 -p -c -u <domain> cell < /etc/fstp/mail.password'`, then `sudo systemctl reload postfix`.
-6. Install a release and run `sudo fstp-admin setup`, following the production guide. In `/etc/fstp/fstp.json`, set `mail.relay` to `relay.fstp.internal`, `mail.username` to `cell`, `mail.address` to `127.0.0.1:465` and `mail.ca_file` to `/etc/fstp/mail-ca/ca.pem`. Without `mail.address`, the cell resolves the relay name and refuses its loopback address.
+6. Install the release. Before the first setup, write the production configuration to `/etc/fstp/fstp.json`, including the domain and operator email. Set `mail.relay` to `relay.fstp.internal`, `mail.username` to `cell`, `mail.address` to `127.0.0.1:465` and `mail.ca_file` to `/etc/fstp/mail-ca/ca.pem`. Then run `sudo fstp-admin setup`. Setup asks no questions when the file exists. Without `mail.address`, the cell resolves the relay name and refuses its loopback address.
 7. Pair the second custodian, following part 2a of the production guide. After a loss, restore keys and data from backup (ADR-012).
 
 A new custodian starts from `modules/fstp/cloud-init/custodian.yaml`, with the same accounts. It then needs the `fstp-keyd` binary and pairing, both done by hand.
