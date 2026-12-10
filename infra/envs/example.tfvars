@@ -13,7 +13,7 @@ main = {
   location    = "hel1"
 }
 
-# Another location than the main server.
+# Use a different location from the main server.
 custodian = {
   name        = "fstp-staging-custodian"
   server_type = "cpx02"

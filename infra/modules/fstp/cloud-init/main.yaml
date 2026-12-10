@@ -2,14 +2,14 @@
 # Host preparation of the main server, for a server built from
 # scratch. OpenTofu ignores changes to this file on a running server.
 #
-# It prepares the host only. It never installs an fstp release, never runs
-# fstp-admin setup, and writes no secret. Those steps stay with the
+# First boot creates the relay TLS identity. It never installs an fstp
+# release and never runs fstp-admin setup. Those steps stay with the
 # operator (infra/README.md).
 #
 # It reproduces the live main server as recorded on 2026-12-02: PostgreSQL
 # 16 from PGDG with no default cluster, a loopback-only Postfix that
-# relays to Google, its smtps listener for the I-38 relay name
-# relay.fstp.internal with a private CA, certbot, sshd and ufw.
+# relays to Google, its smtps listener for the relay name
+# relay.fstp.internal (ADR-018) with a private CA, certbot, sshd and ufw.
 
 # One account per person (var.admins), each with their own key and sudo.
 # Root cannot log in over SSH, and no account has a password.
@@ -39,10 +39,11 @@ packages:
   - xxd
 
 write_files:
-  # Security updates restart the services that use an updated library
-  # (needrestart). Run them at one fixed time instead of Ubuntu's random
-  # morning slot. The custodian runs 15 minutes later, so both
-  # never restart at once.
+  # Security updates can restart the services that use an updated
+  # library (needrestart). Start them at a fixed time instead of Ubuntu's
+  # random morning slot. The custodian starts 15 minutes later, so the two
+  # hosts do not usually restart services at the same time. A long upgrade
+  # can still overlap.
   - path: /etc/systemd/system/apt-daily-upgrade.timer.d/10-fstp.conf
     owner: root:root
     permissions: "0644"
@@ -140,7 +141,7 @@ runcmd:
   - postconf -e "smtpd_tls_key_file = /etc/letsencrypt/live/${domain}/privkey.pem"
   - postconf -e "smtpd_tls_security_level = may"
 
-  # The relay name relay.fstp.internal (I-38, ADR-018) with a private CA.
+  # The relay name relay.fstp.internal (ADR-018) with a private CA.
   # The CA key exists only while this runs: a new relay certificate means
   # a new CA, and fstp.json's mail.ca_file pins the new ca.pem.
   - install -d -o root -g root -m 0711 /etc/fstp

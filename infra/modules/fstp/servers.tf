@@ -1,6 +1,6 @@
-# The two servers of an fstp deployment: main and second custodian. Both hold key material that exists nowhere else
-# in this form (ADR-004, ADR-028), so OpenTofu must never replace or
-# delete them:
+# The two servers of an fstp deployment: main and second custodian. Both
+# hold custody key material (ADR-004, ADR-028), so OpenTofu must never
+# replace or delete them:
 #   - prevent_destroy makes any plan that would replace or delete fail;
 #   - delete_protection and rebuild_protection make Hetzner refuse a
 #     delete or rebuild from any client, the console included;
