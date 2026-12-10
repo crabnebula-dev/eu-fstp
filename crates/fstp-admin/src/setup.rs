@@ -770,6 +770,8 @@ pub fn credentials(
                 )
                 .map_err(io(step))?;
         }
+        // Every run, so a pair an earlier renewal left to root is repaired.
+        crate::pg::own_server_tls(layout, cl).map_err(|e| Fail::Step(step, e.into()))?;
     }
     if layout.cfg.services == Services::Systemd {
         for (dir, user) in [

@@ -113,13 +113,41 @@ fn as_pg_user(layout: &Layout, program: &Path) -> Command {
     crate::stack::as_user(layout, PG_USER, program)
 }
 
+/// The command that gives `path` and everything under it to the database
+/// user. Systemd mode only: direct mode runs PostgreSQL as the admin's own
+/// user.
+fn chown_pg_command(layout: &Layout, path: &Path) -> Option<Command> {
+    match layout.cfg.services {
+        Services::Systemd => {
+            let mut c = Command::new("chown");
+            c.arg("-R").arg(format!("{PG_USER}:{PG_USER}")).arg(path);
+            Some(c)
+        }
+        Services::Direct => None,
+    }
+}
+
 fn chown_pg(layout: &Layout, path: &Path) -> Result<(), PgFail> {
-    if layout.cfg.services == Services::Systemd {
-        let mut c = Command::new("chown");
-        c.arg("-R").arg(format!("{PG_USER}:{PG_USER}")).arg(path);
+    if let Some(mut c) = chown_pg_command(layout, path) {
         crate::svc::run_ok(&mut c, &crate::svc::Manager::new(layout).log())?;
     }
     Ok(())
+}
+
+/// Gives the server certificate and key of cluster `c` to the database
+/// user, as [`init_cluster`] leaves them. Root writes a renewed pair, and
+/// PostgreSQL could not read it at its next start. A cluster without a
+/// TLS directory is left alone.
+///
+/// # Errors
+///
+/// [`PgFail`] when `chown` fails.
+pub fn own_server_tls(layout: &Layout, c: Cluster) -> Result<(), PgFail> {
+    let tls = layout.pg_data(c).join("tls");
+    if !tls.is_dir() {
+        return Ok(());
+    }
+    chown_pg(layout, &tls)
 }
 
 /// The service of a cluster.
@@ -743,6 +771,67 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "test code")]
 
     use super::*;
+
+    fn layout_of(root: &Path, services: &str) -> Layout {
+        let cfg = format!(
+            r#"{{"domain":"grants.example.eu","operator_email":"admin@example.eu",
+            "mail":{{"relay":"smtp.example.eu","username":"cell"}},"services":"{services}",
+            "paths":{{"etc":"{0}/etc","state":"{0}/state","bin":"{0}/bin","pg_bin":"/usr/lib/postgresql/16/bin"}}}}"#,
+            root.display()
+        );
+        Layout::new(crate::config::decode(cfg.as_bytes()).unwrap())
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("fstp-admin-pg-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    /// ADR-028 "Services": in systemd mode the database user gets the whole
+    /// tree, recursively. Direct mode changes no owner.
+    #[test]
+    fn adr028_pg_files_go_to_the_database_user_in_systemd_mode() {
+        let root = scratch("chown");
+        let path = root.join("data");
+        let c = chown_pg_command(&layout_of(&root, "systemd"), &path).unwrap();
+        assert_eq!(c.get_program(), "chown");
+        let args: Vec<&std::ffi::OsStr> = c.get_args().collect();
+        assert_eq!(
+            args,
+            [
+                "-R".as_ref(),
+                "postgres:postgres".as_ref(),
+                path.as_os_str()
+            ]
+        );
+        assert!(chown_pg_command(&layout_of(&root, "direct"), &path).is_none());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR-028 "Services": renewal gives the server pair of each cluster
+    /// to the database user, as initial setup does. The command names the
+    /// cluster's own TLS directory. A cluster without one, and direct mode,
+    /// run no command and succeed.
+    #[test]
+    fn adr028_renewed_server_tls_goes_to_the_database_user() {
+        let root = scratch("server-tls");
+        let systemd = layout_of(&root, "systemd");
+        for c in [Cluster::App, Cluster::Vault] {
+            assert!(own_server_tls(&systemd, c).is_ok(), "{c:?} without TLS");
+            let tls = systemd.pg_data(c).join("tls");
+            let cmd = chown_pg_command(&systemd, &tls).unwrap();
+            assert_eq!(cmd.get_args().last(), Some(tls.as_os_str()));
+        }
+        let direct = layout_of(&root, "direct");
+        let tls = direct.pg_data(Cluster::App).join("tls");
+        std::fs::create_dir_all(&tls).unwrap();
+        std::fs::write(tls.join("server.key"), b"key").unwrap();
+        own_server_tls(&direct, Cluster::App).unwrap();
+        assert_eq!(std::fs::read(tls.join("server.key")).unwrap(), b"key");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     /// I-82, R-NF-09: the first `pg_hba.conf` admits only verified TLS
     /// logins of the superuser and the replication role.
