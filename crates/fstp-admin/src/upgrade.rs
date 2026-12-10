@@ -415,7 +415,9 @@ fn report_refusal(r: &Refusal) {
         Refusal::BackupTool(path) => err(&[
             Part::T("Link the saved fstp-backup executable at "),
             Part::P(path),
-            Part::T(" so PostgreSQL can archive WAL and upgrade can take a backup. Then retry."),
+            Part::T(
+                ". Keep it in a root-owned directory that the postgres user can traverse, so PostgreSQL can archive WAL and upgrade can take a backup. Then retry.",
+            ),
         ]),
         Refusal::NotRoot => err(&[Part::T("Run this as root, for example with sudo.")]),
         Refusal::NotSystemd => err(&[Part::T(
@@ -804,6 +806,7 @@ pub fn upgrade_custodian(tarball: &Path, digest: Digest) -> u8 {
         tarball: tarball.to_owned(),
         sha256: digest,
         backups: false,
+        archiver: None,
         databases: false,
     };
     finish(upgrade(&Custodian::places(), &mut Custodian, &req).map(|_| ()))
@@ -1313,6 +1316,74 @@ fn sweep(places: &Places) {
     }
 }
 
+/// A Unix account: its user id and every group id it holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+    /// The user id.
+    pub uid: u32,
+    /// The group ids.
+    pub gids: Vec<u32>,
+}
+
+impl Account {
+    /// The account `name`, as `id` reports it.
+    #[must_use]
+    pub fn of(name: &str) -> Option<Account> {
+        let ids = |flag: &str| -> Option<Vec<u32>> {
+            let out = Command::new("id")
+                .arg(flag)
+                .arg(name)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()
+                .filter(|o| o.status.success())?;
+            std::str::from_utf8(&out.stdout)
+                .ok()?
+                .split_whitespace()
+                .map(|n| n.parse().ok())
+                .collect()
+        };
+        Some(Account {
+            uid: *ids("-u")?.first()?,
+            gids: ids("-G")?,
+        })
+    }
+
+    /// Whether the mode bits of `m` grant this account `bit` (4 read,
+    /// 2 write, 1 execute or search).
+    fn granted(&self, m: &fs::Metadata, bit: u32) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        let shift = if m.uid() == self.uid {
+            6
+        } else if self.gids.contains(&m.gid()) {
+            3
+        } else {
+            0
+        };
+        m.mode() >> shift & bit != 0
+    }
+
+    /// Whether this account can run `path`: the file it names is a
+    /// regular file it may execute, and it may search every directory
+    /// on the way to the link and to the file. Access control lists are
+    /// not read.
+    #[must_use]
+    pub fn may_run(&self, path: &Path) -> bool {
+        let Ok(real) = fs::canonicalize(path) else {
+            return false;
+        };
+        let searchable = |p: &Path| {
+            p.ancestors()
+                .skip(1)
+                .all(|d| fs::metadata(d).is_ok_and(|m| m.is_dir() && self.granted(&m, 1)))
+        };
+        fs::metadata(&real).is_ok_and(|m| m.is_file() && self.granted(&m, 1))
+            && searchable(path)
+            && searchable(&real)
+    }
+}
+
 /// What an upgrade needs besides the places and the host.
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -1322,6 +1393,9 @@ pub struct Request {
     pub sha256: Digest,
     /// Whether the configuration has a backup section.
     pub backups: bool,
+    /// The account PostgreSQL archives WAL as, which must be able to
+    /// run `fstp-backup`. `None` skips that check.
+    pub archiver: Option<Account>,
     /// Whether the host keeps the databases. A second custodian's machine
     /// does not, so new migrations do not matter there.
     pub databases: bool,
@@ -1402,8 +1476,11 @@ pub fn upgrade(
     {
         Some(places.admin())
     } else if prev.is_some() || !req.databases || places.has_state()? {
-        if req.backups && !places.bin.join("fstp-backup").is_file() {
-            return Err(Refusal::BackupTool(places.bin.join("fstp-backup")).into());
+        let tool = places.bin.join("fstp-backup");
+        if req.backups
+            && (!tool.is_file() || req.archiver.as_ref().is_some_and(|a| !a.may_run(&tool)))
+        {
+            return Err(Refusal::BackupTool(tool).into());
         }
         Some(places.release(&v).join("bin/fstp-admin"))
     } else {
@@ -1672,8 +1749,12 @@ pub fn upgrade_file(config: &Path, layout: &Layout, tarball: &Path, digest: Dige
             tarball: tarball.to_owned(),
             sha256: digest,
             backups: layout.cfg.backup.is_some(),
+            archiver: Account::of(crate::pg::PG_USER),
             databases: true,
         };
+        if req.backups && req.archiver.is_none() {
+            return Err(Refusal::BackupTool(layout.bin("fstp-backup")).into());
+        }
         let mut host = System {
             config: config.to_owned(),
             unit_dir: layout.unit_dir().to_owned(),
@@ -1897,7 +1978,17 @@ mod tests {
             tarball,
             sha256,
             backups,
+            archiver: Some(test_account()),
             databases: true,
+        }
+    }
+
+    /// The owner of the temporary directory, who may search it.
+    fn test_account() -> Account {
+        use std::os::unix::fs::MetadataExt as _;
+        Account {
+            uid: fs::metadata(std::env::temp_dir()).unwrap().uid(),
+            gids: Vec::new(),
         }
     }
 
@@ -2247,7 +2338,15 @@ mod tests {
         assert!(host.calls.is_empty());
         assert!(live(&p).is_none());
         fs::create_dir_all(&p.bin).unwrap();
-        symlink(saved.join("fstp-backup"), backup_bin).unwrap();
+        symlink(saved.join("fstp-backup"), &backup_bin).unwrap();
+        // The database user cannot search the directory it was saved in.
+        fs::set_permissions(&saved, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            upgrade(&p, &mut host, &request),
+            Err(Refusal::BackupTool(backup_bin.clone()).into())
+        );
+        assert!(host.calls.is_empty());
+        fs::set_permissions(&saved, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(upgrade(&p, &mut host, &request), Ok(v("v0.1.0")));
         assert_eq!(
             host.words(),
@@ -2404,6 +2503,50 @@ mod tests {
         );
         assert!(service_units(&s.0.join("missing")).is_empty());
         assert_eq!(active_units(&[]), Some(Vec::new()));
+    }
+
+    /// ADR-028 "Install": PostgreSQL runs `fstp-backup` as its own user,
+    /// so root's view of the file is not enough. A path through a
+    /// directory others cannot search is refused for another account; a
+    /// shared path is accepted.
+    #[test]
+    fn adr028_backup_tool_must_be_runnable_by_the_database_user() {
+        let s = Scratch::new("pg-access");
+        let me = test_account();
+        let other = Account {
+            uid: me.uid.wrapping_add(4242),
+            gids: vec![me.uid.wrapping_add(4242)],
+        };
+        let private = s.0.join("root-only");
+        let shared = s.0.join("shared");
+        for d in [&private, &shared] {
+            fs::create_dir_all(d).unwrap();
+            let tool = d.join("fstp-backup");
+            fs::write(&tool, "#!/bin/sh\n").unwrap();
+            fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o711)).unwrap();
+        let link = s.0.join("fstp-backup");
+        symlink(private.join("fstp-backup"), &link).unwrap();
+        assert!(me.may_run(&link));
+        // Only checked when the scratch directory itself is searchable.
+        let open =
+            s.0.ancestors()
+                .all(|d| fs::metadata(d).is_ok_and(|m| m.permissions().mode() & 0o001 != 0));
+        assert!(!other.may_run(&link));
+        if open {
+            assert!(other.may_run(&shared.join("fstp-backup")));
+        }
+        // Not executable, missing, or a directory.
+        fs::set_permissions(
+            private.join("fstp-backup"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        assert!(!me.may_run(&link));
+        assert!(!me.may_run(&s.0.join("missing")));
+        assert!(!me.may_run(&shared));
     }
 
     #[test]

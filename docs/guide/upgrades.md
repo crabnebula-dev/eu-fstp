@@ -134,8 +134,9 @@ release. Run `sudo fstp-admin setup` next to configure the host.
 
 On an existing host, keep the configuration and state in place. Move any
 plain FSTP binaries and share directory aside. If backups are configured,
-link the saved `fstp-backup` executable at its original path so PostgreSQL
-can still archive WAL. Run the installer again. The staged admin checks
+keep the saved `fstp-backup` in a root-owned directory that the PostgreSQL
+service can traverse. Link it at the configured binary path and verify that
+the service user can execute it. Run the installer again. The staged admin checks
 status, takes the configured backup and stops the services before setup.
 
 ## What to protect
