@@ -1032,16 +1032,28 @@ pub fn backup_keys(layout: &Layout, state: &mut State, dest: &Path) -> Result<()
     let again = m.start_all(&before);
     let guarded = match copied {
         Ok(g) => g,
-        Err(e) => {
+        Err(e) => return Err(copy_failed(e, again)),
+    };
+    finish_key_copy(layout, state, dest, guarded, again)
+}
+
+/// The failure of `backup-keys` when the export of an entry failed with
+/// `e`, and `again` is the result of starting the services that ran
+/// before. A failed step of the copy reports the copy and the start
+/// apart, so neither points to setup.
+fn copy_failed(e: Fail, again: Result<(), RunFail>) -> Fail {
+    match (e, again) {
+        (Fail::Step(_, cause), Ok(())) => Fail::KeyCopy(KeyCopyEnd::NotCopied(cause)),
+        (Fail::Step(_, cause), Err(c)) => Fail::KeyCopy(KeyCopyEnd::Neither(cause, Cause::Run(c))),
+        (e, again) => {
             if again.is_err() {
                 out(&[Part::T(
                     "  failed   some services did not start again: run fstp-admin start",
                 )]);
             }
-            return Err(e);
+            e
         }
-    };
-    finish_key_copy(layout, state, dest, guarded, again)
+    }
 }
 
 /// Ends `backup-keys` once every entry is copied: copies the sealed key
@@ -1051,8 +1063,8 @@ pub fn backup_keys(layout: &Layout, state: &mut State, dest: &Path) -> Result<()
 ///
 /// # Errors
 ///
-/// [`Fail::Step`] of `key copy` for a key file that was not read or
-/// written while every service started, [`KeyCopyEnd::NotStarted`] for
+/// [`KeyCopyEnd::NotCopied`] for a key file that was not read or written
+/// while every service started, [`KeyCopyEnd::NotStarted`] for
 /// a complete copy and a service that did not start, and
 /// [`KeyCopyEnd::Neither`] when both failed.
 fn finish_key_copy(
@@ -1068,10 +1080,15 @@ fn finish_key_copy(
             say_where_the_copy_is(layout, dest, with_passphrases);
             again.map_err(|c| Fail::KeyCopy(KeyCopyEnd::NotStarted(Cause::Run(c))))
         }
-        (Err(e), Ok(())) => Err(Fail::Step("key copy", e)),
+        (Err(e), Ok(())) => Err(Fail::KeyCopy(KeyCopyEnd::NotCopied(e))),
         (Err(e), Err(c)) => Err(Fail::KeyCopy(KeyCopyEnd::Neither(e, Cause::Run(c)))),
     }
 }
+
+/// The longest sealed key file `backup-keys` copies. The services own
+/// these files, so root reads them without following a link or waiting
+/// on a FIFO, and only up to this size.
+const SEALED_FILE_MAX: u64 = 1 << 20;
 
 /// Records the copy after all required key files and applicable passphrases have been written.
 /// Returns whether the passphrases are beside the copy.
@@ -1088,8 +1105,13 @@ fn record_key_copy(
     guarded: bool,
 ) -> Result<bool, Cause> {
     let io = |_: std::io::Error| Cause::Io;
-    // Whether each source is optional: a backup key exists only once its
-    // database has a backup login.
+    // A backup key is optional only on a host without database backups:
+    // with backups configured, or once a pin shows a key was made,
+    // setup made one for each cluster.
+    let backup_optional = |c: Cluster| {
+        layout.cfg.backup.is_none()
+            && std::fs::symlink_metadata(layout.backup_state(c).join(KEY_PIN)).is_err()
+    };
     for (from, to, optional) in [
         (
             layout.creds("cell").join("cell-keys.sealed"),
@@ -1104,15 +1126,15 @@ fn record_key_copy(
         (
             layout.creds("backup-app").join("cluster-backup.key"),
             "backup-app.key",
-            true,
+            backup_optional(Cluster::App),
         ),
         (
             layout.creds("backup-vault").join("cluster-backup.key"),
             "backup-vault.key",
-            true,
+            backup_optional(Cluster::Vault),
         ),
     ] {
-        match std::fs::read(&from) {
+        match crate::setup::read_regular(&from, SEALED_FILE_MAX) {
             Ok(b) => write_atomic(&dest.join(to), &b, 0o600).map_err(io)?,
             Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(io(e)),
@@ -1345,7 +1367,20 @@ mod tests {
         restart: Result<(), RunFail>,
         prepare: impl FnOnce(&Layout),
     ) -> Ended {
-        let (root, layout) = temp_layout(tag, false);
+        end_copy_on(tag, false, None, dest_is_file, restart, prepare)
+    }
+
+    /// As [`end_copy`], on a host with database backups when `backup`,
+    /// and with an earlier copy recorded at `earlier`.
+    fn end_copy_on(
+        tag: &str,
+        backup: bool,
+        earlier: Option<&str>,
+        dest_is_file: bool,
+        restart: Result<(), RunFail>,
+        prepare: impl FnOnce(&Layout),
+    ) -> Ended {
+        let (root, layout) = temp_layout(tag, backup);
         put(&layout.creds("cell"), "cell-keys.sealed", "sealed");
         put(&layout.creds("witness"), "receipt.key", "receipt");
         prepare(&layout);
@@ -1356,6 +1391,11 @@ mod tests {
             std::fs::create_dir_all(&dest).unwrap_or_else(|_| panic!("dest"));
         }
         let mut state = State::load(&root.join("state.txt")).unwrap_or_else(|_| panic!("state"));
+        if let Some(at) = earlier {
+            state
+                .mark_and_set("keys-copied", crate::status::KEYS_COPIED_AT, at)
+                .unwrap_or_else(|_| panic!("earlier"));
+        }
         let (result, mut said) = crate::say::captured(|| {
             let r = finish_key_copy(&layout, &mut state, &dest, false, restart);
             if let Err(f) = &r {
@@ -1443,7 +1483,10 @@ mod tests {
     fn adr028_key_copy_unwritten_is_not_recorded() {
         let e = end_copy("key-copy-unwritten", true, Ok(()), |_| {});
         assert!(
-            matches!(e.result, Err(Fail::Step("key copy", Cause::Io))),
+            matches!(
+                e.result,
+                Err(Fail::KeyCopy(KeyCopyEnd::NotCopied(Cause::Io)))
+            ),
             "{:?}",
             e.result
         );
@@ -1454,6 +1497,12 @@ mod tests {
             "{:?}",
             e.said
         );
+        assert!(
+            e.said.contains(&"err: The key copy did not finish. Fix the file or export error below, then run fstp-admin backup-keys again with an empty destination.".to_owned()),
+            "{:?}",
+            e.said
+        );
+        assert!(e.said.iter().all(|l| !l.contains("setup")), "{:?}", e.said);
         let _ = std::fs::remove_dir_all(&e.root);
     }
 
@@ -1515,7 +1564,10 @@ mod tests {
         for (tag, prepare) in cases {
             let e = end_copy(tag, false, Ok(()), prepare);
             assert!(
-                matches!(e.result, Err(Fail::Step("key copy", Cause::Io))),
+                matches!(
+                    e.result,
+                    Err(Fail::KeyCopy(KeyCopyEnd::NotCopied(Cause::Io)))
+                ),
                 "{tag}: {:?}",
                 e.result
             );
@@ -1526,6 +1578,132 @@ mod tests {
             );
             let _ = std::fs::remove_dir_all(&e.root);
         }
+    }
+
+    /// ADR-028 "Simple key backup": on a host with database backups, or
+    /// once a pin shows a backup key was made, a missing backup key of
+    /// either cluster fails the copy. The earlier copy's time stays.
+    #[test]
+    fn adr028_key_copy_requires_the_backup_keys_of_a_backup_host() {
+        for (tag, backup, missing) in [
+            ("key-copy-cfg-app", true, Cluster::App),
+            ("key-copy-cfg-vault", true, Cluster::Vault),
+            ("key-copy-pin-app", false, Cluster::App),
+            ("key-copy-pin-vault", false, Cluster::Vault),
+        ] {
+            let e = end_copy_on(tag, backup, Some("100"), false, Ok(()), |l| {
+                for c in Cluster::ALL {
+                    if !backup {
+                        put(&l.backup_state(c), KEY_PIN, "pin\n");
+                    }
+                    if c != missing {
+                        put(&l.creds(&format!("backup-{}", c.name())), KEY_FILE, "k");
+                    }
+                }
+            });
+            assert!(
+                matches!(
+                    e.result,
+                    Err(Fail::KeyCopy(KeyCopyEnd::NotCopied(Cause::Io)))
+                ),
+                "{tag}: {:?}",
+                e.result
+            );
+            assert_eq!(
+                e.state.get(crate::status::KEYS_COPIED_AT),
+                Some("100"),
+                "{tag}"
+            );
+            let reloaded =
+                State::load(&e.root.join("state.txt")).unwrap_or_else(|_| panic!("state"));
+            assert_eq!(
+                reloaded.get(crate::status::KEYS_COPIED_AT),
+                Some("100"),
+                "{tag}"
+            );
+            let _ = std::fs::remove_dir_all(&e.root);
+        }
+        let e = end_copy_on("key-copy-cfg-both", true, None, false, Ok(()), |l| {
+            for c in Cluster::ALL {
+                put(&l.creds(&format!("backup-{}", c.name())), KEY_FILE, "k");
+            }
+        });
+        assert_eq!(e.result, Ok(()));
+        assert_eq!(read(&e.dest.join("backup-app.key")), "k");
+        assert_eq!(read(&e.dest.join("backup-vault.key")), "k");
+        let _ = std::fs::remove_dir_all(&e.root);
+    }
+
+    /// ADR-028 "Simple key backup": a link or a FIFO at a required key
+    /// file fails the copy without waiting. Neither source is copied and
+    /// nothing is recorded.
+    #[test]
+    fn adr028_key_copy_refuses_a_link_or_fifo_source() {
+        type Prepare = fn(&Layout);
+        let cases: [(&str, &str, Prepare); 2] = [
+            ("key-copy-link", "cell-keys.sealed", |l| {
+                let p = l.creds("cell").join("cell-keys.sealed");
+                let target = l.creds("cell").join("elsewhere");
+                std::fs::rename(&p, &target).unwrap_or_else(|_| panic!("rename"));
+                std::os::unix::fs::symlink(&target, &p).unwrap_or_else(|_| panic!("link"));
+            }),
+            ("key-copy-fifo", "witness-receipt.key", |l| {
+                let p = l.creds("witness").join("receipt.key");
+                std::fs::remove_file(&p).unwrap_or_else(|_| panic!("remove"));
+                let made = std::process::Command::new("mkfifo")
+                    .arg(&p)
+                    .status()
+                    .unwrap_or_else(|_| panic!("mkfifo"));
+                assert!(made.success());
+            }),
+        ];
+        for (tag, copied_as, prepare) in cases {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(end_copy(tag, false, Ok(()), prepare));
+            });
+            let e = rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("{tag}: waited"));
+            assert!(
+                matches!(
+                    e.result,
+                    Err(Fail::KeyCopy(KeyCopyEnd::NotCopied(Cause::Io)))
+                ),
+                "{tag}: {:?}",
+                e.result
+            );
+            assert!(!e.dest.join(copied_as).exists(), "{tag}");
+            assert!(!e.state.done("keys-copied"), "{tag}");
+            let _ = std::fs::remove_dir_all(&e.root);
+        }
+    }
+
+    /// ADR-028 "Simple key backup": a failed export with every service
+    /// started points to backup-keys, and with a failed start also to
+    /// `fstp-admin start`. Neither points to setup.
+    #[test]
+    fn adr028_key_copy_export_failure_never_points_to_setup() {
+        let export = || Fail::Step("key copy", Cause::Io);
+        assert_eq!(
+            copy_failed(export(), Ok(())),
+            Fail::KeyCopy(KeyCopyEnd::NotCopied(Cause::Io))
+        );
+        assert!(matches!(
+            copy_failed(export(), failed_start()),
+            Fail::KeyCopy(KeyCopyEnd::Neither(Cause::Io, Cause::Run(_)))
+        ));
+        let waits = Fail::Waits("x");
+        assert_eq!(copy_failed(waits.clone(), Ok(())), waits);
+        let (_, said) = crate::say::captured(|| {
+            crate::fail::report(&copy_failed(export(), Ok(())));
+        });
+        assert!(
+            said.iter()
+                .any(|l| l.contains("run fstp-admin backup-keys again")),
+            "{said:?}"
+        );
+        assert!(said.iter().all(|l| !l.contains("setup")), "{said:?}");
     }
 
     #[test]

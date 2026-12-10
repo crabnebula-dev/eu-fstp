@@ -40,8 +40,8 @@ pub enum Fail {
     /// A public key file that does not hold a valid key of its kind. It
     /// keeps its mode, so a private file is never made readable.
     BadPublicKey(PathBuf),
-    /// `backup-keys` finished its copy or not, and some services did not
-    /// start again.
+    /// `backup-keys` did not finish its copy, or some services did not
+    /// start again, or both.
     KeyCopy(KeyCopyEnd),
     /// Systemd mode needs root.
     NotRoot,
@@ -82,10 +82,13 @@ pub enum TimeRefusal {
     NotConfirmed,
 }
 
-/// How `backup-keys` ended when its services did not start again
+/// How `backup-keys` ended when its copy or its services failed
 /// (ADR-028 "Simple key backup").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyCopyEnd {
+    /// The copy did not finish and nothing was recorded, while every
+    /// service started again: the cause.
+    NotCopied(Cause),
     /// The copy is complete and recorded: the cause of the failed start.
     NotStarted(Cause),
     /// The copy did not finish and nothing was recorded: the cause of
@@ -407,6 +410,12 @@ pub fn report(f: &Fail) {
             err(&[Part::T(
                 "Fix: put the service's public key there as one line of lowercase hex, then run fstp-admin setup again.",
             )]);
+        }
+        Fail::KeyCopy(KeyCopyEnd::NotCopied(copy)) => {
+            err(&[Part::T(
+                "The key copy did not finish. Fix the file or export error below, then run fstp-admin backup-keys again with an empty destination.",
+            )]);
+            cause_line(copy);
         }
         Fail::KeyCopy(KeyCopyEnd::NotStarted(start)) => {
             err(&[Part::T(

@@ -419,6 +419,24 @@ compile_error!("set O_NOFOLLOW | O_NONBLOCK of this target in NO_FOLLOW_NO_WAIT"
 /// [`std::io::ErrorKind::InvalidData`] for an entry or content that is
 /// refused.
 pub(crate) fn read_staged_key(path: &Path, kind: StagedKey) -> std::io::Result<Vec<u8>> {
+    let limit = u64::try_from(kind.line_len())
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+    let text = read_regular(path, limit)?;
+    parse_staged_key(&text, kind).ok_or_else(|| std::io::ErrorKind::InvalidData.into())
+}
+
+/// Reads at most `limit` bytes of the file at `path`.
+///
+/// Opens the final path component without following a symlink or waiting
+/// for a FIFO writer. Requires a regular file with one link, then reads
+/// at most `limit` bytes plus one.
+///
+/// # Errors
+///
+/// The error of the open or the read, or
+/// [`std::io::ErrorKind::InvalidData`] for a link, another kind of entry,
+/// a file with more than one link, or a file longer than `limit`.
+pub(crate) fn read_regular(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let refused = || std::io::Error::from(std::io::ErrorKind::InvalidData);
@@ -441,10 +459,12 @@ pub(crate) fn read_staged_key(path: &Path, kind: StagedKey) -> std::io::Result<V
     if !opened.is_file() || opened.nlink() != 1 {
         return Err(refused());
     }
-    let limit = u64::try_from(kind.line_len()).map_err(|_| refused())?;
-    let mut text = Vec::with_capacity(kind.line_len());
+    let mut text = Vec::new();
     file.take(limit.saturating_add(1)).read_to_end(&mut text)?;
-    parse_staged_key(&text, kind).ok_or_else(refused)
+    if u64::try_from(text.len()).map_or(true, |n| n > limit) {
+        return Err(refused());
+    }
+    Ok(text)
 }
 
 /// Publishes the public key staged at `from` to `to` at 0644, once
