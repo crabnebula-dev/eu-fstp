@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Decides whether CI may apply a plan. Reads `tofu show -json <plan>` on
-# stdin, so the decrypted plan never touches the disk. $1 is the exit
-# code of `tofu plan -detailed-exitcode`: 0 for no changes, 2 for changes.
+# Decides whether CI may apply a plan. Reads the JSON rendering on stdin,
+# as printed by `tofu show -json <plan>`. $1 is the exit code of
+# `tofu plan -detailed-exitcode`: 0 for no changes, 2 for changes.
 #
 #   tofu show -json plan | plan-guard.sh "$rc"
 #
 # - Input that is not exactly one OpenTofu plan document is refused.
 # - A resource action sequence other than no-op, read, create, update,
 #   delete, either replacement order or forget is refused as unsupported.
-# - delete, replace and forget are always refused. The servers hold
+# - An output action sequence other than no-op, create, update or delete
+#   is refused as unsupported.
+# - Resource delete, replace and forget are always refused. The servers hold
 #   custody key material (ADR-004, ADR-028), and prevent_destroy misses a
 #   resource removed from the code.
 # - While ALLOW_CHANGES is not "true", any plan with changes is refused:
@@ -30,6 +32,7 @@ plan_rc="$1"
 program='
   [["no-op"], ["read"], ["create"], ["update"], ["delete"],
    ["delete", "create"], ["create", "delete"], ["forget"]] as $known
+  | [["no-op"], ["create"], ["update"], ["delete"]] as $known_output
   | def acts: if type == "array" then map(tostring) | join("+") else "unreadable" end;
   if length != 1 then "invalid - expected one plan document, got \(length)"
   else .[0]
@@ -54,7 +57,7 @@ program='
           end),
       ((.output_changes // {}) | to_entries[]
         | (.value.actions) as $a
-        | if ($a | type) != "array" or ($a | length) == 0 then "refuse \($a | acts) output.\(.key)"
+        | if (any($known_output[]; . == $a) | not) then "refuse \($a | acts) output.\(.key)"
           elif $a == ["no-op"] then empty
           else "change \($a | acts) output.\(.key)"
           end)
@@ -76,7 +79,7 @@ if [ -n "$invalid" ]; then
   exit 1
 fi
 if [ -n "$refused" ]; then
-  echo "CI refused an unsupported or destructive resource action. Do it by hand with a written reason:"
+  echo "CI refused an unsupported or destructive action. Do it by hand with a written reason:"
   echo "$refused"
   exit 1
 fi

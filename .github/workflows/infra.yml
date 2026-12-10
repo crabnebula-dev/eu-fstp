@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       allow_changes:
-        description: Apply a plan that creates or updates resources. Deletes stay refused.
+        description: Allow resource creates, updates, imports and output changes for this run. Resource deletion, replacement and removal from state remain blocked.
         type: boolean
         default: false
 
@@ -146,7 +146,7 @@ jobs:
         id: plan
         run: |
           set -euo pipefail
-          # The saved plan and its text never outlive the step, refused or not.
+          # Remove the temporary plan files when the shell exits.
           trap 'rm -f "$RUNNER_TEMP/plan" "$RUNNER_TEMP/plan.txt"' EXIT
           tofu init -lockfile=readonly -backend-config=envs/pilot.s3.tfbackend
           rc=0

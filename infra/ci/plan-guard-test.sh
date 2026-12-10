@@ -25,6 +25,11 @@ plan() {
 # A plan whose only change is a root output, as tofu 1.13 prints it.
 output_only='{"format_version":"1.2","planned_values":{},"resource_changes":null,
   "output_changes":{"dns_records":{"actions":["create"],"before":null,"after":"x"}}}'
+# output <actions as JSON> prints a plan with one output change.
+output() {
+  printf '{"format_version":"1.2","planned_values":{},"output_changes":{"o":{"actions":%s}}}\n' "$1"
+}
+
 # A plan that imports one resource and changes nothing else.
 import_only='{"format_version":"1.2","planned_values":{},"resource_changes":[
   {"address":"hcloud_server.main","change":{"actions":["no-op"],"importing":{"id":"12"}}}]}'
@@ -48,7 +53,7 @@ expect "a create is refused with applies off" 1 false 2 "$(plan '["create"]')"
 expect "an output change is refused with applies off" 1 false 2 "$output_only"
 expect "an import is refused with applies off" 1 false 2 "$import_only"
 expect "exit code 2 is refused with applies off even if nothing is listed" 1 false 2 "$(plan '["no-op"]')"
-expect "any value but true keeps applies off" 1 TRUE 2 "$(plan '["update"]')"
+expect "the guard rejects an uppercase environment value" 1 TRUE 2 "$(plan '["update"]')"
 expect "an update passes with applies on" 0 true 2 "$(plan '["update"]')"
 expect "a create passes with applies on" 0 true 2 "$(plan '["create"]')"
 expect "an output change passes with applies on" 0 true 2 "$output_only"
@@ -63,8 +68,17 @@ expect "an empty action array is refused" 1 true 2 "$(plan '[]')"
 expect "an unknown action is refused" 1 true 2 "$(plan '["recreate"]')"
 expect "an unknown action sequence is refused" 1 true 2 "$(plan '["update","create"]')"
 expect "a missing action array is refused" 1 true 2 "$(plan 'null')"
-expect "an output with no actions is refused" 1 true 2 \
-  '{"format_version":"1.2","planned_values":{},"output_changes":{"o":{"actions":[]}}}'
+expect "an output with no actions is refused" 1 true 2 "$(output '[]')"
+expect "an unknown output action is refused" 1 true 2 "$(output '["recreate"]')"
+expect "a multi-action output sequence is refused" 1 true 2 "$(output '["delete","create"]')"
+expect "a non-string output action is refused" 1 true 2 "$(output '1')"
+expect "a non-string output action entry is refused" 1 true 2 "$(output '[1]')"
+expect "a missing output action array is refused" 1 true 2 "$(output null)"
+expect "an output update passes with applies on" 0 true 2 "$(output '["update"]')"
+expect "an output deletion passes with applies on" 0 true 2 "$(output '["delete"]')"
+expect "an output deletion is refused with applies off" 1 false 2 "$(output '["delete"]')"
+expect "an unchanged output passes" 0 true 0 "$(output '["no-op"]')"
+expect "a non-string resource action entry is refused" 1 true 2 "$(plan '[1]')"
 expect "an empty input is refused" 1 true 0 ""
 expect "an empty object is refused" 1 true 0 "{}"
 expect "an unrelated JSON object is refused" 1 true 0 '{"name":"example","resource_changes":[]}'
