@@ -143,11 +143,24 @@ fn chown_pg(layout: &Layout, path: &Path) -> Result<(), PgFail> {
 ///
 /// [`PgFail`] when `chown` fails.
 pub fn own_server_tls(layout: &Layout, c: Cluster) -> Result<(), PgFail> {
+    let log = crate::svc::Manager::new(layout).log();
+    own_server_tls_with(layout, c, |cmd| crate::svc::run_ok(cmd, &log))
+}
+
+/// [`own_server_tls`], running its command with `run`.
+pub(crate) fn own_server_tls_with(
+    layout: &Layout,
+    c: Cluster,
+    run: impl FnOnce(&mut Command) -> Result<(), RunFail>,
+) -> Result<(), PgFail> {
     let tls = layout.pg_data(c).join("tls");
     if !tls.is_dir() {
         return Ok(());
     }
-    chown_pg(layout, &tls)
+    if let Some(mut cmd) = chown_pg_command(layout, &tls) {
+        run(&mut cmd)?;
+    }
+    Ok(())
 }
 
 /// The service of a cluster.
@@ -810,26 +823,71 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// The program and arguments of `cmd`, for a recording runner.
+    fn spelled(cmd: &Command) -> Vec<std::ffi::OsString> {
+        std::iter::once(cmd.get_program())
+            .chain(cmd.get_args())
+            .map(std::ffi::OsStr::to_owned)
+            .collect()
+    }
+
     /// ADR-028 "Services": renewal gives the server pair of each cluster
-    /// to the database user, as initial setup does. The command names the
-    /// cluster's own TLS directory. A cluster without one, and direct mode,
-    /// run no command and succeed.
+    /// to the database user, as initial setup does. In systemd mode the
+    /// production operation runs `chown -R postgres:postgres` on that
+    /// cluster's own existing TLS directory.
     #[test]
     fn adr028_renewed_server_tls_goes_to_the_database_user() {
         let root = scratch("server-tls");
         let systemd = layout_of(&root, "systemd");
         for c in [Cluster::App, Cluster::Vault] {
-            assert!(own_server_tls(&systemd, c).is_ok(), "{c:?} without TLS");
             let tls = systemd.pg_data(c).join("tls");
-            let cmd = chown_pg_command(&systemd, &tls).unwrap();
-            assert_eq!(cmd.get_args().last(), Some(tls.as_os_str()));
+            std::fs::create_dir_all(&tls).unwrap();
+            let mut ran = Vec::new();
+            own_server_tls_with(&systemd, c, |cmd| {
+                ran.push(spelled(cmd));
+                Ok(())
+            })
+            .unwrap();
+            let want: Vec<std::ffi::OsString> = vec![
+                "chown".into(),
+                "-R".into(),
+                "postgres:postgres".into(),
+                tls.into_os_string(),
+            ];
+            assert_eq!(ran, [want], "{c:?}");
         }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR-028 "Services": a cluster without a TLS directory, and direct
+    /// mode, run no command and succeed.
+    #[test]
+    fn adr028_server_tls_runs_nothing_without_a_directory_or_in_direct_mode() {
+        let root = scratch("server-tls-none");
+        let systemd = layout_of(&root, "systemd");
         let direct = layout_of(&root, "direct");
-        let tls = direct.pg_data(Cluster::App).join("tls");
-        std::fs::create_dir_all(&tls).unwrap();
-        std::fs::write(tls.join("server.key"), b"key").unwrap();
-        own_server_tls(&direct, Cluster::App).unwrap();
-        assert_eq!(std::fs::read(tls.join("server.key")).unwrap(), b"key");
+        std::fs::create_dir_all(direct.pg_data(Cluster::App).join("tls")).unwrap();
+        for (layout, c) in [(&systemd, Cluster::Vault), (&direct, Cluster::App)] {
+            own_server_tls_with(layout, c, |cmd| panic!("ran {:?}", spelled(cmd))).unwrap();
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR-028 "Services": a failed ownership change is an error, never
+    /// skipped, so renewal does not restart a cluster that cannot read
+    /// its key.
+    #[test]
+    fn adr028_server_tls_reports_a_failed_chown() {
+        let root = scratch("server-tls-fail");
+        let systemd = layout_of(&root, "systemd");
+        std::fs::create_dir_all(systemd.pg_data(Cluster::App).join("tls")).unwrap();
+        let r = own_server_tls_with(&systemd, Cluster::App, |cmd| {
+            Err(RunFail::Exit(cmd.get_program().into(), Some(1)))
+        });
+        assert!(
+            matches!(r, Err(PgFail::Run(RunFail::Exit(_, Some(1))))),
+            "{r:?}"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 
