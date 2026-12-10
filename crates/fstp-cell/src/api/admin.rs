@@ -33,6 +33,7 @@ use fstp_auth::session::SessionLogin;
 use fstp_cell_core::gate::{self, Action};
 use fstp_cell_core::{CellCommand, CellState, SessionRows};
 use fstp_domain::id::AccountId;
+use fstp_domain::time::Timestamp;
 use fstp_rt::Runtime;
 
 use super::session::POLICY;
@@ -60,13 +61,28 @@ async fn live_rows<R: Runtime, V>(
     s: &CellState,
     a: AccountId,
 ) -> Result<Vec<SessionRow>, PortError> {
-    let now = inner.now();
+    let read = async {
+        inner
+            .backend
+            .sessions_of(a)
+            .await
+            .map_err(|_| PortError::Unavailable)
+    };
+    live_after(s, a, read, || inner.now()).await
+}
+
+/// The rows `read` returns that are live sessions of `a` on `s`, by id.
+/// The clock is read after the rows (P-72), so a touch by a concurrent
+/// request during the read is never ahead of it.
+async fn live_after(
+    s: &CellState,
+    a: AccountId,
+    read: impl Future<Output = Result<Vec<SessionRow>, PortError>>,
+    clock: impl FnOnce() -> Timestamp,
+) -> Result<Vec<SessionRow>, PortError> {
+    let mut rows = read.await?;
+    let now = clock();
     let holdings = crate::routes::holds(s, a, now);
-    let mut rows = inner
-        .backend
-        .sessions_of(a)
-        .await
-        .map_err(|_| PortError::Unavailable)?;
     rows.retain(|r| r.account == a && crate::routes::live_session(s, r, holdings, now));
     rows.sort_by_key(|r| r.id);
     Ok(rows)
@@ -182,5 +198,79 @@ impl<R: Runtime, V: VaultClient> Recovery for CellRecovery<R, V> {
             Err(crate::engine::EngineError::Exec(_)) => Err(PortError::Refused),
             Err(_) => Err(PortError::Unavailable),
         }
+    }
+}
+
+#[cfg(test)]
+mod live_rows_tests {
+    use super::*;
+    use fstp_auth::Method;
+    use std::cell::Cell;
+
+    const MIN: i64 = 60_000_000;
+    const T: i64 = 100 * MIN;
+
+    fn row(id: u8, account: u128, last_used: i64) -> SessionRow {
+        SessionRow {
+            id: [id; 16],
+            account: AccountId::from_raw(account),
+            method: Method::Passkey,
+            started: Timestamp::from_micros(T - 5 * MIN),
+            last_used: Timestamp::from_micros(last_used),
+            credential: None,
+        }
+    }
+
+    /// Lists `rows` for account 7. The clock reads `T` until the read
+    /// ends, then `after`, as when a concurrent request touches a
+    /// session during the read.
+    fn listed(rows: Vec<SessionRow>, after: i64) -> Result<Vec<[u8; 16]>, PortError> {
+        let s = CellState::genesis();
+        let clock = Cell::new(T);
+        let read = async {
+            clock.set(after);
+            Ok(rows)
+        };
+        let live = fstp_rt::future::block_on(live_after(&s, AccountId::from_raw(7), read, || {
+            Timestamp::from_micros(clock.get())
+        }))?;
+        Ok(live.iter().map(|r| r.id).collect())
+    }
+
+    /// P-72, R-LG-04: a session a concurrent request touched during the
+    /// read is still listed, since the clock is read after the rows.
+    #[test]
+    fn p72_admin_list_keeps_a_session_touched_during_the_read() {
+        assert_eq!(
+            listed(vec![row(1, 7, T + 1_000_000)], T + 1_000_000),
+            Ok(vec![[1; 16]])
+        );
+    }
+
+    /// R-LG-04: only the account's own live sessions are listed, by id.
+    #[test]
+    fn rlg04_admin_list_keeps_the_accounts_live_sessions_by_id() {
+        let rows = vec![row(3, 7, T), row(2, 8, T), row(1, 7, T - MIN)];
+        assert_eq!(listed(rows, T), Ok(vec![[1; 16], [3; 16]]));
+        assert_eq!(listed(Vec::new(), T), Ok(Vec::new()));
+    }
+
+    /// P-72: a session idle past its lifetime at the clock is not listed.
+    #[test]
+    fn p72_admin_list_drops_an_idle_session() {
+        assert_eq!(listed(vec![row(1, 7, T - 31 * MIN)], T), Ok(Vec::new()));
+    }
+
+    /// R-LG-04: a failed read is unavailable, never an empty list.
+    #[test]
+    fn rlg04_admin_list_reports_a_failed_read() {
+        let s = CellState::genesis();
+        let r = fstp_rt::future::block_on(live_after(
+            &s,
+            AccountId::from_raw(7),
+            async { Err(PortError::Unavailable) },
+            || Timestamp::from_micros(T),
+        ));
+        assert_eq!(r.map(|v| v.len()), Err(PortError::Unavailable));
     }
 }
