@@ -432,11 +432,17 @@ fn open_public_dir(public: &Path) -> std::io::Result<()> {
 
 const ETC_TRAVERSE: u32 = 0o111;
 
-/// Adds only the search bits to the configuration directory, so each
-/// service user reaches its own credentials, whose modes keep them
-/// private, and nobody can list it. Returns whether the mode changed.
-fn open_etc(etc: &Path) -> std::io::Result<bool> {
+/// In systemd mode, adds the search bits to the configuration directory
+/// so each service user reaches its own credentials by name. Read and
+/// write bits stay as they are. Direct mode runs every service as the
+/// admin's user and leaves the directory alone, since its preflight does
+/// not check secret modes. Returns whether the mode changed.
+fn open_etc(etc: &Path, services: Services) -> std::io::Result<bool> {
     use std::os::unix::fs::PermissionsExt;
+    match services {
+        Services::Systemd => {}
+        Services::Direct => return Ok(false),
+    }
     let mode = std::fs::metadata(etc)?.permissions().mode() & 0o7777;
     if mode & ETC_TRAVERSE == ETC_TRAVERSE {
         return Ok(false);
@@ -960,7 +966,8 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
     preflight(layout)?;
     say_done(
         "configuration directory traversable",
-        open_etc(&layout.cfg.paths.etc).map_err(io("configuration directory"))?,
+        open_etc(&layout.cfg.paths.etc, layout.cfg.services)
+            .map_err(io("configuration directory"))?,
     );
     let m = Manager::new(layout);
     std::fs::create_dir_all(layout.admin_dir()).map_err(io("state"))?;
@@ -1415,6 +1422,26 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// ADR-028: direct mode never changes the configuration directory, so
+    /// a private one stays private. Its preflight does not check secret
+    /// modes, so search bits could expose a readable secret by name.
+    #[test]
+    fn adr028_direct_setup_leaves_the_configuration_directory_alone() {
+        let root = scratch("etc-direct");
+        let etc = root.join("etc");
+        std::fs::create_dir(&etc).unwrap();
+        for before in [0o700, 0o750, 0o755] {
+            set_mode(&etc, before);
+            assert!(
+                !open_etc(&etc, Services::Direct).unwrap(),
+                "mode {before:o}"
+            );
+            assert_eq!(mode(&etc), before, "mode {before:o}");
+        }
+        assert!(!open_etc(&root.join("missing"), Services::Direct).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn adr028_setup_makes_the_configuration_directory_traversable_only() {
         let root = scratch("etc");
@@ -1427,11 +1454,17 @@ mod tests {
             (0o755, 0o755, false),
         ] {
             set_mode(&etc, before);
-            assert_eq!(open_etc(&etc).unwrap(), changed, "mode {before:o}");
+            assert_eq!(
+                open_etc(&etc, Services::Systemd).unwrap(),
+                changed,
+                "mode {before:o}"
+            );
             assert_eq!(mode(&etc), after, "mode {before:o}");
         }
         assert_eq!(
-            open_etc(&root.join("missing")).unwrap_err().kind(),
+            open_etc(&root.join("missing"), Services::Systemd)
+                .unwrap_err()
+                .kind(),
             std::io::ErrorKind::NotFound
         );
         std::fs::remove_dir_all(&root).unwrap();
