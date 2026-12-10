@@ -261,23 +261,36 @@ fn append_fault_class(f: &AppendFault) -> Option<&'static str> {
         AppendFault::OutboxDuplicate => Some("fault.append.outbox_duplicate"),
         AppendFault::Unknown => Some("fault.append.unknown"),
         AppendFault::Pending(s) => Some(match s {
-            StoreFault::Witness(_) => "fault.pending.witness",
             StoreFault::Database(_) => "fault.pending.database",
             StoreFault::Pool(_) => "fault.pending.pool",
+            StoreFault::WrongRole => "fault.pending.wrong_role",
+            StoreFault::SealRefused => "fault.pending.seal_refused",
+            StoreFault::OpenFailed => "fault.pending.open_failed",
+            StoreFault::Decode(_) => "fault.pending.decode",
+            StoreFault::Corrupt(_) => "fault.pending.corrupt",
+            StoreFault::Audit(_) => "fault.pending.audit",
+            StoreFault::Witness(_) => "fault.pending.witness",
             StoreFault::OutOfOrder => "fault.pending.out_of_order",
-            _ => "fault.pending.store",
+            StoreFault::OtherHeadPending => "fault.pending.other_head",
+            StoreFault::Refused(_) => "fault.pending.refused",
+            StoreFault::KeyGenerationReused => "fault.pending.key_reused",
+            StoreFault::ReceiptUnsigned => "fault.pending.receipt_unsigned",
         }),
         AppendFault::Fault(s) => Some(match s {
             StoreFault::Database(_) => "fault.append.database",
             StoreFault::Pool(_) => "fault.append.pool",
+            StoreFault::WrongRole => "fault.append.wrong_role",
+            StoreFault::SealRefused => "fault.append.seal_refused",
+            StoreFault::OpenFailed => "fault.append.open_failed",
+            StoreFault::Decode(_) => "fault.append.decode",
+            StoreFault::Corrupt(_) => "fault.append.corrupt",
+            StoreFault::Audit(_) => "fault.append.audit",
             StoreFault::Witness(_) => "fault.append.witness",
             StoreFault::OutOfOrder => "fault.append.out_of_order",
             StoreFault::OtherHeadPending => "fault.append.other_head",
-            StoreFault::Audit(_) => "fault.append.audit",
+            StoreFault::Refused(_) => "fault.append.refused",
+            StoreFault::KeyGenerationReused => "fault.append.key_reused",
             StoreFault::ReceiptUnsigned => "fault.append.receipt_unsigned",
-            StoreFault::Corrupt(_) => "fault.append.corrupt",
-            StoreFault::SealRefused => "fault.append.seal_refused",
-            _ => "fault.append.store",
         }),
     }
 }
@@ -670,6 +683,82 @@ mod tests {
     /// that conflicts is never read as a step-up replay, even in a batch
     /// that consumes a step-up. Contract refusals pass through, and every
     /// other fault is the store failing.
+    /// R-NF-02: each store fault logs its own exact class, at most 32
+    /// bytes, and the log encoder accepts every one.
+    #[test]
+    fn rnf02_every_store_fault_logs_its_exact_class() {
+        let faults = || {
+            [
+                (
+                    StoreFault::Database(fstp_pgstore::DbFault {
+                        kind: fstp_pgwire::ErrorKind::Io,
+                        sqlstate: None,
+                    }),
+                    "database",
+                ),
+                (
+                    StoreFault::Pool(fstp_pgstore::PoolError::ForeignRole),
+                    "pool",
+                ),
+                (StoreFault::WrongRole, "wrong_role"),
+                (StoreFault::SealRefused, "seal_refused"),
+                (StoreFault::OpenFailed, "open_failed"),
+                (StoreFault::Decode(DecodeError::Truncated), "decode"),
+                (StoreFault::Corrupt("gap"), "corrupt"),
+                (
+                    StoreFault::Audit(fstp_audit::AuditError::Decode(
+                        fstp_audit::DecodeError::Truncated,
+                    )),
+                    "audit",
+                ),
+                (
+                    StoreFault::Witness(fstp_audit::anchorer::WitnessFault::Unreachable),
+                    "witness",
+                ),
+                (StoreFault::OutOfOrder, "out_of_order"),
+                (StoreFault::OtherHeadPending, "other_head"),
+                (StoreFault::Refused("input"), "refused"),
+                (StoreFault::KeyGenerationReused, "key_reused"),
+                (StoreFault::ReceiptUnsigned, "receipt_unsigned"),
+            ]
+        };
+        let mut cases: Vec<(AppendFault, String)> = vec![
+            (AppendFault::Unknown, "fault.append.unknown".into()),
+            (
+                AppendFault::SessionEndReplayed,
+                "fault.append.session_end".into(),
+            ),
+            (
+                AppendFault::OutboxDuplicate,
+                "fault.append.outbox_duplicate".into(),
+            ),
+        ];
+        for (s, kind) in faults() {
+            cases.push((AppendFault::Pending(s), format!("fault.pending.{kind}")));
+        }
+        for (s, kind) in faults() {
+            cases.push((AppendFault::Fault(s), format!("fault.append.{kind}")));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for (f, want) in &cases {
+            let class = append_fault_class(f).unwrap_or_else(|| panic!("{f:?}"));
+            assert_eq!(class, want, "{f:?}");
+            assert!(seen.insert(class), "{class} is logged for two faults");
+            assert_eq!(
+                fstp_obs::encode_log(&fstp_obs::LogEvent::StoreFault { class }).as_deref(),
+                Ok(format!("{{\"event\":\"store_fault\",\"class\":\"{class}\"}}\n").as_str()),
+                "{class}"
+            );
+        }
+        for f in [
+            AppendFault::StepUpStale,
+            AppendFault::StepUpReplayed,
+            AppendFault::PendingConfirmed,
+        ] {
+            assert_eq!(append_fault_class(&f), None, "{f:?}");
+        }
+    }
+
     #[test]
     fn i78_store_refusals_map_to_the_engine_refusals() {
         assert_eq!(
@@ -682,25 +771,6 @@ mod tests {
         );
         let unavailable = CellAppendError::Ledger(AppendError::Store(StoreError::Unavailable));
         assert_eq!(append_error(AppendFault::SessionEndReplayed), unavailable);
-        // R-NF-02
-        for f in [
-            AppendFault::Unknown,
-            AppendFault::SessionEndReplayed,
-            AppendFault::OutboxDuplicate,
-            AppendFault::Pending(StoreFault::OutOfOrder),
-            AppendFault::Pending(StoreFault::WrongRole),
-            AppendFault::Fault(StoreFault::OutOfOrder),
-            AppendFault::Fault(StoreFault::OtherHeadPending),
-            AppendFault::Fault(StoreFault::ReceiptUnsigned),
-            AppendFault::Fault(StoreFault::Corrupt("gap")),
-            AppendFault::Fault(StoreFault::WrongRole),
-        ] {
-            let class = append_fault_class(&f).unwrap_or_else(|| panic!("{f:?}"));
-            assert!(
-                fstp_obs::encode_log(&fstp_obs::LogEvent::StoreFault { class }).is_ok(),
-                "{class}"
-            );
-        }
         assert_eq!(append_fault_class(&AppendFault::StepUpStale), None);
         assert_eq!(append_fault_class(&AppendFault::PendingConfirmed), None);
         assert_eq!(append_error(AppendFault::Unknown), unavailable);
