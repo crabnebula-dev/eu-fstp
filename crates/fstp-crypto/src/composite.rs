@@ -133,6 +133,24 @@ fn ed25519_has_small_order(public_key: &[u8; sig::ED25519_PUBLIC_KEY_LEN]) -> bo
     ED25519_SMALL_ORDER.contains(&masked)
 }
 
+/// Checks a lone Ed25519 public key as [`CompositePublicKey::from_bytes`]
+/// checks the Ed25519 half: its length, and that it is not a point of
+/// small order.
+///
+/// # Errors
+///
+/// Returns [`CryptoError::InvalidLength`] unless `bytes` is
+/// [`sig::ED25519_PUBLIC_KEY_LEN`] bytes long, and
+/// [`CryptoError::InvalidKey`] when it is a point of small order.
+pub fn ed25519_public_key_check(bytes: &[u8]) -> Result<(), CryptoError> {
+    let key: &[u8; sig::ED25519_PUBLIC_KEY_LEN] =
+        bytes.try_into().map_err(|_| CryptoError::InvalidLength)?;
+    if ed25519_has_small_order(key) {
+        return Err(CryptoError::InvalidKey);
+    }
+    Ok(())
+}
+
 /// The message representative of draft 19 sections 2.2 and 3.2:
 /// `Prefix || Label || len(ctx) || ctx || SHA-512(message)`.
 ///
