@@ -228,6 +228,13 @@ fn cause_line(cause: &Cause) {
             Part::Name(name),
             Part::T(" (or admin/logs in direct mode)."),
         ]),
+        Cause::Run(RunFail::StillActive(name)) => err(&[
+            Part::T("  The service "),
+            Part::Name(name),
+            Part::T(" still runs after its stop. Check it with systemctl status "),
+            Part::Name(name),
+            Part::T("."),
+        ]),
         Cause::Run(RunFail::Io) | Cause::Io => {
             err(&[Part::T(
                 "  A file could not be read or written. Check the disk and the permissions.",

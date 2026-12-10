@@ -14,7 +14,11 @@ fn adr028_stop_reports_unit_failures_to_the_upgrade_parent() {
     let config = dir.join("host.json");
     fs::write(&config, format!(r#"{{"domain":"grants.example.eu","operator_email":"admin@example.eu","mail":{{"relay":"smtp.example.eu","username":"cell"}},"paths":{{"state":"{}"}}}}"#, dir.display())).unwrap();
     let tool = dir.join("systemctl");
-    fs::write(&tool, "#!/bin/sh\necho \"$*\"\nexit \"$UNIT_EXIT\"\n").unwrap();
+    fs::write(
+        &tool,
+        "#!/bin/sh\necho \"$*\"\n[ \"$1\" = is-active ] && exit 3\nexit \"$UNIT_EXIT\"\n",
+    )
+    .unwrap();
     fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
     let run = |code: &str| {
         Command::new(env!("CARGO_BIN_EXE_fstp-admin"))
