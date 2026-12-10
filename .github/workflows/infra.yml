@@ -40,7 +40,7 @@ defaults:
 
 jobs:
   check:
-    name: fmt and validate
+    name: fmt, validate and test
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -88,6 +88,8 @@ jobs:
             echo "checking $f"
             tofu validate -var-file="$f" > /dev/null
           done
+      - name: test
+        run: tofu test
       - name: plan guard tests
         run: ci/plan-guard-test.sh
 

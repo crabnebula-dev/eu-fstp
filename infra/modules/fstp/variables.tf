@@ -35,9 +35,38 @@ variable "image" {
 }
 
 variable "admins" {
-  description = "Login accounts on a server built from scratch: account name to the name of that person's Hetzner SSH key. Each account gets its key and passwordless sudo; root cannot log in over SSH. Ignored for imported servers."
+  description = "Login accounts on a server built from scratch: account name to the name of that person's Hetzner SSH key. Each account gets its key and passwordless sudo; root cannot log in over SSH. Every key named here must exist in the Hetzner project, because each plan reads it, imported servers included."
   type        = map(string)
-  default     = {}
+
+  # Root SSH and passwords are off, so without an admin nobody can log in.
+  validation {
+    condition     = length(var.admins) > 0
+    error_message = "admins needs at least one account."
+  }
+
+  # A Debian user name that useradd accepts without --badname.
+  validation {
+    condition     = alltrue([for name in keys(var.admins) : can(regex("^[a-z][a-z0-9_-]{0,31}$", name))])
+    error_message = "Each admins account name must start with a-z and use only a-z, 0-9, _ and -, at most 32 characters."
+  }
+
+  # A name that is already a system or service account would change that
+  # account instead of creating a person's login.
+  validation {
+    condition = alltrue([for name in keys(var.admins) : !contains([
+      "root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail",
+      "news", "uucp", "proxy", "www-data", "backup", "list", "irc", "gnats",
+      "nobody", "messagebus", "syslog", "sshd", "ubuntu", "postgres",
+      "postfix", "polkitd", "landscape", "pollinate", "tcpdump", "uuidd",
+      "dnsmasq", "usbmux", "tss",
+    ], name) && !startswith(name, "systemd-") && !startswith(name, "fstp")])
+    error_message = "An admins account name is reserved: a system account, systemd-*, or fstp*."
+  }
+
+  validation {
+    condition     = alltrue([for key in values(var.admins) : trimspace(key) != ""])
+    error_message = "Each admins entry needs the name of a Hetzner SSH key."
+  }
 }
 
 variable "main" {

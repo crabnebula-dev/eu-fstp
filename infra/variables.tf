@@ -61,8 +61,7 @@ variable "ssh_source_ips" {
 }
 
 variable "admins" {
-  type    = map(string)
-  default = {}
+  type = map(string)
 }
 
 variable "backup_bucket" {
