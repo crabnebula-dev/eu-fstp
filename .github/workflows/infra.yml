@@ -7,6 +7,11 @@ on:
     branches: [main]
     paths: ["infra/**", ".github/workflows/infra.yml"]
   workflow_dispatch:
+    inputs:
+      allow_changes:
+        description: Apply a plan that creates or updates resources. Deletes stay refused.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,6 +28,8 @@ env:
   TOFU_VERSION: "1.13.11"
   # The linux_amd64.tar.gz line of the release's tofu_<version>_SHA256SUMS.
   TOFU_SHA256: "a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44"
+  # plan-guard.sh refuses creates and updates unless this is true.
+  ALLOW_CHANGES: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_changes) || vars.INFRA_ALLOW_CHANGES == 'true' }}
 
 defaults:
   run:
@@ -80,6 +87,8 @@ jobs:
             echo "checking $f"
             tofu validate -var-file="$f" > /dev/null
           done
+      - name: plan guard tests
+        run: ci/plan-guard-test.sh
 
   plan:
     name: plan
@@ -136,31 +145,26 @@ jobs:
           rc=0
           tofu plan -var-file=envs/pilot.tfvars -lock-timeout=5m -detailed-exitcode -out "$RUNNER_TEMP/plan" || rc=$?
           case "$rc" in
-            0) echo "changes=false" >> "$GITHUB_OUTPUT" ;;
-            2) echo "changes=true" >> "$GITHUB_OUTPUT" ;;
+            0 | 2) ;;
             *) exit "$rc" ;;
           esac
-          # CI never deletes or replaces. prevent_destroy misses a resource
-          # removed from the code, so check the plan itself.
-          deletes="$(tofu show -json "$RUNNER_TEMP/plan" | jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | .address')"
-          if [ -n "$deletes" ]; then
-            echo "The plan deletes or replaces these resources. CI refuses it; do it by hand with a written reason:"
-            echo "$deletes"
-            exit 1
-          fi
           tofu show -no-color "$RUNNER_TEMP/plan" > "$RUNNER_TEMP/plan.txt"
           digest="$(sha256sum "$RUNNER_TEMP/plan.txt" | cut -d' ' -f1)"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           {
             echo "### OpenTofu plan"
             echo
-            echo "Digest \`$digest\`. Changes: $([ "$rc" = 2 ] && echo yes || echo none)."
+            echo "Digest \`$digest\`. Changes: $([ "$rc" = 2 ] && echo yes || echo none). Applies enabled: $ALLOW_CHANGES."
             echo
             echo '```'
             cat "$RUNNER_TEMP/plan.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          rm -f "$RUNNER_TEMP/plan"
+          # The summary above shows the plan even when the guard refuses it.
+          tofu show -json "$RUNNER_TEMP/plan" > "$RUNNER_TEMP/plan.json"
+          ci/plan-guard.sh "$RUNNER_TEMP/plan.json"
+          rm -f "$RUNNER_TEMP/plan" "$RUNNER_TEMP/plan.json"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "changes=$([ "$rc" = 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
   apply:
     name: apply
@@ -213,14 +217,8 @@ jobs:
           set -euo pipefail
           tofu init -lockfile=readonly -backend-config=envs/pilot.s3.tfbackend
           tofu plan -var-file=envs/pilot.tfvars -lock-timeout=5m -out "$RUNNER_TEMP/plan"
-          # CI never deletes or replaces. prevent_destroy misses a resource
-          # removed from the code, so check the plan itself.
-          deletes="$(tofu show -json "$RUNNER_TEMP/plan" | jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | .address')"
-          if [ -n "$deletes" ]; then
-            echo "The plan deletes or replaces these resources. CI refuses it; do it by hand with a written reason:"
-            echo "$deletes"
-            exit 1
-          fi
+          tofu show -json "$RUNNER_TEMP/plan" > "$RUNNER_TEMP/plan.json"
+          ci/plan-guard.sh "$RUNNER_TEMP/plan.json"
           tofu show -no-color "$RUNNER_TEMP/plan" > "$RUNNER_TEMP/plan.txt"
           digest="$(sha256sum "$RUNNER_TEMP/plan.txt" | cut -d' ' -f1)"
           if [ "$digest" != "$APPROVED_DIGEST" ]; then
