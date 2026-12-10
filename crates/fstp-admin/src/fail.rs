@@ -32,9 +32,10 @@ pub enum Fail {
     Usage,
     /// A file the admin supplies is missing: the path and what it is.
     Missing(PathBuf, &'static str),
-    /// A secret file the admin supplies that group or other can read: the
-    /// path and what it is. Every service user can traverse the
-    /// configuration directory, so its mode does not protect the file.
+    /// A secret file the admin supplies with a group or other permission
+    /// bit set: the path and what it is. In systemd mode every service
+    /// user can traverse the configuration directory, so its mode does
+    /// not protect the file.
     Exposed(PathBuf, &'static str),
     /// Systemd mode needs root.
     NotRoot,
@@ -372,13 +373,13 @@ pub fn report(f: &Fail) {
         }
         Fail::Exposed(path, what) => {
             err(&[
-                Part::T("Other users can read "),
+                Part::T("Group or other permission bits are set on "),
                 Part::T(what),
                 Part::T(": "),
                 Part::P(path),
             ]);
             err(&[Part::T(
-                "Fix: chmod 600 it, then run the same command again.",
+                "Fix: set the file mode to 0600, then run the same command again.",
             )]);
         }
         Fail::NotRoot => err(&[Part::T("Run this as root, for example with sudo.")]),

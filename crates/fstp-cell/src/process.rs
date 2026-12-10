@@ -23,7 +23,7 @@
 //! 3. It loads the keystore of the App chain from its tables over the
 //!    `c_<cell>_keys` login (ADR-004, decided by Daniel on 2026-11-20,
 //!    lane L3). On a first start, with no keystore rows and an empty
-//!    ledger, it creates epoch 0 of the App key chain through custody
+//!    ledger, it creates epoch 1 of the App key chain through custody
 //!    (design section 9.2 step 8) and writes it to the tables. Each
 //!    custody call is recorded first, through an engine over the same
 //!    store, so the genesis entries are anchored like every other entry.
@@ -1100,7 +1100,7 @@ where
     let store = if rows.chain.is_none() {
         if !step(|| ledger_is_empty(&app_pool)).await? {
             // The ledger names key records of a keystore these tables do
-            // not hold. A fresh epoch 0 would leave every stored text
+            // not hold. A fresh key chain would leave every stored text
             // unreadable, so the start refuses.
             return Err(CellError::Keys(
                 "the keystore tables are empty but the ledger is not",
@@ -1213,7 +1213,7 @@ async fn ledger_is_empty<R: Runtime>(app: &Pool<R>) -> Result<bool, CellError> {
     Ok(empty)
 }
 
-/// Step 3 of the module documentation: epoch 0 of the App key chain,
+/// Step 3 of the module documentation: epoch 1 of the App key chain,
 /// with each custody call recorded through an engine over `store`. The
 /// keystore is written whole to `sink` before the engine stops (lane L3).
 async fn genesis<R, C, V>(

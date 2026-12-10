@@ -413,7 +413,8 @@ fn copy_public(from: &Path, to: &Path, kind: StagedKey, step: &'static str) -> R
     publish_key(from, to, kind).map_err(io(step))
 }
 
-/// Opens the public keys that hosts set up with 0600 copies still hold.
+/// Sets the public keys to 0644. Hosts set up before this change hold
+/// 0600 copies that other service users cannot read.
 fn open_public_keys(public: &Path, step: &'static str) -> Result<(), Fail> {
     for name in PUBLIC_KEYS {
         let path = public.join(name);

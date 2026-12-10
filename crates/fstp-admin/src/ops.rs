@@ -1144,7 +1144,8 @@ fn sidecars(layout: &Layout) -> String {
             let mut names: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
             names.sort();
             for p in names {
-                // An admin's own certificate has no expiry file.
+                // An origin certificate the admin supplies has no .expires
+                // file, so its content is compared.
                 if p.extension().is_some_and(|x| x == "expires")
                     || p.file_name().is_some_and(|n| n == ORIGIN_CERT)
                 {

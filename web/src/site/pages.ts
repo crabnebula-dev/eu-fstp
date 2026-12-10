@@ -90,7 +90,6 @@ function verificationChip(v: Verification | null): HTMLElement {
   ]);
 }
 
-/** Mounts the profile page `/app/me`. */
 /**
  * The "Roles held" row of the profile. An account the setup gate holds
  * back sees the setup notice, never a failure (ADR-021).
@@ -119,6 +118,7 @@ export function rolesHeld(a: RolesAnswer): Child {
   return items.length === 0 ? h("p", {}, [t("me.profile.roles.none")]) : h("ul", {}, items);
 }
 
+/** Mounts the profile page `/app/me`. */
 function mountProfile(): void {
   const f = frame(t("me.title"));
   const env = browserEnv(document.body);
