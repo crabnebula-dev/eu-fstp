@@ -183,7 +183,7 @@ pub enum LogEvent {
         elapsed: Duration,
     },
     /// A store write failed after an internal fault of this class, such
-    /// as `fault.append.pending`. Only the log names the class.
+    /// as `fault.pending.witness`. Only the log names the class.
     StoreFault {
         /// The fault class: `fault.` then lower-case words joined by `.`.
         class: &'static str,

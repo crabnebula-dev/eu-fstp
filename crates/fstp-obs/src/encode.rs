@@ -1,4 +1,4 @@
-//! Line encodings of log even    if is_rule_ref(rule) {s and metric samples (R-NF-02).
+//! Line encodings of log events and metric samples (R-NF-02).
 //!
 //! A log event is one JSON object on one line. A metric sample is one line
 //! in the text exposition form `name{cell="<32 hex digits>"} value`. Both
@@ -665,10 +665,10 @@ mod tests {
         );
         assert_eq!(
             encode_log(&LogEvent::StoreFault {
-                class: "fault.append.pending"
+                class: "fault.pending.witness"
             })
             .as_deref(),
-            Ok("{\"event\":\"store_fault\",\"class\":\"fault.append.pending\"}\n")
+            Ok("{\"event\":\"store_fault\",\"class\":\"fault.pending.witness\"}\n")
         );
         assert_eq!(
             encode_log(&LogEvent::StoreFault {
