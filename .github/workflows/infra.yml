@@ -17,8 +17,10 @@ permissions:
   contents: read
 
 concurrency:
-  # One OpenTofu run at a time against the account, never cancelled midway.
-  group: infra-pilot
+  # Runs on main and manual runs share one queue, so one OpenTofu run at a
+  # time reaches the account. Pull requests only check, each in its own
+  # group, so they never replace a queued run on main.
+  group: ${{ github.event_name == 'pull_request' && format('infra-pr-{0}', github.ref) || 'infra-pilot' }}
   cancel-in-progress: false
 
 env:
