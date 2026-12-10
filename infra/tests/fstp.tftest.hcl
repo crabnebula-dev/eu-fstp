@@ -70,6 +70,25 @@ run "admins_get_accounts_on_both_servers" {
   }
 }
 
+# Under ssh.socket activation ssh.service can be inactive during first
+# boot. A plain `systemctl reload ssh` then fails and stops runcmd.
+run "ssh_reload_cannot_stop_runcmd" {
+  command = plan
+
+  module {
+    source = "./modules/fstp"
+  }
+
+  assert {
+    condition     = !strcontains(hcloud_server.main.user_data, "systemctl reload ssh") && !strcontains(hcloud_server.custodian.user_data, "systemctl reload ssh")
+    error_message = "cloud-init must not run a plain systemctl reload ssh."
+  }
+  assert {
+    condition     = strcontains(hcloud_server.main.user_data, "systemctl try-reload-or-restart ssh") && strcontains(hcloud_server.custodian.user_data, "systemctl try-reload-or-restart ssh")
+    error_message = "cloud-init must reload sshd only if it runs."
+  }
+}
+
 # No admin means a host nobody can log in to: root SSH and passwords are off.
 run "empty_admins_is_refused" {
   command = plan

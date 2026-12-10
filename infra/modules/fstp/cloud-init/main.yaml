@@ -195,6 +195,6 @@ runcmd:
   - ufw logging low
   - ufw --force enable
 
-  - systemctl reload ssh
+  - systemctl try-reload-or-restart ssh
   - systemctl daemon-reload
   - systemctl restart apt-daily-upgrade.timer

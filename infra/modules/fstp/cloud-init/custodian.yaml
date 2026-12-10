@@ -48,6 +48,6 @@ runcmd:
   - ufw allow from ${main_ipv4} to any port 7460 proto tcp
   - ufw logging low
   - ufw --force enable
-  - systemctl reload ssh
+  - systemctl try-reload-or-restart ssh
   - systemctl daemon-reload
   - systemctl restart apt-daily-upgrade.timer
