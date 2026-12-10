@@ -3,9 +3,11 @@
 # with `tofu test`.
 
 mock_provider "hcloud" {
+  # Each admin key gets its own public key through override_data below,
+  # so a swapped or missing key fails the account test.
   mock_data "hcloud_ssh_key" {
     defaults = {
-      public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyForTestsOnly"
+      public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIUnusedDefaultKey"
     }
   }
   # Hetzner ids are numbers. The mocked ids must parse as one.
@@ -29,6 +31,20 @@ mock_provider "hcloud" {
 
 mock_provider "minio" {}
 
+override_data {
+  target = data.hcloud_ssh_key.admin["admin_a"]
+  values = {
+    public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyA"
+  }
+}
+
+override_data {
+  target = data.hcloud_ssh_key.admin["admin_b"]
+  values = {
+    public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyB"
+  }
+}
+
 variables {
   stage              = "test"
   domain             = "fstp.example.eu"
@@ -47,12 +63,13 @@ variables {
     location    = "fsn1"
   }
   admins = {
-    alice = "alice-laptop"
-    bob_2 = "bob"
+    admin_a = "test-key-a"
+    admin_b = "test-key-b"
   }
 }
 
-# Every admin gets an account with its key, on both servers.
+# Every admin gets an account with their own key, passwordless sudo and a
+# locked password, on both servers, and no other account is rendered.
 run "admins_get_accounts_on_both_servers" {
   command = plan
 
@@ -61,18 +78,33 @@ run "admins_get_accounts_on_both_servers" {
   }
 
   assert {
-    condition     = length(local.admin_users) == 2
-    error_message = "Each entry of admins must become one account."
-  }
-  assert {
-    condition     = strcontains(hcloud_server.main.user_data, "\"name\":\"alice\"") && strcontains(hcloud_server.custodian.user_data, "\"name\":\"bob_2\"")
-    error_message = "Both servers must create the admin accounts."
+    condition = alltrue([for s in [hcloud_server.main, hcloud_server.custodian] :
+      jsonencode(yamldecode(s.user_data).users) == jsonencode([
+        {
+          name                = "admin_a"
+          groups              = ["sudo"]
+          sudo                = "ALL=(ALL) NOPASSWD:ALL"
+          shell               = "/bin/bash"
+          lock_passwd         = true
+          ssh_authorized_keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyA"]
+        },
+        {
+          name                = "admin_b"
+          groups              = ["sudo"]
+          sudo                = "ALL=(ALL) NOPASSWD:ALL"
+          shell               = "/bin/bash"
+          lock_passwd         = true
+          ssh_authorized_keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyB"]
+        },
+      ])
+    ])
+    error_message = "Both servers must create exactly the admin accounts, each with its own key, sudo and a locked password."
   }
 }
 
 # Under ssh.socket activation ssh.service can be inactive during first
 # boot. A plain `systemctl reload ssh` then fails and stops runcmd.
-run "ssh_reload_cannot_stop_runcmd" {
+run "reload_active_ssh_in_both_templates" {
   command = plan
 
   module {
@@ -80,12 +112,16 @@ run "ssh_reload_cannot_stop_runcmd" {
   }
 
   assert {
-    condition     = !strcontains(hcloud_server.main.user_data, "systemctl reload ssh") && !strcontains(hcloud_server.custodian.user_data, "systemctl reload ssh")
-    error_message = "cloud-init must not run a plain systemctl reload ssh."
+    condition = alltrue([for s in [hcloud_server.main, hcloud_server.custodian] :
+      contains(yamldecode(s.user_data).runcmd, "systemctl try-reload-or-restart ssh")
+    ])
+    error_message = "runcmd must reload sshd only if it runs."
   }
   assert {
-    condition     = strcontains(hcloud_server.main.user_data, "systemctl try-reload-or-restart ssh") && strcontains(hcloud_server.custodian.user_data, "systemctl try-reload-or-restart ssh")
-    error_message = "cloud-init must reload sshd only if it runs."
+    condition = alltrue([for s in [hcloud_server.main, hcloud_server.custodian] :
+      !contains(yamldecode(s.user_data).runcmd, "systemctl reload ssh")
+    ])
+    error_message = "runcmd must not run a plain systemctl reload ssh."
   }
 }
 
@@ -112,7 +148,7 @@ run "reserved_account_name_is_refused" {
   }
 
   variables {
-    admins = { postgres = "alice-laptop" }
+    admins = { postgres = "test-key-a" }
   }
 
   expect_failures = [var.admins]
@@ -126,7 +162,7 @@ run "root_is_refused" {
   }
 
   variables {
-    admins = { root = "alice-laptop" }
+    admins = { root = "test-key-a" }
   }
 
   expect_failures = [var.admins]
@@ -140,7 +176,7 @@ run "invalid_account_name_is_refused" {
   }
 
   variables {
-    admins = { "Alice Smith" = "alice-laptop" }
+    admins = { "Invalid Admin" = "test-key-a" }
   }
 
   expect_failures = [var.admins]
@@ -154,7 +190,7 @@ run "empty_key_name_is_refused" {
   }
 
   variables {
-    admins = { alice = "" }
+    admins = { admin_a = "" }
   }
 
   expect_failures = [var.admins]
