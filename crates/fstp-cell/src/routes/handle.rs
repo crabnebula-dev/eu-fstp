@@ -698,9 +698,6 @@ const HTML: &str = "text/html; charset=utf-8";
 /// amendment).
 const HOME: &str = "/app/";
 
-/// Where home sends a browser with no live session (SA-09 rule 2).
-const LOGIN: &str = "/auth/login";
-
 /// The body of a path under `/p/` that no route matches, as the web
 /// adapter's public route decoder refuses it.
 const NO_ROUTE: &[u8] = br#"{"code":"not_found","rule":"route"}"#;
@@ -808,9 +805,9 @@ pub(crate) fn unrouted_public(path: &str) -> bool {
 /// - under `/p/`: a browser page request goes to the programme's public
 ///   home or home ([`unknown_public_page`]), and any other request gets
 ///   404 `{"code":"not_found","rule":"route"}`;
-/// - home `/app/` itself, which this front serves no shell for yet: 303
-///   to sign-in without a live session (SA-09 rule 2), and otherwise the
-///   styled "Page not found" page with 404 (`crate::http::site::not_found`);
+/// - home `/app/` itself, which this front serves no shell for yet: the
+///   styled "Page not found" page with 404, which the SA-09 redirects
+///   land on (`crate::http::site::not_found`);
 /// - every other path: the router's empty 404, which the front turns into
 ///   303 to home for a browser page request.
 pub(crate) async fn unrouted<B: Backend>(ctx: &Ctx<B>, req: &Request) -> (Response, Outcome) {
@@ -832,32 +829,15 @@ pub(crate) async fn unrouted<B: Backend>(ctx: &Ctx<B>, req: &Request) -> (Respon
             Reply::fixed(StatusCode::NOT_FOUND, JSON, NO_ROUTE)
         }
     } else if path == HOME && get {
-        match signed_in(ctx, req).await {
-            Ok(true) => Reply::fixed(
-                StatusCode::NOT_FOUND,
-                HTML,
-                crate::http::site::not_found().as_bytes(),
-            ),
-            Ok(false) => Reply::see_other(LOGIN),
-            Err(unavailable) => unavailable,
-        }
+        Reply::fixed(
+            StatusCode::NOT_FOUND,
+            HTML,
+            crate::http::site::not_found().as_bytes(),
+        )
     } else {
         return (Response::new(StatusCode::NOT_FOUND), Outcome { rule: None });
     };
     reply.into_response()
-}
-
-/// Whether `req` carries a session of this cell that the gate admits now.
-async fn signed_in<B: Backend>(ctx: &Ctx<B>, req: &Request) -> Result<bool, Reply> {
-    let c = match caller(ctx, req).await {
-        Ok(c) => c,
-        Err(r) if r.status == StatusCode::SERVICE_UNAVAILABLE => return Err(r),
-        Err(_) => return Ok(false),
-    };
-    let s = ctx.backend.state().await.map_err(unavailable)?;
-    let now = ctx.backend.now();
-    let holdings = crate::routes::auth::holds(&s, c.row.account, now);
-    Ok(crate::routes::auth::live(&s, &c.row, holdings, now))
 }
 
 #[cfg(test)]

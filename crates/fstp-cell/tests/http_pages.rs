@@ -272,8 +272,8 @@ fn navigate(f: &Front<MemoryBackend, MemoryLog>, path: &str) -> Response {
 /// SA-09 amendment (Daniel, 2026-11-15): on the cell's page origin, a
 /// browser page request for a path no route serves goes home, 303 to
 /// `/app/`, under the cell CSP. A request that is not a navigation keeps
-/// the 404 of design section 8.7. `/app/` itself sends a signed-out
-/// browser to sign-in, so the redirect never loops.
+/// the 404 of design section 8.7, and so does `/app/` itself, which this
+/// front does not serve, so the redirect never loops.
 #[test]
 fn sa09_unknown_browser_pages_go_home() {
     for f in [front(Some(loaded())), front(None)] {
@@ -293,7 +293,7 @@ fn sa09_unknown_browser_pages_go_home() {
             );
             assert_eq!(get(&f, path).status.as_u16(), 404, "{path}");
         }
-        assert_eq!(navigate(&f, "/app/").status.as_u16(), 303);
+        assert_eq!(navigate(&f, "/app/").status.as_u16(), 404);
         assert_eq!(navigate(&f, "/api/v1/nonexistent").status.as_u16(), 404);
         assert_eq!(navigate(&f, "/auth/magic").status.as_u16(), 200);
     }
@@ -366,5 +366,35 @@ fn adr003_separate_compiled_directory_still_refuses_sources() {
             matches!(Pages::load(&compiled, &sources), Err(PagesError::Name(_))),
             "{planted} in a separate compiled directory loaded"
         );
+    }
+}
+
+/// SA-09: a browser that follows every redirect from home or sign-in
+/// reaches a final answer, with or without the auth pages loaded. Home
+/// answers 404 itself and never redirects to sign-in, so a front with no
+/// sign-in page cannot loop between the two.
+#[test]
+fn sa09_home_and_sign_in_redirects_end() {
+    for (f, pages) in [(front(Some(loaded())), true), (front(None), false)] {
+        for start in ["/app/", "/auth/login", "/nonexistent"] {
+            let mut path = start.to_owned();
+            let mut hops = 0;
+            let last = loop {
+                let r = navigate(&f, &path);
+                if r.status.as_u16() != 303 {
+                    break r;
+                }
+                hops += 1;
+                assert!(hops <= 2, "{start} still redirects at {path}");
+                let to = header(&r, "location").expect("a 303 names its target");
+                path = String::from_utf8(to.to_vec()).expect("an ASCII location");
+            };
+            let want = if start == "/auth/login" && pages {
+                200
+            } else {
+                404
+            };
+            assert_eq!(last.status.as_u16(), want, "{start} ended at {path}");
+        }
     }
 }
