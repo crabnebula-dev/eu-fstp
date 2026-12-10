@@ -233,6 +233,8 @@ pub struct Places {
     pub share: PathBuf,
     /// The upgrade log, one line per step.
     pub log: PathBuf,
+    /// The systemd unit directory.
+    pub units: PathBuf,
     /// The tar program.
     pub tar: PathBuf,
     /// Whether to make every unpacked file root's. Off in tests only.
@@ -249,6 +251,7 @@ impl Places {
             bin: layout.cfg.paths.bin.clone(),
             share: layout.cfg.paths.share.clone(),
             log: layout.admin_dir().join("upgrades.log"),
+            units: layout.unit_dir().to_owned(),
             tar: PathBuf::from(TAR),
             own_as_root: true,
         }
@@ -695,6 +698,7 @@ impl Custodian {
             bin: PathBuf::from("/usr/local/bin"),
             share: PathBuf::from("/usr/share/fstp"),
             log: PathBuf::from(ROOT).join("upgrades.log"),
+            units: PathBuf::from("/etc/systemd/system"),
             tar: PathBuf::from(TAR),
             own_as_root: true,
         }
@@ -1150,8 +1154,9 @@ fn link(path: &Path, to: &Path) -> Result<(), UpgradeFail> {
     })
 }
 
-/// Points `current` at release `v`, and the binary and share links at
-/// `current`.
+/// Points the binary and share links at `current`, then `current` at
+/// release `v`. A switch cut short leaves `current` as it was, and a
+/// retry finds the links it made.
 ///
 /// # Errors
 ///
@@ -1163,14 +1168,14 @@ pub fn switch(places: &Places, v: &Version) -> Result<(), UpgradeFail> {
         return Err(Refusal::NotInstalled(v.clone()).into());
     }
     let current = places.current();
-    link(&current, &target)?;
     fs::create_dir_all(&places.bin).map_err(|_| UpgradeFail::Io("the binary directory"))?;
     for b in BINARIES {
         if target.join("bin").join(b).is_file() {
             link(&places.bin.join(b), &current.join("bin").join(b))?;
         }
     }
-    link(&places.share, &current.join("share/fstp"))
+    link(&places.share, &current.join("share/fstp"))?;
+    link(&current, &target)
 }
 
 /// Stops the services through systemd, switches to `v`, and runs `v`'s
@@ -1340,7 +1345,13 @@ pub(crate) fn first_install(places: &Places, tarball: &Path, digest: Digest) -> 
             return Err(Refusal::NotRoot.into());
         }
         let _lock = lock(places)?;
-        if places.has_state()? || places.current().symlink_metadata().is_ok() {
+        // Services or state mean an installed host whose configuration
+        // is elsewhere. A release link without them is an earlier first
+        // install, which may have stopped short: it is repeated.
+        if places.has_state()?
+            || !service_units(&places.units).is_empty()
+            || (places.current().symlink_metadata().is_ok() && live(places).is_none())
+        {
             return Err(Refusal::NeedsConfig.into());
         }
         let v = stage(places, tarball, digest)?;
@@ -1738,6 +1749,7 @@ mod tests {
                 bin: self.0.join("bin"),
                 share: self.0.join("share-fstp"),
                 log: self.0.join("upgrades.log"),
+                units: self.0.join("units"),
                 tar: PathBuf::from(TAR),
                 own_as_root: false,
             }
@@ -1906,7 +1918,7 @@ mod tests {
                 "--sha256".into(),
                 digest.hex(),
             ];
-            crate::dispatch(&config, &args, &p, || false).unwrap()
+            crate::dispatch(&config, false, &args, &p, || false).unwrap()
         };
         assert_eq!(run(Digest([0; 32])), USAGE);
         assert!(!p.current().exists());
@@ -1919,7 +1931,67 @@ mod tests {
         assert!(marker_of_live_admin(&p).contains("# first"));
         assert!(!config.exists());
         assert!(!p.log.exists());
-        assert_eq!(run(digest), USAGE);
+        // Before setup, the same command places the release again.
+        assert_eq!(run(digest), OK);
+        assert_eq!(live(&p), Some(v("v0.1.0")));
+    }
+
+    /// ADR-028 "Install": a first install cut short before its last link
+    /// is repeated by the same command, which leaves every link in place.
+    #[test]
+    fn adr028_a_first_install_cut_short_can_be_repeated() {
+        let s = Scratch::new("bootstrap-retry");
+        let p = s.places();
+        let (tb, digest) = release_tarball(&s, "v0.1.0", "first");
+        // The binary directory cannot be made: the switch stops there.
+        fs::write(&p.bin, "").unwrap();
+        assert_eq!(first_install(&p, &tb, digest), FAILED);
+        assert!(p.current().symlink_metadata().is_err());
+        fs::remove_file(&p.bin).unwrap();
+        // As if it stopped after its first link.
+        fs::create_dir_all(&p.bin).unwrap();
+        symlink(p.current().join("bin/fstp-admin"), p.admin()).unwrap();
+        assert_eq!(first_install(&p, &tb, digest), OK);
+        assert_eq!(live(&p), Some(v("v0.1.0")));
+        for b in BINARIES {
+            assert!(p.bin.join(b).is_file(), "{b}");
+        }
+        assert!(p.share.is_dir());
+    }
+
+    /// ADR-028 "Install": a configuration named with --config or
+    /// `FSTP_ADMIN_CONFIG` that is missing is refused, and so is a host
+    /// with services whose state lies elsewhere. Neither gets a link.
+    #[test]
+    fn adr028_a_misplaced_configuration_installs_nothing() {
+        let s = Scratch::new("misplaced");
+        let p = s.places();
+        let config = s.0.join("missing.json");
+        let (tb, digest) = release_tarball(&s, "v0.1.0", "first");
+        let args = [
+            "upgrade".to_owned(),
+            tb.display().to_string(),
+            "--sha256".into(),
+            digest.hex(),
+        ];
+        assert!(matches!(
+            crate::dispatch(&config, true, &args, &p, || false),
+            Err(crate::Fail::NoConfig(path)) if path == config
+        ));
+        assert!(p.current().symlink_metadata().is_err());
+        // Services of a host whose paths.state is not the default.
+        fs::create_dir_all(&p.units).unwrap();
+        fs::write(
+            p.units.join("fstp-cell.service"),
+            "# Written by fstp-admin. Edit /etc/fstp/fstp.json instead.\n",
+        )
+        .unwrap();
+        assert_eq!(
+            crate::dispatch(&config, false, &args, &p, || false).unwrap(),
+            USAGE
+        );
+        assert!(p.current().symlink_metadata().is_err());
+        assert!(p.admin().symlink_metadata().is_err());
     }
 
     #[test]

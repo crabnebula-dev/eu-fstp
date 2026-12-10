@@ -169,8 +169,12 @@ fn upgrade_with(
     })
 }
 
+/// `explicit` says that `--config` or `FSTP_ADMIN_CONFIG` named
+/// `config_path`. A missing file named that way is an error, never a sign
+/// of a new host.
 fn dispatch(
     config_path: &Path,
+    explicit: bool,
     args: &[String],
     defaults: &upgrade::Places,
     is_custodian: impl FnOnce() -> bool,
@@ -178,6 +182,7 @@ fn dispatch(
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     // A second custodian's machine has no configuration file.
     if words.first() == Some(&"upgrade")
+        && !explicit
         && config_path
             .symlink_metadata()
             .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
@@ -302,17 +307,20 @@ fn dispatch(
 /// the exit code.
 #[must_use]
 pub fn main_with(args: &[String]) -> u8 {
-    let (config_path, rest) = match args {
-        [flag, path, rest @ ..] if flag == "--config" => (PathBuf::from(path), rest.to_vec()),
-        rest => (
-            std::env::var_os("FSTP_ADMIN_CONFIG")
-                .map_or_else(|| PathBuf::from(DEFAULT_CONFIG), PathBuf::from),
-            rest.to_vec(),
-        ),
+    let (config_path, explicit, rest) = match args {
+        [flag, path, rest @ ..] if flag == "--config" => (PathBuf::from(path), true, rest),
+        rest => match std::env::var_os("FSTP_ADMIN_CONFIG") {
+            Some(path) => (PathBuf::from(path), true, rest),
+            None => (PathBuf::from(DEFAULT_CONFIG), false, rest),
+        },
     };
-    match dispatch(&config_path, &rest, &upgrade::Custodian::places(), || {
-        upgrade::Custodian::here(&config_path)
-    }) {
+    match dispatch(
+        &config_path,
+        explicit,
+        rest,
+        &upgrade::Custodian::places(),
+        || upgrade::Custodian::here(&config_path),
+    ) {
         Ok(code) => code,
         Err(f) => {
             fail::report(&f);
