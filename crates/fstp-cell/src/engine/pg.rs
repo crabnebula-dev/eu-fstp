@@ -678,13 +678,7 @@ mod tests {
         assert!(side_effects(&request(vec![text], side(None))).is_ok());
     }
 
-    /// I-78, design section 8.4: a stale or replayed step-up refuses the
-    /// commit as a step-up refusal, never as an outage. A session-end row
-    /// that conflicts is never read as a step-up replay, even in a batch
-    /// that consumes a step-up. Contract refusals pass through, and every
-    /// other fault is the store failing.
-    /// R-NF-02: each store fault logs its own exact class, at most 32
-    /// bytes, and the log encoder accepts every one.
+    /// R-NF-02: each emitted store fault has a distinct class accepted by the log encoder.
     #[test]
     fn rnf02_every_store_fault_logs_its_exact_class() {
         let faults = || {
@@ -759,6 +753,11 @@ mod tests {
         }
     }
 
+    /// I-78, design section 8.4: a stale or replayed step-up refuses the
+    /// commit as a step-up refusal, never as an outage. A session-end row
+    /// that conflicts is never read as a step-up replay, even in a batch
+    /// that consumes a step-up. Contract refusals pass through, and every
+    /// other fault is the store failing.
     #[test]
     fn i78_store_refusals_map_to_the_engine_refusals() {
         assert_eq!(
