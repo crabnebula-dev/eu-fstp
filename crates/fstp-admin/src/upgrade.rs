@@ -225,6 +225,8 @@ fn nibble(c: u8) -> Option<u8> {
 pub struct Places {
     /// `/opt/fstp`: `releases/`, `current`, `incoming/` and the lock.
     pub root: PathBuf,
+    /// The host state directory for administration and database clusters.
+    pub state: PathBuf,
     /// Where the binary links go, `paths.bin`.
     pub bin: PathBuf,
     /// The share link, `paths.share`.
@@ -243,12 +245,27 @@ impl Places {
     pub fn of(layout: &Layout) -> Places {
         Places {
             root: PathBuf::from(ROOT),
+            state: layout.cfg.paths.state.clone(),
             bin: layout.cfg.paths.bin.clone(),
             share: layout.cfg.paths.share.clone(),
             log: layout.admin_dir().join("upgrades.log"),
             tar: PathBuf::from(TAR),
             own_as_root: true,
         }
+    }
+
+    fn has_state(&self) -> Result<bool, UpgradeFail> {
+        for dir in ["admin", "pg/app", "pg/vault"] {
+            if self
+                .state
+                .join(dir)
+                .try_exists()
+                .map_err(|_| UpgradeFail::Io("the host state"))?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The releases directory.
@@ -289,6 +306,8 @@ pub enum Refusal {
     NotRoot,
     /// The host runs its services directly, not under systemd.
     NotSystemd,
+    /// An existing host needs its configuration before switching releases.
+    NeedsConfig,
     /// Another upgrade or rollback runs.
     Busy,
     /// The tarball does not match its SHA-256.
@@ -386,6 +405,9 @@ fn report_refusal(r: &Refusal) {
         Refusal::NotRoot => err(&[Part::T("Run this as root, for example with sudo.")]),
         Refusal::NotSystemd => err(&[Part::T(
             "upgrade is for a host whose services run under systemd.",
+        )]),
+        Refusal::NeedsConfig => err(&[Part::T(
+            "Existing FSTP installation. Supply its configuration with --config before upgrading.",
         )]),
         Refusal::Busy => err(&[Part::T(
             "Another upgrade or rollback is running. Wait for it, then try again.",
@@ -614,6 +636,7 @@ impl Custodian {
     pub fn places() -> Places {
         Places {
             root: PathBuf::from(ROOT),
+            state: PathBuf::from("/var/lib/fstp"),
             bin: PathBuf::from("/usr/local/bin"),
             share: PathBuf::from("/usr/share/fstp"),
             log: PathBuf::from(ROOT).join("upgrades.log"),
@@ -1169,6 +1192,37 @@ pub struct Request {
     pub databases: bool,
 }
 
+fn stage(places: &Places, tarball: &Path, digest: Digest) -> Result<Version, UpgradeFail> {
+    sweep(places);
+    let copy = ingest(places, tarball, digest)?;
+    let unpacked = unpack(places, &copy);
+    let _ = fs::remove_file(&copy);
+    let (v, top) = unpacked?;
+    install(places, &v, &top)?;
+    out(&[Part::T("  done     unpacked "), Part::Name(v.as_str())]);
+    Ok(v)
+}
+
+/// Places a first release before the operator runs interactive setup.
+pub(crate) fn first_install(places: &Places, tarball: &Path, digest: Digest) -> u8 {
+    finish((|| {
+        if places.own_as_root && !is_root() {
+            return Err(Refusal::NotRoot.into());
+        }
+        let _lock = lock(places)?;
+        if places.has_state()? || places.current().symlink_metadata().is_ok() {
+            return Err(Refusal::NeedsConfig.into());
+        }
+        let v = stage(places, tarball, digest)?;
+        preflight(places, &v)?;
+        switch(places, &v)?;
+        out(&[Part::T(
+            "Release installed. Run sudo fstp-admin setup next.",
+        )]);
+        Ok(())
+    })())
+}
+
 /// Installs and switches to the release in `req.tarball`. Returns the
 /// version that is now live.
 ///
@@ -1181,13 +1235,7 @@ pub fn upgrade(
     req: &Request,
 ) -> Result<Version, UpgradeFail> {
     let _lock = lock(places)?;
-    sweep(places);
-    let copy = ingest(places, &req.tarball, req.sha256)?;
-    let unpacked = unpack(places, &copy);
-    let _ = fs::remove_file(&copy);
-    let (v, top) = unpacked?;
-    install(places, &v, &top)?;
-    out(&[Part::T("  done     unpacked "), Part::Name(v.as_str())]);
+    let v = stage(places, &req.tarball, req.sha256)?;
 
     // A killed upgrade left the release it started from in the marker.
     let prev = match (interrupted(places), live(places)) {
@@ -1528,6 +1576,7 @@ mod tests {
         fn places(&self) -> Places {
             Places {
                 root: self.0.join("opt"),
+                state: self.0.join("state"),
                 bin: self.0.join("bin"),
                 share: self.0.join("share-fstp"),
                 log: self.0.join("upgrades.log"),
@@ -1674,6 +1723,35 @@ mod tests {
 
     fn v(s: &str) -> Version {
         Version::parse(s).unwrap()
+    }
+
+    #[test]
+    fn adr028_dispatch_installs_a_verified_release_before_interactive_setup() {
+        let s = Scratch::new("bootstrap");
+        let p = s.places();
+        let config = s.0.join("missing.json");
+        let (tb, digest) = release_tarball(&s, "v0.1.0", "first");
+        let run = |digest: Digest| {
+            let args = [
+                "upgrade".into(),
+                tb.display().to_string(),
+                "--sha256".into(),
+                digest.hex(),
+            ];
+            crate::dispatch(&config, &args, &p).unwrap()
+        };
+        assert_eq!(run(Digest([0; 32])), USAGE);
+        assert!(!p.current().exists());
+        fs::create_dir_all(p.state.join("pg/vault")).unwrap();
+        assert_eq!(run(digest), USAGE);
+        assert!(!p.current().exists());
+        fs::remove_dir_all(&p.state).unwrap();
+        assert_eq!(run(digest), OK);
+        assert_eq!(live(&p), Some(v("v0.1.0")));
+        assert!(marker_of_live_admin(&p).contains("# first"));
+        assert!(!config.exists());
+        assert!(!p.log.exists());
+        assert_eq!(run(digest), USAGE);
     }
 
     #[test]

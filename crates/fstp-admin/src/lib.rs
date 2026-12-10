@@ -169,13 +169,23 @@ fn upgrade_with(
     })
 }
 
-fn dispatch(config_path: &Path, args: &[String]) -> Result<u8, Fail> {
+fn dispatch(config_path: &Path, args: &[String], defaults: &upgrade::Places) -> Result<u8, Fail> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     // A second custodian's machine has no configuration file.
-    if words.first() == Some(&"upgrade") && upgrade::Custodian::here(config_path) {
+    if words.first() == Some(&"upgrade")
+        && config_path
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
         return match words.as_slice() {
             ["upgrade", tarball, option, value] => {
-                upgrade_with(tarball, option, value, upgrade::upgrade_custodian)
+                upgrade_with(tarball, option, value, |tarball, digest| {
+                    if upgrade::Custodian::here(config_path) {
+                        upgrade::upgrade_custodian(tarball, digest)
+                    } else {
+                        upgrade::first_install(defaults, tarball, digest)
+                    }
+                })
             }
             _ => Err(Fail::Usage),
         };
@@ -295,7 +305,7 @@ pub fn main_with(args: &[String]) -> u8 {
             rest.to_vec(),
         ),
     };
-    match dispatch(&config_path, &rest) {
+    match dispatch(&config_path, &rest, &upgrade::Custodian::places()) {
         Ok(code) => code,
         Err(f) => {
             fail::report(&f);
