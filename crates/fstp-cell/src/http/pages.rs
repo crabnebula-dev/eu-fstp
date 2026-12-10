@@ -162,6 +162,7 @@ fn load_dir(
     dir: &Path,
     prefix: &str,
     want: &'static str,
+    packaged: bool,
     out: &mut BTreeMap<String, Asset>,
 ) -> Result<(), PagesError> {
     let shown = || dir.display().to_string();
@@ -183,6 +184,9 @@ fn load_dir(
         };
         match asset_name(name) {
             Some(kind) if kind == want => {}
+            // The shell and styles in a release share the module directory.
+            // Their own reads check the file type and size.
+            kind if packaged && (kind == Some(CSS) || name == "shell.html") => continue,
             // A source directory also holds the TypeScript and the shell,
             // and a compiled one holds only modules: other files of an
             // allowed form are not this directory's assets.
@@ -217,12 +221,12 @@ impl Pages {
     pub fn load(compiled: &Path, sources: &Path) -> Result<Pages, PagesError> {
         let shell = read_file(&sources.join("shell.html"))?;
         let mut assets = BTreeMap::new();
-        load_dir(compiled, "", JAVASCRIPT, &mut assets)?;
+        load_dir(compiled, "", JAVASCRIPT, compiled == sources, &mut assets)?;
         let pages = compiled.join("pages");
         if std::fs::symlink_metadata(&pages).is_ok_and(|m| m.is_dir()) {
-            load_dir(&pages, "pages/", JAVASCRIPT, &mut assets)?;
+            load_dir(&pages, "pages/", JAVASCRIPT, false, &mut assets)?;
         }
-        load_dir(sources, "", CSS, &mut assets)?;
+        load_dir(sources, "", CSS, false, &mut assets)?;
         if !assets.contains_key("main.js") {
             return Err(PagesError::Missing("main.js"));
         }
