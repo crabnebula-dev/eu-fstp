@@ -340,6 +340,9 @@ pub enum UpgradeFail {
     Backup(Option<i32>),
     /// The stop child failed or could not start.
     Stop(Option<i32>),
+    /// After the stop, systemd still reports these services as running,
+    /// or could not report them (empty).
+    StillRunning(Vec<String>),
     /// Setup or the health check of the new release failed and the host
     /// switched back.
     RolledBack {
@@ -485,6 +488,21 @@ pub fn report(f: &UpgradeFail) {
                 "Check the services with fstp-admin status before retrying.",
             )]);
         }
+        UpgradeFail::StillRunning(units) => {
+            if units.is_empty() {
+                err(&[Part::T(
+                    "systemctl could not confirm that the services stopped, so nothing was switched.",
+                )]);
+            } else {
+                err(&[
+                    Part::T("These services still run after the stop, so nothing was switched: "),
+                    Part::Name(&units.join(" ")),
+                ]);
+            }
+            err(&[Part::T(
+                "Stop them with systemctl stop, check fstp-admin status, then retry.",
+            )]);
+        }
         UpgradeFail::Backup(code) => {
             let then =
                 ", so nothing was switched. Fix the backup first: fstp-admin status shows it.";
@@ -600,6 +618,12 @@ pub trait Host {
     fn now(&self) -> u64;
     /// Stops (`false`) or starts (`true`) the timers of `fstp-admin`.
     fn timers(&mut self, run: bool);
+    /// Stops the services through systemd, without running any
+    /// release's `fstp-admin`.
+    fn stop_units(&mut self);
+    /// The services systemd still reports as running, or `None` when
+    /// it could not tell.
+    fn active_units(&mut self) -> Option<Vec<String>>;
 }
 
 /// The real host: children get the same configuration file.
@@ -607,6 +631,8 @@ pub trait Host {
 pub struct System {
     /// The configuration file.
     pub config: PathBuf,
+    /// The systemd unit directory.
+    pub unit_dir: PathBuf,
 }
 
 impl Host for System {
@@ -632,6 +658,14 @@ impl Host for System {
             .arg("fstp-admin-*.timer")
             .stdin(Stdio::null())
             .status();
+    }
+
+    fn stop_units(&mut self) {
+        stop_units(&service_units(&self.unit_dir));
+    }
+
+    fn active_units(&mut self) -> Option<Vec<String>> {
+        active_units(&service_units(&self.unit_dir))
     }
 }
 
@@ -689,6 +723,69 @@ impl Host for Custodian {
     }
 
     fn timers(&mut self, _run: bool) {}
+
+    fn stop_units(&mut self) {
+        stop_units(&[format!("{}.service", crate::custodian::CUSTODIAN_UNIT)]);
+    }
+
+    fn active_units(&mut self) -> Option<Vec<String>> {
+        active_units(&[format!("{}.service", crate::custodian::CUSTODIAN_UNIT)])
+    }
+}
+
+/// The long-running services that `fstp-admin` wrote units for in
+/// `dir`, of any release. Timer jobs are not among them.
+fn service_units(dir: &Path) -> Vec<String> {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut units: Vec<String> = rd
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.to_owned();
+            let text = read_small(&e.path())?;
+            (name.starts_with("fstp")
+                && name.ends_with(".service")
+                && text.starts_with("# Written by fstp-admin")
+                && !text.contains("Type=oneshot"))
+            .then_some(name)
+        })
+        .collect();
+    units.sort();
+    units
+}
+
+/// Asks systemd to stop `units` in one job, which follows their order.
+/// Whether they stopped is for [`active_units`] to say.
+fn stop_units(units: &[String]) {
+    if units.is_empty() {
+        return;
+    }
+    let _ = Command::new("systemctl")
+        .arg("stop")
+        .args(units)
+        .stdin(Stdio::null())
+        .status();
+}
+
+/// The units of `units` that systemd reports in a state other than
+/// inactive or failed, or `None` when systemctl did not answer.
+fn active_units(units: &[String]) -> Option<Vec<String>> {
+    let mut running = Vec::new();
+    for u in units {
+        let out = Command::new("systemctl")
+            .args(["show", "--property=ActiveState", "--value", u])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())?;
+        let state = String::from_utf8_lossy(&out.stdout);
+        if !matches!(state.trim(), "inactive" | "failed") {
+            running.push(u.clone());
+        }
+    }
+    Some(running)
 }
 
 /// Upgrades a second custodian's machine to `tarball`. Returns the exit
@@ -1076,18 +1173,30 @@ pub fn switch(places: &Places, v: &Version) -> Result<(), UpgradeFail> {
     link(&places.share, &current.join("share/fstp"))
 }
 
-/// Stops the services with the live `fstp-admin`, switches to `v`, and
-/// runs `v`'s `fstp-admin setup`. Returns setup's status.
+/// Stops the services through systemd, switches to `v`, and runs `v`'s
+/// `fstp-admin setup`. Returns setup's status. The stop does not run the
+/// live `fstp-admin`, which may be the release that failed.
 fn activate(places: &Places, host: &mut dyn Host, v: &Version) -> Result<Option<i32>, UpgradeFail> {
-    stop(&places.admin(), host)?;
+    out(&[Part::T("  stopping the services")]);
+    host.stop_units();
+    stopped(host)?;
     switch_and_setup(places, host, v)
 }
 
+/// Runs the stop of `admin`, then checks with systemd that every service
+/// stopped, since an older `fstp-admin` may report a failed stop as done.
 fn stop(admin: &Path, host: &mut dyn Host) -> Result<(), UpgradeFail> {
     out(&[Part::T("  stopping the services")]);
     match host.admin(admin, &["stop"], false) {
-        Some(0) => Ok(()),
+        Some(0) => stopped(host),
         code => Err(UpgradeFail::Stop(code)),
+    }
+}
+
+fn stopped(host: &mut dyn Host) -> Result<(), UpgradeFail> {
+    match host.active_units() {
+        Some(running) if running.is_empty() => Ok(()),
+        running => Err(UpgradeFail::StillRunning(running.unwrap_or_default())),
     }
 }
 
@@ -1556,6 +1665,7 @@ pub fn upgrade_file(config: &Path, layout: &Layout, tarball: &Path, digest: Dige
         };
         let mut host = System {
             config: config.to_owned(),
+            unit_dir: layout.unit_dir().to_owned(),
         };
         upgrade(&Places::of(layout), &mut host, &req).map(|_| ())
     }))
@@ -1573,6 +1683,7 @@ pub fn run_rollback(config: &Path, layout: &Layout, version: &str) -> u8 {
     finish(refuse_unless_root_systemd(layout).and_then(|()| {
         let mut host = System {
             config: config.to_owned(),
+            unit_dir: layout.unit_dir().to_owned(),
         };
         rollback(&Places::of(layout), &mut host, &v)
     }))
@@ -1711,6 +1822,8 @@ mod tests {
         places: Places,
         codes: Vec<(&'static str, VecDeque<Option<i32>>)>,
         calls: Vec<(String, Option<String>)>,
+        /// What each check after a stop finds still running; then none.
+        running: VecDeque<Option<Vec<String>>>,
     }
 
     impl FakeHost {
@@ -1719,6 +1832,7 @@ mod tests {
                 places: places.clone(),
                 codes: Vec::new(),
                 calls: Vec::new(),
+                running: VecDeque::new(),
             }
         }
         fn on(mut self, word: &'static str, codes: &[Option<i32>]) -> FakeHost {
@@ -1750,6 +1864,13 @@ mod tests {
         }
         fn now(&self) -> u64 {
             1_796_239_265
+        }
+        fn stop_units(&mut self) {
+            self.calls
+                .push(("stop-units".to_owned(), live(&self.places).map(|v| v.0)));
+        }
+        fn active_units(&mut self) -> Option<Vec<String>> {
+            self.running.pop_front().unwrap_or_else(|| Some(Vec::new()))
         }
         fn timers(&mut self, run: bool) {
             self.calls.push((
@@ -2097,6 +2218,122 @@ mod tests {
         }
     }
 
+    /// ADR-028 "Order": an older `fstp-admin` may report a failed stop as
+    /// done. The upgrade asks systemd itself, and while a service still
+    /// runs, or systemd cannot say, it switches nothing and records no
+    /// restore point.
+    #[test]
+    fn adr028_a_stop_that_leaves_a_service_running_switches_nothing() {
+        let s = Scratch::new("still-running");
+        let p = on_v009(&s);
+        let old_log = fs::read(&p.log).unwrap();
+        let (tb, d) = release_tarball(&s, "v0.1.0", "new");
+        let request = req(tb, d, false);
+        for (found, fail) in [
+            (
+                Some(vec!["fstp-cell.service".to_owned()]),
+                vec!["fstp-cell.service".to_owned()],
+            ),
+            (None, Vec::new()),
+        ] {
+            let mut host = FakeHost::new(&p);
+            host.running.push_back(found);
+            assert_eq!(
+                upgrade(&p, &mut host, &request),
+                Err(UpgradeFail::StillRunning(fail))
+            );
+            assert_eq!(live(&p), Some(v("v0.0.9")));
+            assert!(marker_of_live_admin(&p).contains("# hand"));
+            assert_eq!(fs::read(&p.log).unwrap(), old_log);
+            assert_eq!(
+                host.words(),
+                [
+                    "status@v0.0.9",
+                    "timers-off@v0.0.9",
+                    "stop@v0.0.9",
+                    "timers-on@v0.0.9"
+                ]
+            );
+        }
+    }
+
+    /// ADR-028 "Order": a release whose `fstp-admin` cannot run on the
+    /// host still goes back. The way back stops the services through
+    /// systemd and never runs the failed release's `fstp-admin`.
+    #[test]
+    fn adr028_a_release_whose_admin_cannot_run_still_goes_back() {
+        let s = Scratch::new("broken-admin");
+        let p = on_v009(&s);
+        let (tb, d) = release_tarball(&s, "v0.1.0", "new");
+        // Its setup and status do not start, and neither would its stop.
+        let mut host = FakeHost::new(&p)
+            .on("setup", &[None])
+            .on("status", &[Some(0), None])
+            .on("stop", &[Some(0), None]);
+        let r = upgrade(&p, &mut host, &req(tb, d, false));
+        assert!(
+            matches!(&r, Err(UpgradeFail::RolledBack { to, setup: Some(0), .. }) if *to == v("v0.0.9")),
+            "{r:?}"
+        );
+        assert_eq!(live(&p), Some(v("v0.0.9")));
+        assert!(marker_of_live_admin(&p).contains("# hand"));
+        assert_eq!(
+            host.words(),
+            [
+                "status@v0.0.9",
+                "timers-off@v0.0.9",
+                "stop@v0.0.9",
+                "setup@v0.1.0",
+                "status@v0.1.0",
+                "stop-units@v0.1.0",
+                "setup@v0.0.9",
+                "status@v0.0.9",
+                "timers-on@v0.0.9"
+            ]
+        );
+        // A manual rollback away from it does not need it either.
+        let (tb, d) = release_tarball(&s, "v0.2.0", "two");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb, d, false)).unwrap();
+        let mut host = FakeHost::new(&p).on("stop", &[None]);
+        rollback(&p, &mut host, &v("v0.0.9")).unwrap();
+        assert!(!host.words().iter().any(|w| w.starts_with("stop@")));
+        // A service that survives the stop keeps the failed release live.
+        let mut host = FakeHost::new(&p);
+        host.running
+            .push_back(Some(vec!["fstp-vault.service".to_owned()]));
+        assert_eq!(
+            rollback(&p, &mut host, &v("v0.2.0")),
+            Err(UpgradeFail::StillRunning(vec![
+                "fstp-vault.service".to_owned()
+            ]))
+        );
+        assert_eq!(live(&p), Some(v("v0.0.9")));
+    }
+
+    /// ADR-028 "Services": the services checked after a stop are the
+    /// long-running units `fstp-admin` wrote, not timer jobs or units of
+    /// other software.
+    #[test]
+    fn adr028_service_units_lists_the_written_services_only() {
+        let s = Scratch::new("units");
+        let dir = s.0.join("units");
+        fs::create_dir_all(&dir).unwrap();
+        let svc = "# Written by fstp-admin. Edit /etc/fstp/fstp.json instead.\n[Unit]\n";
+        fs::write(dir.join("fstp-cell.service"), svc).unwrap();
+        fs::write(dir.join("fstp-vault.service"), svc).unwrap();
+        let (job, timer) = crate::svc::timer_units(Path::new("/x"), "backup", "daily", 0);
+        fs::write(dir.join("fstp-admin-backup.service"), job).unwrap();
+        fs::write(dir.join("fstp-admin-backup.timer"), timer).unwrap();
+        fs::write(dir.join("nginx.service"), svc).unwrap();
+        fs::write(dir.join("fstp-hand.service"), "[Unit]\n").unwrap();
+        assert_eq!(
+            service_units(&dir),
+            ["fstp-cell.service", "fstp-vault.service"]
+        );
+        assert!(service_units(&s.0.join("missing")).is_empty());
+        assert_eq!(active_units(&[]), Some(Vec::new()));
+    }
+
     #[test]
     fn adr028_marker_failure_leaves_timers_running() {
         let s = Scratch::new("marker-failed");
@@ -2171,7 +2408,7 @@ mod tests {
                 "stop@v0.1.0",
                 "setup@v0.2.0",
                 "status@v0.2.0",
-                "stop@v0.2.0",
+                "stop-units@v0.2.0",
                 "setup@v0.1.0",
                 "status@v0.1.0",
                 "timers-on@v0.1.0",
@@ -2360,7 +2597,7 @@ mod tests {
             host.words(),
             [
                 "timers-off@v0.2.0",
-                "stop@v0.2.0",
+                "stop-units@v0.2.0",
                 "setup@v0.1.0",
                 "timers-on@v0.1.0",
                 "status@v0.1.0"
@@ -2430,9 +2667,11 @@ mod tests {
         let (tb, d) = tarball(&s.0, &src, "sys");
         let mut host = System {
             config: PathBuf::from("/etc/fstp/test.json"),
+            unit_dir: s.0.join("units"),
         };
         // The new setup exits 7, so the host goes back to v0.0.9, whose
-        // own fstp-admin (a script that exits 0) runs.
+        // own fstp-admin (a script that exits 0) runs. The services stop
+        // through systemd, not through the failed release.
         let r = upgrade(&p, &mut host, &req(tb, d, false));
         assert!(
             matches!(r, Err(UpgradeFail::RolledBack { setup: Some(0), .. })),
@@ -2441,7 +2680,7 @@ mod tests {
         let log = fs::read_to_string(&calls).unwrap();
         assert_eq!(
             log,
-            "v0.1.0 --config /etc/fstp/test.json setup\nv0.1.0 --config /etc/fstp/test.json status\nv0.1.0 --config /etc/fstp/test.json stop\n"
+            "v0.1.0 --config /etc/fstp/test.json setup\nv0.1.0 --config /etc/fstp/test.json status\n"
         );
     }
 
@@ -2517,7 +2756,7 @@ mod tests {
             host.words(),
             [
                 "stop@v0.1.0",
-                "stop@v0.1.0",
+                "stop-units@v0.1.0",
                 "setup@v0.1.0",
                 "status@v0.1.0"
             ]
