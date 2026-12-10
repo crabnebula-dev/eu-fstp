@@ -1029,7 +1029,7 @@ pub fn backup_keys(layout: &Layout, state: &mut State, dest: &Path) -> Result<()
     // Stopping a key service also stops every unit that needs it.
     let before = m.running_of(stack::all(layout));
     let copied = copy_each_entry(layout, &m, dest, step);
-    let again = m.start_all(&before).map_err(|c| Fail::Step(step, c.into()));
+    let again = m.start_all(&before);
     let guarded = match copied {
         Ok(g) => g,
         Err(e) => {
@@ -1041,6 +1041,31 @@ pub fn backup_keys(layout: &Layout, state: &mut State, dest: &Path) -> Result<()
             return Err(e);
         }
     };
+    finish_key_copy(layout, state, dest, guarded, again)
+}
+
+/// The step a failed service start after a complete key copy names.
+const KEY_COPY_RESTART: &str = "service start after key copy";
+
+/// Ends `backup-keys` once every entry is copied: copies the sealed key
+/// files, the passphrases of guarded copies, records the copy, and says
+/// where it is and how to keep it. `again` is the result of starting the
+/// services that ran before. Its failure is reported after all of that,
+/// as [`KEY_COPY_RESTART`], since the copy itself is complete.
+///
+/// # Errors
+///
+/// [`Fail::Step`] of `key copy` for a file that was not written, with
+/// nothing recorded, or of [`KEY_COPY_RESTART`] for a service that did
+/// not start.
+fn finish_key_copy(
+    layout: &Layout,
+    state: &mut State,
+    dest: &Path,
+    guarded: bool,
+    again: Result<(), RunFail>,
+) -> Result<(), Fail> {
+    let step = "key copy";
     for (from, to) in [
         (
             layout.creds("cell").join("cell-keys.sealed"),
@@ -1079,8 +1104,6 @@ pub fn backup_keys(layout: &Layout, state: &mut State, dest: &Path) -> Result<()
             &crate::pki::now().to_string(),
         )
         .map_err(io(step))?;
-    // Only now, so a rerun never meets a half-filled directory.
-    again?;
     if with_passphrases {
         out(&[
             Part::T("The copy and the passphrases that open it are in "),
@@ -1099,7 +1122,12 @@ pub fn backup_keys(layout: &Layout, state: &mut State, dest: &Path) -> Result<()
             Part::T(": keep those apart from the copy."),
         ]);
     }
-    Ok(())
+    again.map_err(|c| {
+        out(&[Part::T(
+            "  failed   some services did not start again: run fstp-admin start",
+        )]);
+        Fail::Step(KEY_COPY_RESTART, c.into())
+    })
 }
 
 fn fstp_keyd_credential() -> &'static str {
@@ -1266,6 +1294,63 @@ mod tests {
 
     fn read(p: &Path) -> String {
         std::fs::read_to_string(p).unwrap_or_else(|_| panic!("{}", p.display()))
+    }
+
+    /// ADR-028 "Simple key backup": once every entry is copied, a service
+    /// that does not start again fails the command as its own step, after
+    /// the copy is complete and recorded. Without a failure the result is
+    /// the same copy and `Ok`.
+    #[test]
+    fn adr028_key_copy_is_recorded_even_when_a_service_does_not_start() {
+        for restart in [
+            Ok(()),
+            Err(RunFail::Exit(PathBuf::from("/bin/false"), Some(1))),
+        ] {
+            let failed = restart.is_err();
+            let (root, layout) = temp_layout("key-copy-end", false);
+            put(&layout.creds("cell"), "cell-keys.sealed", "sealed");
+            put(&layout.creds("witness"), "receipt.key", "receipt");
+            let dest = root.join("copy");
+            std::fs::create_dir_all(&dest).unwrap_or_else(|_| panic!("dest"));
+            let mut state =
+                State::load(&root.join("state.txt")).unwrap_or_else(|_| panic!("state"));
+            let r = finish_key_copy(&layout, &mut state, &dest, false, restart);
+            match (failed, r) {
+                (false, Ok(())) => {}
+                (true, Err(Fail::Step(step, Cause::Run(_)))) => {
+                    assert_eq!(step, KEY_COPY_RESTART);
+                }
+                (_, other) => panic!("restart failed {failed}: {other:?}"),
+            }
+            assert!(state.done("keys-copied"), "restart failed {failed}");
+            assert!(state.get(crate::status::KEYS_COPIED_AT).is_some());
+            assert_eq!(read(&dest.join("cell-keys.sealed")), "sealed");
+            assert_eq!(read(&dest.join("witness-receipt.key")), "receipt");
+            assert!(!dest.join("backup-app.key").exists(), "no source, no copy");
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    /// ADR-028 "Simple key backup": when a file cannot be written, the
+    /// copy is not recorded, whatever the restart did.
+    #[test]
+    fn adr028_key_copy_unwritten_is_not_recorded() {
+        let (root, layout) = temp_layout("key-copy-unwritten", false);
+        put(&layout.creds("cell"), "cell-keys.sealed", "sealed");
+        let dest = root.join("not-a-directory");
+        std::fs::write(&dest, b"x").unwrap_or_else(|_| panic!("file"));
+        let mut state = State::load(&root.join("state.txt")).unwrap_or_else(|_| panic!("state"));
+        let r = finish_key_copy(
+            &layout,
+            &mut state,
+            &dest,
+            false,
+            Err(RunFail::Exit(PathBuf::from("/bin/false"), Some(1))),
+        );
+        assert!(matches!(r, Err(Fail::Step("key copy", Cause::Io))), "{r:?}");
+        assert!(!state.done("keys-copied"));
+        assert!(state.get(crate::status::KEYS_COPIED_AT).is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
