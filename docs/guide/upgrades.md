@@ -1,17 +1,15 @@
 # Upgrading a host
 
-CI builds and publishes each release. An admin downloads it onto the host
-and installs it when a short outage suits, since an upgrade restarts
-every service. Nothing installs on its own, CI never connects to a host,
-and the host never asks GitHub for anything.
+Schedule a service outage for the upgrade. Download the release on the
+host, then run `fstp-admin` to install it.
 
 ## How a release is made
 
-1. A change lands on `main` and its `ci` run passes.
+1. Run the `ci` workflow on the commit from `main` with the `full` input checked. Wait for it to pass.
 2. A maintainer tags that commit, for example `v0.2.0-pilot.3`, and pushes
    the tag.
 3. The `release` workflow (`.github/workflows/release.yml`) checks that
-   the tagged commit is on `main` and passed `ci`. It then builds the
+   the tagged commit is on `main` and passed full CI. It then builds the
    tarball `fstp-<version>-x86_64-linux.tar.gz`, the CycloneDX SBOM and
    `SHA256SUMS` in a job with a read-only token. A second job, which
    builds nothing, checks those files against `SHA256SUMS` and publishes
@@ -108,11 +106,10 @@ On a host without `fstp-admin`, run from an account with sudo:
 curl -fsSL https://raw.githubusercontent.com/crabnebula-dev/eu-fstp/refs/heads/main/install.sh | sudo sh
 ```
 
-`install.sh` installs the most recently published release, or a
-named one with `| sudo sh -s v0.2.0-pilot.3`. It downloads the tarball and
+By default, `install.sh` takes the first release the GitHub releases API returns. Choose a
+specific release with `| sudo sh -s v0.2.0-pilot.3`. It downloads the tarball and
 `SHA256SUMS`, checks the tarball, and runs the release's own
-`fstp-admin upgrade` on it. It runs only once it has arrived in full; to
-read it first, download it and run `sudo sh install.sh`. It also works for
+`fstp-admin upgrade` on it. To read the script first, download it and run `sudo sh install.sh`. It also works for
 later upgrades and on the second custodian's machine.
 
 It finds releases by the repository id `1432522352`, since a renamed or
@@ -132,9 +129,14 @@ tar -xzf fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz fstp-v0.2.0-pilot.3/bin/fstp-ad
 sudo ./fstp-v0.2.0-pilot.3/bin/fstp-admin upgrade fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz --sums SHA256SUMS
 ```
 
-If the host already has FSTP binaries or `/usr/share/fstp` as plain
-files, the install refuses to start and changes nothing. Move them aside,
-then run it again.
+On a new host without a configuration file, the installer places the
+release. Run `sudo fstp-admin setup` next to configure the host.
+
+On an existing host, keep the configuration and state in place. Move any
+plain FSTP binaries and share directory aside. If backups are configured,
+link the saved `fstp-backup` executable at its original path so PostgreSQL
+can still archive WAL. Run the installer again. The staged admin checks
+status, takes the configured backup and stops the services before setup.
 
 ## What to protect
 

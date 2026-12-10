@@ -16,7 +16,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   GIT_TERMINAL_PROMPT: "0"
-  # The same ADR-003 pins as ci.yml.
+  # Node.js archive and npm versions approved by ADR-003.
   NODE_VERSION: "24.11.1"
   NPM_VERSION: "11.6.2"
   NODE_SHA256: "60e3b0a8500819514aca603487c254298cd776de0698d3cd08f11dba5b8289a8"
@@ -134,8 +134,7 @@ jobs:
           # app/: the packed journey UI with its asset-manifest.json.
           cp -R web/dist/app "$web/app"
           test -f "$web/app/asset-manifest.json"
-          # The cell, the vault and fstp-admin upgrade refuse links and
-          # hidden files, so fail here rather than on the host.
+          # Reject links and hidden files before creating the archive.
           if find "$top" -type l -o -name '.*' | grep -q .; then
             echo "the release holds a link or a hidden file" >&2
             exit 1
@@ -219,7 +218,7 @@ jobs:
           name="fstp-$VERSION-x86_64-linux.tar.gz"
           base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$VERSION"
           body="$(cat <<EOF
-          Build of $GITHUB_SHA. Pilot build: not a release in the sense of the production guide.
+          Unsigned pilot build of $GITHUB_SHA.
 
           ## Upgrade a host
 
@@ -231,7 +230,9 @@ jobs:
           sudo fstp-admin upgrade $name --sums SHA256SUMS
           ~~~
 
-          It backs up the databases, stops the services, switches and starts them again. When a step fails before any migration, it switches back by itself.
+          On an existing database host, upgrade takes a backup when configured. It stops the services before switching releases.
+
+          If setup fails or a previously healthy host fails its health check, upgrade tries to return to the previous release. A database host stays on the new release if it adds migration files. A second custodian has no database.
 
           ## First install
 
@@ -250,6 +251,8 @@ jobs:
           tar -xzf $name fstp-$VERSION/bin/fstp-admin
           sudo ./fstp-$VERSION/bin/fstp-admin upgrade $name --sums SHA256SUMS
           ~~~
+
+          On a new host without a configuration file, run sudo fstp-admin setup next.
           EOF
           )"
           payload="$(jq -n --arg tag "$VERSION" --arg sha "$GITHUB_SHA" --arg body "$body" \

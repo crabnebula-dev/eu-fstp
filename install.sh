@@ -18,8 +18,7 @@
 # FSTP_GITHUB_API and FSTP_GITHUB replace https://api.github.com and
 # https://github.com, and are trusted as given.
 #
-# Everything sits in main(), called inside braces on the last line, so a
-# download cut short anywhere runs nothing.
+# The shell parses the final braced call before it starts installation.
 
 set -eu
 
@@ -136,8 +135,7 @@ is_name() {
 		grep -Eqx '[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}'
 }
 
-# The most recently published release. Drafts stay hidden without a
-# token, and pre-releases count.
+# The first visible release in the API response, including pre-releases.
 newest() {
 	fetch "$API/releases?per_page=1" - |
 		grep -Eo '"tag_name": *"[^"]*"' | head -n 1 | awk -F'"' '{ print $4 }'
