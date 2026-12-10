@@ -308,6 +308,8 @@ pub enum Refusal {
     NotSystemd,
     /// An existing host needs its configuration before switching releases.
     NeedsConfig,
+    /// PostgreSQL and the backup child both need the configured backup executable.
+    BackupTool(PathBuf),
     /// Another upgrade or rollback runs.
     Busy,
     /// The tarball does not match its SHA-256.
@@ -336,6 +338,8 @@ pub enum UpgradeFail {
     Io(&'static str),
     /// `fstp-admin backup` failed, so nothing was switched: its status.
     Backup(Option<i32>),
+    /// The stop child failed or could not start.
+    Stop(Option<i32>),
     /// Setup or the health check of the new release failed and the host
     /// switched back.
     RolledBack {
@@ -402,6 +406,11 @@ impl UpgradeFail {
 fn report_refusal(r: &Refusal) {
     let nothing = "Nothing was changed.";
     match r {
+        Refusal::BackupTool(path) => err(&[
+            Part::T("Link the saved fstp-backup executable at "),
+            Part::P(path),
+            Part::T(" so PostgreSQL can archive WAL and upgrade can take a backup. Then retry."),
+        ]),
         Refusal::NotRoot => err(&[Part::T("Run this as root, for example with sudo.")]),
         Refusal::NotSystemd => err(&[Part::T(
             "upgrade is for a host whose services run under systemd.",
@@ -463,6 +472,18 @@ pub fn report(f: &UpgradeFail) {
                     ". Check the disk and the permissions. The upgrade log is under the state directory: admin/upgrades.log.",
                 ),
             ]);
+        }
+        UpgradeFail::Stop(code) => {
+            match code {
+                Some(c) => err(&[
+                    Part::T("fstp-admin stop failed with status "),
+                    Part::N(u64::from(c.unsigned_abs())),
+                ]),
+                None => err(&[Part::T("fstp-admin stop did not start or was killed.")]),
+            }
+            err(&[Part::T(
+                "Check the services with fstp-admin status before retrying.",
+            )]);
         }
         UpgradeFail::Backup(code) => {
             let then =
@@ -1058,15 +1079,15 @@ pub fn switch(places: &Places, v: &Version) -> Result<(), UpgradeFail> {
 /// Stops the services with the live `fstp-admin`, switches to `v`, and
 /// runs `v`'s `fstp-admin setup`. Returns setup's status.
 fn activate(places: &Places, host: &mut dyn Host, v: &Version) -> Result<Option<i32>, UpgradeFail> {
-    stop(places, host);
+    stop(&places.admin(), host)?;
     switch_and_setup(places, host, v)
 }
 
-fn stop(places: &Places, host: &mut dyn Host) {
-    let admin = places.admin();
-    if admin.exists() {
-        out(&[Part::T("  stopping the services")]);
-        let _ = host.admin(&admin, &["stop"], false);
+fn stop(admin: &Path, host: &mut dyn Host) -> Result<(), UpgradeFail> {
+    out(&[Part::T("  stopping the services")]);
+    match host.admin(admin, &["stop"], false) {
+        Some(0) => Ok(()),
+        code => Err(UpgradeFail::Stop(code)),
     }
 }
 
@@ -1254,8 +1275,23 @@ pub fn upgrade(
     if let Some(p) = &prev {
         preflight(places, p)?;
     }
-    let admin = places.admin();
-    let before = host.admin(&admin, &["status"], true);
+    let admin = if places
+        .admin()
+        .try_exists()
+        .map_err(|_| UpgradeFail::Io("the admin link"))?
+    {
+        Some(places.admin())
+    } else if prev.is_some() || !req.databases || places.has_state()? {
+        if req.backups && !places.bin.join("fstp-backup").is_file() {
+            return Err(Refusal::BackupTool(places.bin.join("fstp-backup")).into());
+        }
+        Some(places.release(&v).join("bin/fstp-admin"))
+    } else {
+        None
+    };
+    let before = admin
+        .as_ref()
+        .and_then(|bin| host.admin(bin, &["status"], true));
     out(&[
         Part::T("  live release "),
         Part::Name(prev.as_ref().map_or("none", Version::as_str)),
@@ -1265,27 +1301,35 @@ pub fn upgrade(
             ", not healthy before the upgrade"
         }),
     ]);
-    if req.backups && !admin.exists() {
-        out(&[Part::T(
-            "  nothing is installed yet, so there is no database to back up",
-        )]);
-    } else if req.backups {
+    if let Some(bin) = admin.as_ref().filter(|_| req.backups) {
         out(&[Part::T("  taking a backup first")]);
-        match host.admin(&admin, &["backup"], false) {
+        match host.admin(bin, &["backup"], false) {
             Some(0) => {}
             code => return Err(UpgradeFail::Backup(code)),
         }
+    } else if req.backups {
+        out(&[Part::T(
+            "  nothing is installed yet, so there is no database to back up",
+        )]);
     } else {
         out(&[Part::T(
             "  no backup section in the configuration: upgrading without a backup first",
         )]);
     }
     // The timers run the linked fstp-admin, which is about to move.
-    host.timers(false);
     if let Some(p) = &prev {
         mark(places, Some(p))?;
     }
-    let r = switch_over(places, host, &v, prev.as_ref(), before, req.databases);
+    host.timers(false);
+    let r = switch_over(
+        places,
+        host,
+        &v,
+        prev.as_ref(),
+        before,
+        req.databases,
+        admin.as_deref(),
+    );
     let _ = mark(places, None);
     host.timers(true);
     r?;
@@ -1335,9 +1379,12 @@ fn switch_over(
     prev: Option<&Version>,
     before: Option<i32>,
     databases: bool,
+    stop_admin: Option<&Path>,
 ) -> Result<(), UpgradeFail> {
     let admin = places.admin();
-    stop(places, host);
+    if let Some(bin) = stop_admin {
+        stop(bin, host)?;
+    }
     // The services are stopped, so nothing writes after this time.
     let restore_point = crate::pitr::format_time(host.now());
     let migrates = databases && adds_migrations(places, prev, v);
@@ -1989,6 +2036,83 @@ mod tests {
     }
 
     #[test]
+    fn adr028_moved_binaries_require_the_archive_tool_then_backup_and_stop() {
+        let s = Scratch::new("legacy");
+        let p = loose_files(&s);
+        let saved = s.0.join("saved-bin");
+        fs::rename(&p.bin, &saved).unwrap();
+        fs::rename(&p.share, s.0.join("saved-share")).unwrap();
+        fs::create_dir_all(p.state.join("pg/app")).unwrap();
+        let (tb, d) = release_tarball(&s, "v0.1.0", "new");
+        let request = req(tb, d, true);
+        let mut host = FakeHost::new(&p);
+        let backup_bin = p.bin.join("fstp-backup");
+        assert_eq!(
+            upgrade(&p, &mut host, &request),
+            Err(Refusal::BackupTool(backup_bin.clone()).into())
+        );
+        assert!(host.calls.is_empty());
+        assert!(live(&p).is_none());
+        fs::create_dir_all(&p.bin).unwrap();
+        symlink(saved.join("fstp-backup"), backup_bin).unwrap();
+        assert_eq!(upgrade(&p, &mut host, &request), Ok(v("v0.1.0")));
+        assert_eq!(
+            host.words(),
+            [
+                "status@-",
+                "backup@-",
+                "timers-off@-",
+                "stop@-",
+                "setup@v0.1.0",
+                "status@v0.1.0",
+                "timers-on@v0.1.0"
+            ]
+        );
+    }
+
+    #[test]
+    fn adr028_stop_failure_keeps_the_release_and_creates_no_restore_point() {
+        let s = Scratch::new("stop-failed");
+        let p = on_v009(&s);
+        let old_log = fs::read(&p.log).unwrap();
+        let (tb, d) = release_tarball(&s, "v0.1.0", "new");
+        let request = req(tb, d, false);
+        for code in [None, Some(7)] {
+            let mut host = FakeHost::new(&p).on("stop", &[code]);
+            assert_eq!(
+                upgrade(&p, &mut host, &request),
+                Err(UpgradeFail::Stop(code))
+            );
+            assert_eq!(live(&p), Some(v("v0.0.9")));
+            assert_eq!(
+                host.words(),
+                [
+                    "status@v0.0.9",
+                    "timers-off@v0.0.9",
+                    "stop@v0.0.9",
+                    "timers-on@v0.0.9"
+                ]
+            );
+            assert_eq!(fs::read(&p.log).unwrap(), old_log);
+        }
+    }
+
+    #[test]
+    fn adr028_marker_failure_leaves_timers_running() {
+        let s = Scratch::new("marker-failed");
+        let p = on_v009(&s);
+        fs::create_dir(marker(&p)).unwrap();
+        let (tb, d) = release_tarball(&s, "v0.1.0", "new");
+        let mut host = FakeHost::new(&p);
+        assert_eq!(
+            upgrade(&p, &mut host, &req(tb, d, false)),
+            Err(UpgradeFail::Io("the upgrade marker"))
+        );
+        assert_eq!(host.words(), ["status@v0.0.9"]);
+        assert_eq!(live(&p), Some(v("v0.0.9")));
+    }
+
+    #[test]
     fn upgrade_without_backup_section_takes_no_backup() {
         let s = Scratch::new("nobackup");
         let p = on_v009(&s);
@@ -2382,6 +2506,7 @@ mod tests {
             Some(&v("v0.1.0")),
             Some(0),
             true,
+            Some(&p.admin()),
         );
         assert!(
             matches!(&r, Err(UpgradeFail::RolledBack { to, .. }) if *to == v("v0.1.0")),
@@ -2416,6 +2541,7 @@ mod tests {
             Some(&v("v0.1.0")),
             Some(0),
             false,
+            Some(&p.admin()),
         );
         assert!(
             matches!(&r, Err(UpgradeFail::BackFailed { to, .. }) if *to == v("v0.1.0")),

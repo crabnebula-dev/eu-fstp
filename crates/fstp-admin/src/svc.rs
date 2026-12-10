@@ -383,10 +383,10 @@ impl Manager {
     /// [`RunFail`] when it does not stop.
     pub fn stop(&self, s: &Service) -> Result<(), RunFail> {
         match self.mode {
-            Services::Systemd => {
-                self.systemctl(&["stop", &format!("{}.service", s.name)])?;
-                Ok(())
-            }
+            Services::Systemd => run_ok(
+                Command::new("systemctl").args(["stop", &format!("{}.service", s.name)]),
+                &self.log(),
+            ),
             Services::Direct => {
                 let Some(pid) = self.pid(&s.name) else {
                     return Ok(());
