@@ -319,10 +319,98 @@ fn set_mode_of(
     Ok(())
 }
 
-fn copy_public(from: &Path, to: &Path, step: &'static str) -> Result<(), Fail> {
-    let bytes = std::fs::read(from).map_err(io(step))?;
-    write_atomic(to, &bytes, 0o644).map_err(io(step))?;
-    set_mode_of(to, std::fs::Metadata::is_file, 0o644).map_err(io(step))
+/// The kind of public key a service writes to its staging directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StagedKey {
+    /// A composite ML-DSA-65 and Ed25519 key: an anchor key or the
+    /// witness receipt key.
+    Composite,
+    /// An Ed25519 key: the ticket key.
+    Ed25519,
+}
+
+impl StagedKey {
+    /// The length of the key in bytes.
+    const fn len(self) -> usize {
+        match self {
+            StagedKey::Composite => fstp_crypto::composite::PUBLIC_KEY_LEN,
+            StagedKey::Ed25519 => fstp_crypto::sig::ED25519_PUBLIC_KEY_LEN,
+        }
+    }
+
+    /// Whether `bytes` is a key of this kind.
+    fn holds(self, bytes: &[u8]) -> bool {
+        match self {
+            StagedKey::Composite => {
+                fstp_crypto::composite::CompositePublicKey::from_bytes(bytes).is_ok()
+            }
+            StagedKey::Ed25519 => bytes.len() == self.len(),
+        }
+    }
+}
+
+/// Reads the public key a service user staged at `path`, as one line of
+/// lowercase hex, and returns the line to publish.
+///
+/// The service user owns the staging directory and so controls its
+/// entries. The entry must be a regular file with one link, the opened
+/// file must be that same file, and its text must decode to a key of
+/// `kind`. A link to another file, or any other content, is refused, so
+/// root never publishes a file the service user could not read.
+///
+/// # Errors
+///
+/// The error of the read, or [`std::io::ErrorKind::InvalidData`] for an
+/// entry or content that is refused.
+pub(crate) fn read_staged_key(path: &Path, kind: StagedKey) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    use std::os::unix::fs::MetadataExt;
+    let refused = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    let entry = std::fs::symlink_metadata(path)?;
+    if !entry.file_type().is_file() {
+        return Err(refused());
+    }
+    let file = std::fs::File::open(path)?;
+    let opened = file.metadata()?;
+    if !opened.is_file()
+        || opened.dev() != entry.dev()
+        || opened.ino() != entry.ino()
+        || opened.nlink() != 1
+    {
+        return Err(refused());
+    }
+    // The hex digits and the newline.
+    let max = kind.len().saturating_mul(2).saturating_add(1);
+    let mut text = Vec::with_capacity(max);
+    let limit = u64::try_from(max).map_err(|_| refused())?;
+    file.take(limit.saturating_add(1)).read_to_end(&mut text)?;
+    let line = text.strip_suffix(b"\n").ok_or_else(refused)?;
+    let bytes = std::str::from_utf8(line)
+        .ok()
+        .and_then(crate::witness::unhex)
+        .ok_or_else(refused)?;
+    if !kind.holds(&bytes) {
+        return Err(refused());
+    }
+    let mut out = crate::pki::hex(&bytes).into_bytes();
+    out.push(b'\n');
+    Ok(out)
+}
+
+/// Publishes the public key staged at `from` to `to` at 0644, once
+/// [`read_staged_key`] accepts it.
+///
+/// # Errors
+///
+/// As [`read_staged_key`], or the error of the write.
+pub(crate) fn publish_key(from: &Path, to: &Path, kind: StagedKey) -> std::io::Result<()> {
+    let bytes = read_staged_key(from, kind)?;
+    write_atomic(to, &bytes, 0o644)?;
+    set_mode_of(to, std::fs::Metadata::is_file, 0o644)
+}
+
+fn copy_public(from: &Path, to: &Path, kind: StagedKey, step: &'static str) -> Result<(), Fail> {
+    publish_key(from, to, kind).map_err(io(step))
 }
 
 /// Opens the public keys that hosts set up with 0600 copies still hold.
@@ -983,11 +1071,13 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
         copy_public(
             &tmp.join("anchor.pub"),
             &public.join("anchor.pub"),
+            StagedKey::Composite,
             "cell keys",
         )?;
         copy_public(
             &tmp.join("ticket.pub"),
             &public.join("ticket.pub"),
+            StagedKey::Ed25519,
             "cell keys",
         )?;
         say_done("cell keys", true);
@@ -1014,6 +1104,7 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
         copy_public(
             &tmp.join("anchor.pub"),
             &public.join("vault-anchor.pub"),
+            StagedKey::Composite,
             "vault keys",
         )?;
         say_done("vault keys", true);
@@ -1346,14 +1437,118 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// A composite public key as `init-keys` stages it.
+    fn composite_line() -> Vec<u8> {
+        let k = fstp_crypto::composite::generate().unwrap();
+        let mut line = crate::pki::hex(&k.public_key().to_bytes()).into_bytes();
+        line.push(b'\n');
+        line
+    }
+
+    /// An Ed25519 public key as `fstp-cell init-keys` stages it.
+    fn ed25519_line() -> Vec<u8> {
+        let k = fstp_crypto::sig::Ed25519SigningKey::generate().unwrap();
+        let mut line = crate::pki::hex(&k.public_key()).into_bytes();
+        line.push(b'\n');
+        line
+    }
+
+    /// ADR-028: setup publishes a staged key of the expected kind at 0644.
+    #[test]
+    fn adr028_publish_key_accepts_each_staged_kind() {
+        let root = scratch("staged-ok");
+        for (kind, line) in [
+            (StagedKey::Composite, composite_line()),
+            (StagedKey::Ed25519, ed25519_line()),
+        ] {
+            let from = root.join("staged.pub");
+            let to = root.join("published.pub");
+            std::fs::write(&from, &line).unwrap();
+            publish_key(&from, &to, kind).unwrap();
+            assert_eq!(std::fs::read(&to).unwrap(), line, "{kind:?}");
+            assert_eq!(mode(&to), 0o644, "{kind:?}");
+            std::fs::remove_file(&from).unwrap();
+            std::fs::remove_file(&to).unwrap();
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR-028: root never follows a link in the service-owned staging
+    /// directory, so a link to a file the service user cannot read is
+    /// refused and nothing is published.
+    #[test]
+    fn adr028_publish_key_refuses_a_linked_staging_entry() {
+        let root = scratch("staged-link");
+        let target = root.join("root-only.pub");
+        std::fs::write(&target, composite_line()).unwrap();
+        set_mode(&target, 0o600);
+        let to = root.join("published.pub");
+        let soft = root.join("soft.pub");
+        std::os::unix::fs::symlink(&target, &soft).unwrap();
+        let hard = root.join("hard.pub");
+        std::fs::hard_link(&target, &hard).unwrap();
+        let dir = root.join("dir.pub");
+        std::fs::create_dir(&dir).unwrap();
+        for from in [&soft, &hard, &dir] {
+            let e = publish_key(from, &to, StagedKey::Composite).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{from:?}");
+            assert!(!to.exists(), "{from:?} was published");
+        }
+        let e = publish_key(&root.join("none.pub"), &to, StagedKey::Composite).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR-028: a staged file that is not one line of lowercase hex of
+    /// the expected key, or is longer than one, is refused.
+    #[test]
+    fn adr028_publish_key_refuses_other_content() {
+        let root = scratch("staged-content");
+        let from = root.join("staged.pub");
+        let to = root.join("published.pub");
+        let composite = composite_line();
+        let mut long = composite.clone();
+        long.extend_from_slice(b"00\n");
+        let mut upper = composite.clone();
+        upper.make_ascii_uppercase();
+        let no_newline = composite.strip_suffix(b"\n").unwrap().to_vec();
+        let mut small_order = vec![b'0'; fstp_crypto::composite::PUBLIC_KEY_LEN * 2];
+        small_order.push(b'\n');
+        for (kind, bytes) in [
+            (StagedKey::Composite, ed25519_line()),
+            (StagedKey::Ed25519, composite.clone()),
+            (StagedKey::Composite, long),
+            (StagedKey::Composite, upper),
+            (StagedKey::Composite, no_newline),
+            (StagedKey::Composite, small_order),
+            (
+                StagedKey::Ed25519,
+                b"-----BEGIN PRIVATE KEY-----\n".to_vec(),
+            ),
+            (StagedKey::Ed25519, Vec::new()),
+        ] {
+            std::fs::write(&from, &bytes).unwrap();
+            let e = publish_key(&from, &to, kind).unwrap_err();
+            assert_eq!(
+                e.kind(),
+                std::io::ErrorKind::InvalidData,
+                "{kind:?} {} bytes",
+                bytes.len()
+            );
+            assert!(!to.exists());
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn adr028_setup_leaves_public_keys_readable() {
         let root = scratch("public");
         let src = root.join("src.pub");
-        std::fs::write(&src, b"public").unwrap();
-        copy_public(&src, &root.join("anchor.pub"), "test").unwrap();
+        let key = composite_line();
+        std::fs::write(&src, &key).unwrap();
+        copy_public(&src, &root.join("anchor.pub"), StagedKey::Composite, "test").unwrap();
         assert_eq!(mode(&root.join("anchor.pub")), 0o644);
-        assert_eq!(std::fs::read(root.join("anchor.pub")).unwrap(), b"public");
+        assert_eq!(std::fs::read(root.join("anchor.pub")).unwrap(), key);
 
         std::fs::write(root.join("ticket.pub"), b"t").unwrap();
         set_mode(&root.join("ticket.pub"), 0o600);
@@ -1364,7 +1559,15 @@ mod tests {
         assert_eq!(mode(&root.join("other.key")), 0o600);
         assert!(!root.join("vault-anchor.pub").exists());
 
-        assert!(copy_public(&root.join("missing.pub"), &root.join("x.pub"), "test").is_err());
+        assert!(
+            copy_public(
+                &root.join("missing.pub"),
+                &root.join("x.pub"),
+                StagedKey::Composite,
+                "test"
+            )
+            .is_err()
+        );
 
         let public = root.join("public");
         std::fs::create_dir(&public).unwrap();
