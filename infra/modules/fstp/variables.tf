@@ -79,7 +79,7 @@ variable "main" {
 }
 
 variable "custodian" {
-  description = "The second custodian: one fstp-keyd guard on TCP 7460 (ADR-028). Best in another location than the main server."
+  description = "The second custodian: one fstp-keyd guard on TCP 7460 (ADR-028). Use a different location from the main server."
   type = object({
     name        = string
     server_type = string
