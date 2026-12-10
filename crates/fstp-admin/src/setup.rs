@@ -510,6 +510,21 @@ fn open_etc(etc: &Path, services: Services) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// Starts cluster `c` with `start` once its server pair belongs to the
+/// database user again, through `run`. An existing cluster's pair that an
+/// earlier renewal left to root would stop the cluster from starting.
+fn start_cluster(
+    layout: &Layout,
+    c: Cluster,
+    run: impl FnOnce(&mut std::process::Command) -> Result<(), crate::svc::RunFail>,
+    start: impl FnOnce() -> Result<bool, crate::svc::RunFail>,
+) -> Result<(), Fail> {
+    crate::pg::own_server_tls_with(layout, c, run)
+        .map_err(|e| Fail::Step("databases", e.into()))?;
+    start().map_err(|e| Fail::Step("databases", e.into()))?;
+    Ok(())
+}
+
 fn put(to: &Path, bytes: &[u8], step: &'static str) -> Result<(), Fail> {
     if std::fs::read(to).is_ok_and(|b| b == bytes) {
         return Ok(());
@@ -1079,8 +1094,13 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
         }
         crate::pg::write_agent(layout, c, ca, &cas.tunnel)
             .map_err(|e| Fail::Step("databases", e.into()))?;
-        m.ensure(&crate::pg::service(layout, c))
-            .map_err(|e| Fail::Step("databases", e.into()))?;
+        let log = m.log();
+        start_cluster(
+            layout,
+            c,
+            |cmd| crate::svc::run_ok(cmd, &log),
+            || m.ensure(&crate::pg::service(layout, c)),
+        )?;
     }
     say_done("database clusters", created);
 
@@ -1438,6 +1458,17 @@ mod tests {
         dir
     }
 
+    /// A layout under `root` in `services` mode.
+    fn layout_in(root: &Path, services: &str) -> Layout {
+        let text = format!(
+            r#"{{"domain":"grants.example.eu","operator_email":"admin@example.eu",
+            "mail":{{"relay":"smtp.example.eu","username":"cell"}},"services":"{services}",
+            "paths":{{"etc":"{0}/etc","state":"{0}/state","bin":"{0}/bin","pg_bin":"/usr/lib/postgresql/16/bin"}}}}"#,
+            root.display()
+        );
+        Layout::new(crate::config::decode(text.as_bytes()).unwrap())
+    }
+
     fn mode(path: &Path) -> u32 {
         use std::os::unix::fs::PermissionsExt;
         std::fs::metadata(path).unwrap().permissions().mode() & 0o7777
@@ -1734,6 +1765,50 @@ mod tests {
         open_public_dir(&public).unwrap();
         assert_eq!(mode(&public), 0o755);
         assert!(open_public_dir(&root.join("absent")).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR-028 "Services": setup gives an existing cluster's server pair
+    /// back to the database user before it starts the cluster, so a
+    /// stopped cluster whose pair an earlier renewal left to root starts
+    /// again. A failed ownership change stops setup before the start.
+    #[test]
+    fn adr028_setup_repairs_server_tls_before_starting_a_cluster() {
+        let root = scratch("start-cluster");
+        let layout = layout_in(&root, "systemd");
+        let tls = layout.pg_data(Cluster::App).join("tls");
+        std::fs::create_dir_all(&tls).unwrap();
+        let steps = std::cell::RefCell::new(Vec::new());
+        start_cluster(
+            &layout,
+            Cluster::App,
+            |cmd| {
+                let arg = cmd.get_args().last().map(std::ffi::OsStr::to_owned);
+                steps
+                    .borrow_mut()
+                    .push(format!("{:?} {arg:?}", cmd.get_program()));
+                Ok(())
+            },
+            || {
+                steps.borrow_mut().push("start".to_owned());
+                Ok(true)
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            steps.into_inner(),
+            [
+                format!("\"chown\" {:?}", Some(tls.as_os_str())),
+                "start".to_owned()
+            ]
+        );
+        let r = start_cluster(
+            &layout,
+            Cluster::App,
+            |_| Err(crate::svc::RunFail::Exit("chown".into(), Some(1))),
+            || panic!("started before the repair"),
+        );
+        assert!(matches!(r, Err(Fail::Step("databases", _))), "{r:?}");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
