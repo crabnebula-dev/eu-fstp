@@ -125,6 +125,10 @@ const ED25519_SMALL_ORDER: [[u8; sig::ED25519_PUBLIC_KEY_LEN]; 7] = [
 /// Whether `public_key` encodes an Ed25519 point of small order, in any
 /// spelling: either sign bit, canonical or not. Public keys are public,
 /// so the comparison need not run in constant time.
+// TODO(crypto): this small-order check is an in-house table comparison.
+// It should come from a function of an allowlisted crate (ADR-001) with
+// documented canonical-point and weak-key behaviour. It accepts every
+// other 32-byte value, including noncanonical encodings above p + 1.
 fn ed25519_has_small_order(public_key: &[u8; sig::ED25519_PUBLIC_KEY_LEN]) -> bool {
     let mut masked = *public_key;
     if let Some(last) = masked.last_mut() {
