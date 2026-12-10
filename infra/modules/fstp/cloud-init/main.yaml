@@ -73,8 +73,8 @@ write_files:
       add_include_dir = 'conf.d'
       include_dir '/etc/postgresql-common/createcluster.d'
 
-  # SASL for the loopback smtps listener. The one account, `cell`, is
-  # added by the operator from /etc/fstp/mail.password after setup.
+  # SASL for the loopback smtps listener. The operator adds the one
+  # account, `cell`, from /etc/fstp/mail.password before setup.
   # TODO(verify): compare with /etc/postfix/sasl/smtpd.conf on the live
   # main server before relying on a rebuilt host.
   - path: /etc/postfix/sasl/smtpd.conf

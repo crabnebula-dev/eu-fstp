@@ -89,8 +89,9 @@ Use this for a new environment or after losing a host. A new main server starts 
 1. Point `<domain>` and `id.<domain>` at the new IPv4 address. `tofu output dns_records` prints the A records. Leave AAAA out until `fstp-edge` listens on IPv6.
 2. Get the certificate: `sudo certbot certonly --standalone --key-type ecdsa -d <domain> -d id.<domain>`. Cloud-init installs a deploy hook that passes renewed certificates to the services.
 3. Make sure the upstream mail relay accepts the new IPv4 address.
-4. Install a release and run `sudo fstp-admin setup`, following the production guide. Set `mail.relay` to `relay.fstp.internal` and `mail.ca_file` to `/etc/fstp/mail-ca/ca.pem`.
-5. Add the relay account with the password setup chose: `sudo sh -c 'saslpasswd2 -p -c -u <domain> cell < /etc/fstp/mail.password'`, then `sudo systemctl reload postfix`.
-6. Pair the second custodian, following part 2a of the production guide. After a loss, restore keys and data from backup (ADR-012).
+4. Write the relay password, readable by root only. Setup refuses to start without it: `sudo sh -c 'umask 077; openssl rand -hex 32 > /etc/fstp/mail.password'`.
+5. Add the relay account `cell` with that password: `sudo sh -c 'saslpasswd2 -p -c -u <domain> cell < /etc/fstp/mail.password'`, then `sudo systemctl reload postfix`.
+6. Install a release and run `sudo fstp-admin setup`, following the production guide. In `/etc/fstp/fstp.json`, set `mail.relay` to `relay.fstp.internal`, `mail.username` to `cell`, `mail.address` to `127.0.0.1:465` and `mail.ca_file` to `/etc/fstp/mail-ca/ca.pem`. Without `mail.address`, the cell resolves the relay name and refuses its loopback address.
+7. Pair the second custodian, following part 2a of the production guide. After a loss, restore keys and data from backup (ADR-012).
 
 A new custodian starts from `modules/fstp/cloud-init/custodian.yaml`, with the same accounts. It then needs the `fstp-keyd` binary and pairing, both done by hand.
