@@ -40,6 +40,9 @@ pub enum Fail {
     /// A public key file that does not hold a valid key of its kind. It
     /// keeps its mode, so a private file is never made readable.
     BadPublicKey(PathBuf),
+    /// `backup-keys` finished its copy or not, and some services did not
+    /// start again.
+    KeyCopy(KeyCopyEnd),
     /// Systemd mode needs root.
     NotRoot,
     /// Direct mode needs `FSTP_DEPLOYMENT_MODE=development`.
@@ -77,6 +80,17 @@ pub enum TimeRefusal {
     ArchiveEndsFirst,
     /// The operator did not type `yes`.
     NotConfirmed,
+}
+
+/// How `backup-keys` ended when its services did not start again
+/// (ADR-028 "Simple key backup").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyCopyEnd {
+    /// The copy is complete and recorded: the cause of the failed start.
+    NotStarted(Cause),
+    /// The copy did not finish and nothing was recorded: the cause of
+    /// that, then the cause of the failed start.
+    Neither(Cause, Cause),
 }
 
 /// The cause of a failed step.
@@ -393,6 +407,22 @@ pub fn report(f: &Fail) {
             err(&[Part::T(
                 "Fix: put the service's public key there as one line of lowercase hex, then run fstp-admin setup again.",
             )]);
+        }
+        Fail::KeyCopy(KeyCopyEnd::NotStarted(start)) => {
+            err(&[Part::T(
+                "The key copy is complete. Some services failed to start. Fix the service error below, then run fstp-admin start.",
+            )]);
+            cause_line(start);
+        }
+        Fail::KeyCopy(KeyCopyEnd::Neither(copy, start)) => {
+            err(&[Part::T(
+                "The key copy did not finish and was not recorded. Fix the cause below, then run fstp-admin backup-keys again into an empty directory.",
+            )]);
+            cause_line(copy);
+            err(&[Part::T(
+                "Some services also failed to start. Fix the service error below, then run fstp-admin start.",
+            )]);
+            cause_line(start);
         }
         Fail::NotRoot => err(&[Part::T("Run this as root, for example with sudo.")]),
         Fail::NotDevelopment => err(&[Part::T(
