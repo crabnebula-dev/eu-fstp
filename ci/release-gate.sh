@@ -2,7 +2,8 @@
 set -euo pipefail
 
 if [[ $GITHUB_EVENT_NAME != push || $GITHUB_REF_TYPE != tag ]]; then
-  echo "version=v0.0.0-dry.$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+  commit=$(git rev-parse --short=12 HEAD)
+  echo "version=v0.0.0-dry.$commit" >> "$GITHUB_OUTPUT"
   echo 'publish=false' >> "$GITHUB_OUTPUT"
   exit 0
 fi

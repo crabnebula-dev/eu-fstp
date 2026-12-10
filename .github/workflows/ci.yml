@@ -292,7 +292,6 @@ jobs:
       TEST_FILTER: ${{ matrix.filter }}
       TEST_SKIP: ${{ matrix.skip }}
       TEST_SHARD: ${{ matrix.shard }}
-      TEST_THREADS: ${{ matrix.threads }}
       # The light tier (Daniel, 2026-11-16). LIGHT_SKIP holds the libtest
       # skips that only the light tier adds, to libtest and test-gate
       # alike. `_teeth_`: the teeth tests, each of which plants a known bug
@@ -351,6 +350,8 @@ jobs:
           free_gb="$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)"
           if (( free_gb >= 40 )); then
             echo "$free_gb GB free: the unused toolchains go in the background"
+            # The child shell expands its arguments and records the command's exit code.
+            # shellcheck disable=SC2016
             nohup bash -c 'sudo rm -rf "$@"; echo "$?" > "$RUNNER_TEMP/free-disk.rc"' free-disk "${dirs[@]}" \
               > "$RUNNER_TEMP/free-disk.log" 2>&1 &
             echo "$!" > "$RUNNER_TEMP/free-disk.pid"
@@ -513,7 +514,6 @@ jobs:
             *) echo "unknown tier '$TIER'"; exit 1 ;;
           esac
           if [ -n "$TEST_SHARD" ]; then export FSTP_MATRIX_SHARD="$TEST_SHARD"; fi
-          if [ -n "${TEST_THREADS:-}" ]; then export RUST_TEST_THREADS="$TEST_THREADS"; fi
           # The matrix parts build with the `matrix` profile of Cargo.toml:
           # optimised, with debug assertions and overflow checks kept. Each
           # matrix fails fast (fstp_api_testkit::matrix::compare_grouped_with):

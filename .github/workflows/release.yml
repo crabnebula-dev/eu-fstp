@@ -194,7 +194,7 @@ jobs:
           cd "$RUNNER_TEMP/out"
           sha256sum -c --strict SHA256SUMS
           # Nothing more and nothing less than SHA256SUMS names.
-          test "$(ls -A | grep -vx SHA256SUMS | sort)" = "$(awk '{print $2}' SHA256SUMS | sort)"
+          test "$(find . -maxdepth 1 -mindepth 1 ! -name SHA256SUMS -printf '%f\n' | sort)" = "$(awk '{print $2}' SHA256SUMS | sort)"
 
       - name: Publish the pre-release
         env:
