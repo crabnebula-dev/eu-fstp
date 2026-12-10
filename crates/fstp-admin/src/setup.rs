@@ -301,8 +301,12 @@ fn copy(from: &Path, to: &Path, step: &'static str) -> Result<(), Fail> {
 }
 
 /// The public keys that other service users read by name, such as
-/// `fstp-witness register` running as the witness's user.
-const PUBLIC_KEYS: [&str; 3] = ["anchor.pub", "vault-anchor.pub", "ticket.pub"];
+/// `fstp-witness register` running as the witness's user, and their kinds.
+const PUBLIC_KEYS: [(&str, StagedKey); 3] = [
+    ("anchor.pub", StagedKey::Composite),
+    ("vault-anchor.pub", StagedKey::Composite),
+    ("ticket.pub", StagedKey::Ed25519),
+];
 
 /// Sets the permission bits of `path` to `mode` when it is a `kind` and
 /// they differ, whatever the umask did at creation.
@@ -321,7 +325,7 @@ fn set_mode_of(
 
 /// The kind of public key a service writes to its staging directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StagedKey {
+pub enum StagedKey {
     /// A composite ML-DSA-65 and Ed25519 key: an anchor key or the
     /// witness receipt key.
     Composite,
@@ -338,63 +342,109 @@ impl StagedKey {
         }
     }
 
+    /// The longest text of a key of this kind: its hex digits and the
+    /// newline.
+    const fn line_len(self) -> usize {
+        self.len().saturating_mul(2).saturating_add(1)
+    }
+
     /// Whether `bytes` is a key of this kind.
     fn holds(self, bytes: &[u8]) -> bool {
         match self {
             StagedKey::Composite => {
                 fstp_crypto::composite::CompositePublicKey::from_bytes(bytes).is_ok()
             }
-            StagedKey::Ed25519 => bytes.len() == self.len(),
+            StagedKey::Ed25519 => fstp_crypto::composite::ed25519_public_key_check(bytes).is_ok(),
         }
     }
 }
 
-/// Reads the public key a service user staged at `path`, as one line of
-/// lowercase hex, and returns the line to publish.
-///
-/// The service user owns the staging directory and so controls its
-/// entries. The entry must be a regular file with one link, the opened
-/// file must be that same file, and its text must decode to a key of
-/// `kind`. A link to another file, or any other content, is refused, so
-/// root never publishes a file the service user could not read.
-///
-/// # Errors
-///
-/// The error of the read, or [`std::io::ErrorKind::InvalidData`] for an
-/// entry or content that is refused.
-pub(crate) fn read_staged_key(path: &Path, kind: StagedKey) -> std::io::Result<Vec<u8>> {
-    use std::io::Read as _;
-    use std::os::unix::fs::MetadataExt;
-    let refused = || std::io::Error::from(std::io::ErrorKind::InvalidData);
-    let entry = std::fs::symlink_metadata(path)?;
-    if !entry.file_type().is_file() {
-        return Err(refused());
+/// Parses the text of a staged public key file: one line of lowercase hex
+/// of a key of `kind`, ended by a newline. Returns the line to publish,
+/// encoded again from the key. `None` for any other text.
+#[must_use]
+pub fn parse_staged_key(text: &[u8], kind: StagedKey) -> Option<Vec<u8>> {
+    if text.len() > kind.line_len() {
+        return None;
     }
-    let file = std::fs::File::open(path)?;
-    let opened = file.metadata()?;
-    if !opened.is_file()
-        || opened.dev() != entry.dev()
-        || opened.ino() != entry.ino()
-        || opened.nlink() != 1
-    {
-        return Err(refused());
-    }
-    // The hex digits and the newline.
-    let max = kind.len().saturating_mul(2).saturating_add(1);
-    let mut text = Vec::with_capacity(max);
-    let limit = u64::try_from(max).map_err(|_| refused())?;
-    file.take(limit.saturating_add(1)).read_to_end(&mut text)?;
-    let line = text.strip_suffix(b"\n").ok_or_else(refused)?;
+    let line = text.strip_suffix(b"\n")?;
     let bytes = std::str::from_utf8(line)
         .ok()
-        .and_then(crate::witness::unhex)
-        .ok_or_else(refused)?;
+        .and_then(crate::witness::unhex)?;
     if !kind.holds(&bytes) {
-        return Err(refused());
+        return None;
     }
     let mut out = crate::pki::hex(&bytes).into_bytes();
     out.push(b'\n');
-    Ok(out)
+    Some(out)
+}
+
+/// `O_NOFOLLOW | O_NONBLOCK` of the target. std names neither, and no
+/// crate that does is on the runtime allowlist.
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "x86", target_arch = "riscv64")
+))]
+const NO_FOLLOW_NO_WAIT: i32 = 0o400_000 | 0o4000;
+#[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+const NO_FOLLOW_NO_WAIT: i32 = 0o100_000 | 0o4000;
+#[cfg(target_os = "macos")]
+const NO_FOLLOW_NO_WAIT: i32 = 0x100 | 0x4;
+#[cfg(not(any(
+    all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "riscv64",
+            target_arch = "aarch64",
+            target_arch = "arm"
+        )
+    ),
+    target_os = "macos"
+)))]
+compile_error!("set O_NOFOLLOW | O_NONBLOCK of this target in NO_FOLLOW_NO_WAIT");
+
+/// Reads the public key file at `path` and returns the line to publish.
+///
+/// Checks the opened file's type and link count, then validates its
+/// bounded hex line for the requested key type. The open follows no link
+/// and does not wait, so a FIFO or a link swapped into a service-owned
+/// staging directory is refused rather than read or waited on. Root never
+/// publishes a file the service user could not read.
+///
+/// # Errors
+///
+/// The error of the open or the read, or
+/// [`std::io::ErrorKind::InvalidData`] for an entry or content that is
+/// refused.
+pub(crate) fn read_staged_key(path: &Path, kind: StagedKey) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let refused = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(NO_FOLLOW_NO_WAIT)
+        .open(path)
+    {
+        Ok(f) => f,
+        Err(e) => {
+            // The no-follow open of a link fails with ELOOP, which std
+            // names no kind for.
+            return match std::fs::symlink_metadata(path) {
+                Ok(m) if m.file_type().is_symlink() => Err(refused()),
+                _ => Err(e),
+            };
+        }
+    };
+    let opened = file.metadata()?;
+    if !opened.is_file() || opened.nlink() != 1 {
+        return Err(refused());
+    }
+    let limit = u64::try_from(kind.line_len()).map_err(|_| refused())?;
+    let mut text = Vec::with_capacity(kind.line_len());
+    file.take(limit.saturating_add(1)).read_to_end(&mut text)?;
+    parse_staged_key(&text, kind).ok_or_else(refused)
 }
 
 /// Publishes the public key staged at `from` to `to` at 0644, once
@@ -413,15 +463,23 @@ fn copy_public(from: &Path, to: &Path, kind: StagedKey, step: &'static str) -> R
     publish_key(from, to, kind).map_err(io(step))
 }
 
-/// Sets the public keys to 0644. Hosts set up before this change hold
-/// 0600 copies that other service users cannot read.
+/// Publishes each public key again at 0644 once it reads as a key of its
+/// kind. Hosts set up before this change hold 0600 copies that other
+/// service users cannot read. A file that is not a valid key keeps its
+/// mode, and setup stops and names it.
 fn open_public_keys(public: &Path, step: &'static str) -> Result<(), Fail> {
-    for name in PUBLIC_KEYS {
+    for (name, kind) in PUBLIC_KEYS {
         let path = public.join(name);
-        match std::fs::symlink_metadata(&path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+        match read_staged_key(&path, kind) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                return Err(Fail::BadPublicKey(path));
+            }
             Err(e) => return Err(io(step)(e)),
-            Ok(_) => set_mode_of(&path, std::fs::Metadata::is_file, 0o644).map_err(io(step))?,
+            Ok(line) => {
+                write_atomic(&path, &line, 0o644).map_err(io(step))?;
+                set_mode_of(&path, std::fs::Metadata::is_file, 0o644).map_err(io(step))?;
+            }
         }
     }
     Ok(())
@@ -1489,6 +1547,41 @@ mod tests {
         line
     }
 
+    /// ADR-028: a staged line of each kind parses to itself.
+    #[test]
+    fn adr028_staged_key_parses_each_kind_to_itself() {
+        for (kind, line) in [
+            (StagedKey::Composite, composite_line()),
+            (StagedKey::Ed25519, ed25519_line()),
+        ] {
+            assert_eq!(parse_staged_key(&line, kind), Some(line), "{kind:?}");
+        }
+    }
+
+    /// ADR-028: empty text and a lone newline are no key.
+    #[test]
+    fn adr028_staged_key_refuses_empty_text() {
+        for kind in [StagedKey::Composite, StagedKey::Ed25519] {
+            assert_eq!(parse_staged_key(b"", kind), None, "{kind:?}");
+            assert_eq!(parse_staged_key(b"\n", kind), None, "{kind:?}");
+        }
+    }
+
+    /// ADR-028: a second line, a missing newline and a small-order ticket
+    /// key are refused.
+    #[test]
+    fn adr028_staged_key_refuses_other_lines() {
+        let line = ed25519_line();
+        let mut twice = line.clone();
+        twice.extend_from_slice(&line);
+        let bare = line.strip_suffix(b"\n").unwrap();
+        let mut zero = vec![b'0'; 64];
+        zero.push(b'\n');
+        for text in [twice.as_slice(), bare, zero.as_slice()] {
+            assert_eq!(parse_staged_key(text, StagedKey::Ed25519), None);
+        }
+    }
+
     /// ADR-028: setup publishes a staged key of the expected kind at 0644.
     #[test]
     fn adr028_publish_key_accepts_each_staged_kind() {
@@ -1509,9 +1602,7 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// ADR-028: root never follows a link in the service-owned staging
-    /// directory, so a link to a file the service user cannot read is
-    /// refused and nothing is published.
+    /// Rejects a symlink, hard link, directory or missing staging entry before publication.
     #[test]
     fn adr028_publish_key_refuses_a_linked_staging_entry() {
         let root = scratch("staged-link");
@@ -1535,6 +1626,31 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// ADR-028: a FIFO in the staging directory is refused at once. The
+    /// open does not wait for a writer, so setup cannot hang on it.
+    #[test]
+    fn adr028_publish_key_refuses_a_fifo_without_waiting() {
+        let root = scratch("staged-fifo");
+        let fifo = root.join("fifo.pub");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let to = root.join("published.pub");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (from, dest) = (fifo.clone(), to.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(publish_key(&from, &dest, StagedKey::Ed25519).map_err(|e| e.kind()));
+        });
+        let r = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the open waited on the FIFO");
+        assert_eq!(r, Err(std::io::ErrorKind::InvalidData));
+        assert!(!to.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// ADR-028: a staged file that is not one line of lowercase hex of
     /// the expected key, or is longer than one, is refused.
     #[test]
@@ -1550,6 +1666,8 @@ mod tests {
         let no_newline = composite.strip_suffix(b"\n").unwrap().to_vec();
         let mut small_order = vec![b'0'; fstp_crypto::composite::PUBLIC_KEY_LEN * 2];
         small_order.push(b'\n');
+        let mut small_ticket = vec![b'0'; fstp_crypto::sig::ED25519_PUBLIC_KEY_LEN * 2];
+        small_ticket.push(b'\n');
         for (kind, bytes) in [
             (StagedKey::Composite, ed25519_line()),
             (StagedKey::Ed25519, composite.clone()),
@@ -1557,6 +1675,7 @@ mod tests {
             (StagedKey::Composite, upper),
             (StagedKey::Composite, no_newline),
             (StagedKey::Composite, small_order),
+            (StagedKey::Ed25519, small_ticket),
             (
                 StagedKey::Ed25519,
                 b"-----BEGIN PRIVATE KEY-----\n".to_vec(),
@@ -1586,12 +1705,14 @@ mod tests {
         assert_eq!(mode(&root.join("anchor.pub")), 0o644);
         assert_eq!(std::fs::read(root.join("anchor.pub")).unwrap(), key);
 
-        std::fs::write(root.join("ticket.pub"), b"t").unwrap();
+        let ticket = ed25519_line();
+        std::fs::write(root.join("ticket.pub"), &ticket).unwrap();
         set_mode(&root.join("ticket.pub"), 0o600);
         std::fs::write(root.join("other.key"), b"secret").unwrap();
         set_mode(&root.join("other.key"), 0o600);
         open_public_keys(&root, "test").unwrap();
         assert_eq!(mode(&root.join("ticket.pub")), 0o644);
+        assert_eq!(std::fs::read(root.join("ticket.pub")).unwrap(), ticket);
         assert_eq!(mode(&root.join("other.key")), 0o600);
         assert!(!root.join("vault-anchor.pub").exists());
 
@@ -1614,6 +1735,36 @@ mod tests {
         assert_eq!(mode(&public), 0o755);
         assert!(open_public_dir(&root.join("absent")).is_err());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR-028: a public key file from an earlier setup that is not a
+    /// valid key of its kind stays private, and setup names it. A ticket
+    /// key of small order, a private key and a one-byte file all count.
+    #[test]
+    fn adr028_setup_keeps_a_malformed_public_key_private() {
+        let mut small_order = vec![b'0'; fstp_crypto::sig::ED25519_PUBLIC_KEY_LEN * 2];
+        small_order.push(b'\n');
+        for (name, bytes) in [
+            ("ticket.pub", b"t".to_vec()),
+            ("ticket.pub", small_order),
+            (
+                "anchor.pub",
+                b"-----BEGIN PRIVATE KEY-----\nMC4C\n".to_vec(),
+            ),
+            ("vault-anchor.pub", ed25519_line()),
+        ] {
+            let root = scratch("public-bad");
+            let path = root.join(name);
+            std::fs::write(&path, &bytes).unwrap();
+            set_mode(&path, 0o600);
+            match open_public_keys(&root, "test") {
+                Err(Fail::BadPublicKey(p)) => assert_eq!(p, path, "{name}"),
+                other => panic!("{name}: {other:?}"),
+            }
+            assert_eq!(mode(&path), 0o600, "{name}");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes, "{name}");
+            std::fs::remove_dir_all(&root).unwrap();
+        }
     }
 
     /// ADR-028 record of lane `m10/backup-followups`, row "Snapshot key

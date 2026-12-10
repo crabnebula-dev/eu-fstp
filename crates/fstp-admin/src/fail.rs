@@ -37,6 +37,9 @@ pub enum Fail {
     /// user can traverse the configuration directory, so its mode does
     /// not protect the file.
     Exposed(PathBuf, &'static str),
+    /// A public key file that does not hold a valid key of its kind. It
+    /// keeps its mode, so a private file is never made readable.
+    BadPublicKey(PathBuf),
     /// Systemd mode needs root.
     NotRoot,
     /// Direct mode needs `FSTP_DEPLOYMENT_MODE=development`.
@@ -380,6 +383,15 @@ pub fn report(f: &Fail) {
             ]);
             err(&[Part::T(
                 "Fix: set the file mode to 0600, then run the same command again.",
+            )]);
+        }
+        Fail::BadPublicKey(path) => {
+            err(&[
+                Part::T("Not a valid public key, so its mode was left unchanged: "),
+                Part::P(path),
+            ]);
+            err(&[Part::T(
+                "Fix: put the service's public key there as one line of lowercase hex, then run fstp-admin setup again.",
             )]);
         }
         Fail::NotRoot => err(&[Part::T("Run this as root, for example with sudo.")]),
