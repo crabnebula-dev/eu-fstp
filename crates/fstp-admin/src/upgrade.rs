@@ -313,6 +313,9 @@ pub enum Refusal {
     NeedsConfig,
     /// PostgreSQL and the backup child both need the configured backup executable.
     BackupTool(PathBuf),
+    /// The PostgreSQL service account, which runs the backup executable,
+    /// could not be resolved.
+    NoDatabaseAccount,
     /// Another upgrade or rollback runs.
     Busy,
     /// The tarball does not match its SHA-256.
@@ -431,6 +434,9 @@ fn report_refusal(r: &Refusal) {
                 ". Keep it in a root-owned directory that the postgres user can traverse, so PostgreSQL can archive WAL and upgrade can take a backup. Then retry.",
             ),
         ]),
+        Refusal::NoDatabaseAccount => err(&[Part::T(
+            "Cannot resolve the PostgreSQL service account. Check that the postgres user exists and that id can read its groups.",
+        )]),
         Refusal::NotRoot => err(&[Part::T("Run this as root, for example with sudo.")]),
         Refusal::NotSystemd => err(&[Part::T(
             "upgrade is for a host whose services run under systemd.",
@@ -1858,7 +1864,7 @@ pub fn upgrade_file(config: &Path, layout: &Layout, tarball: &Path, digest: Dige
             databases: true,
         };
         if req.backups && req.archiver.is_none() {
-            return Err(Refusal::BackupTool(layout.bin("fstp-backup")).into());
+            return Err(Refusal::NoDatabaseAccount.into());
         }
         let mut host = System {
             config: config.to_owned(),
