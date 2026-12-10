@@ -159,6 +159,13 @@ pub fn is_ready(ready: &Ready) -> bool {
     }
 }
 
+/// Whether a systemd `ActiveState` means the unit has stopped. A unit
+/// that is still activating, deactivating or reloading has not.
+#[must_use]
+pub fn stopped_state(state: &str) -> bool {
+    matches!(state, "inactive" | "failed")
+}
+
 /// The service manager of a host.
 #[derive(Clone, Debug)]
 pub struct Manager {
@@ -216,6 +223,20 @@ impl Manager {
         let mut c = Command::new(&self.systemctl);
         c.args(args);
         run_logged(&mut c, &self.log())
+    }
+
+    /// The `ActiveState` systemd reports for `unit`.
+    fn unit_state(&self, unit: &str) -> Result<String, RunFail> {
+        let out = Command::new(&self.systemctl)
+            .args(["show", "--property=ActiveState", "--value", unit])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .map_err(|_| RunFail::Spawn(self.systemctl.clone()))?;
+        if !out.status.success() {
+            return Err(RunFail::Exit(self.systemctl.clone(), out.status.code()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     }
 
     /// Whether systemd reports `unit` as not found. Only that answer
@@ -408,7 +429,8 @@ impl Manager {
                     _ if self.unit_absent(&unit)? => return Ok(()),
                     code => return Err(RunFail::Exit(self.systemctl.clone(), code)),
                 }
-                if self.running(s) {
+                // A unit systemd does not know reports inactive.
+                if !stopped_state(&self.unit_state(&unit)?) {
                     return Err(RunFail::StillActive(s.name.clone()));
                 }
                 Ok(())
@@ -571,8 +593,9 @@ mod tests {
     }
 
     /// A stand-in for systemctl that keeps one file per known unit under
-    /// `units/`, holding `active` or `inactive`. A unit named in
-    /// `stuck` fails its stop and stays active.
+    /// `units/`, holding its `ActiveState`. A unit named in `stuck` fails
+    /// its stop and stays active, one in `lag` stops into `deactivating`,
+    /// and one in `bus` cannot report its state.
     const FAKE_SYSTEMCTL: &str = r#"#!/bin/sh
 dir=$(dirname "$0")
 for unit; do :; done
@@ -581,19 +604,30 @@ case "$1" in
   stop)
     [ -f "$state" ] || { echo "Unit $unit not loaded." >&2; exit 5; }
     grep -qx "$unit" "$dir/stuck" 2>/dev/null && exit 1
-    echo inactive > "$state" ;;
+    if grep -qx "$unit" "$dir/lag" 2>/dev/null; then
+      echo deactivating > "$state"
+    else
+      echo inactive > "$state"
+    fi ;;
   is-active)
     [ -f "$state" ] && [ "$(cat "$state")" = active ] && exit 0
     exit 3 ;;
   show)
-    if [ -f "$state" ]; then echo loaded; else echo not-found; fi ;;
+    case "$2" in
+      --property=ActiveState)
+        grep -qx "$unit" "$dir/bus" 2>/dev/null && exit 1
+        if [ -f "$state" ]; then cat "$state"; else echo inactive; fi ;;
+      *) if [ -f "$state" ]; then echo loaded; else echo not-found; fi ;;
+    esac ;;
   *) exit 1 ;;
 esac
 "#;
 
     /// ADR-028 "Services": stopping a unit systemd does not know, or one
     /// that is inactive, succeeds, so setup can stop a service before its
-    /// first start. A failed stop of a running unit fails.
+    /// first start. A failed stop of a running unit fails, and so does a
+    /// stop after which systemd reports a running or transitional state
+    /// or cannot report one.
     #[test]
     fn adr028_stop_accepts_absent_and_inactive_units_and_fails_a_running_one() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -647,11 +681,25 @@ esac
             Err(RunFail::Exit(tool.clone(), Some(1)))
         );
         assert!(m.running(&service("fstp-stuck")));
+        // A stop that exits 0 while the unit is still deactivating.
+        set("fstp-slow.service", "active");
+        std::fs::write(dir.join("lag"), "fstp-slow.service\n").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            m.stop(&service("fstp-slow")),
+            Err(RunFail::StillActive("fstp-slow".into()))
+        );
+        // A stop that exits 0, then a state query that fails.
+        set("fstp-mute.service", "active");
+        std::fs::write(dir.join("bus"), "fstp-mute.service\n").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            m.stop(&service("fstp-mute")),
+            Err(RunFail::Exit(tool.clone(), Some(1)))
+        );
         // A stop that reports success while the unit still runs.
         let liar = dir.join("liar");
         std::fs::write(
             &liar,
-            "#!/bin/sh\ncase \"$1\" in stop) exit 0 ;; is-active) exit 0 ;; esac\nexit 1\n",
+            "#!/bin/sh\ncase \"$1\" in stop) exit 0 ;; show) echo active ;; esac\n",
         )
         .unwrap_or_else(|e| panic!("{e}"));
         std::fs::set_permissions(&liar, std::fs::Permissions::from_mode(0o755))

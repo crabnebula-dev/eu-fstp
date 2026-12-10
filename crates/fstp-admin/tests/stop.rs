@@ -16,7 +16,7 @@ fn adr028_stop_reports_unit_failures_to_the_upgrade_parent() {
     let tool = dir.join("systemctl");
     fs::write(
         &tool,
-        "#!/bin/sh\necho \"$*\"\n[ \"$1\" = is-active ] && exit 3\nexit \"$UNIT_EXIT\"\n",
+        "#!/bin/sh\n[ \"$1\" = show ] && { echo inactive; exit 0; }\necho \"$*\"\n[ \"$1\" = is-active ] && exit 3\nexit \"$UNIT_EXIT\"\n",
     )
     .unwrap();
     fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
