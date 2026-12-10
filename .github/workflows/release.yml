@@ -232,7 +232,9 @@ jobs:
 
           On an existing database host, upgrade takes a backup when configured. It stops the services before switching releases.
 
-          If setup fails or a previously healthy host fails its health check, upgrade tries to return to the previous release. A database host stays on the new release if it adds migration files. A second custodian has no database.
+          After failed setup or loss of health, upgrade attempts recovery when a different previous release is installed. On a database host it also requires that the candidate adds no migration files. A second custodian has no database.
+
+          An installed fstp-admin may predate the checks of this release. To have this release drive the upgrade, use the install.sh command below, which also upgrades.
 
           ## First install
 

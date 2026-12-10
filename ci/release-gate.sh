@@ -14,7 +14,7 @@ if [[ ! $version =~ ^v[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(-[0-9A-Za-z]+(\.[0-9A-Z
   exit 1
 fi
 git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
-  echo "Tag a commit on main." >&2
+  echo "Tag a commit on the integration branch." >&2
   exit 1
 }
 

@@ -5,11 +5,12 @@ host, then run `fstp-admin` to install it.
 
 ## How a release is made
 
-1. Run the `ci` workflow on the commit from `main` with the `full` input checked. Wait for it to pass.
+1. Run full CI for the release commit and wait for success. Full CI is
+   the `ci` workflow with the `full` input checked.
 2. A maintainer tags that commit, for example `v0.2.0-pilot.3`, and pushes
    the tag.
-3. The `release` workflow (`.github/workflows/release.yml`) checks that
-   the tagged commit is on `main` and passed full CI. It then builds the
+3. The `release` workflow (`.github/workflows/release.yml`) starts. The
+   workflow checks integration-branch ancestry and full CI. It then builds the
    tarball `fstp-<version>-x86_64-linux.tar.gz`, the CycloneDX SBOM and
    `SHA256SUMS` in a job with a read-only token. A second job, which
    builds nothing, checks those files against `SHA256SUMS` and publishes
@@ -47,6 +48,12 @@ link. Then it:
 4. runs the new release's `fstp-admin setup`, which applies new
    migrations and starts everything;
 5. runs `fstp-admin status`, and starts the timers again.
+
+After the stop, `fstp-admin` asks systemd itself that every service is
+inactive before it records the restore point and switches. An installed
+`fstp-admin` from before that check may report a failed stop as done, so
+upgrade from one with the new release's own `fstp-admin`. `install.sh`
+and the steps by hand under "Install on a host" do that.
 
 `fstp-admin status` shows the live release.
 
