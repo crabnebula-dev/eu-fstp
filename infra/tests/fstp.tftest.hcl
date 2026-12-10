@@ -3,8 +3,7 @@
 # with `tofu test`.
 
 mock_provider "hcloud" {
-  # Each admin key gets its own public key through override_data below,
-  # so a swapped or missing key fails the account test.
+  # Distinct public keys make swaps in the rendered accounts visible.
   mock_data "hcloud_ssh_key" {
     defaults = {
       public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIUnusedDefaultKey"
@@ -100,6 +99,11 @@ run "admins_get_accounts_on_both_servers" {
     ])
     error_message = "Both servers must create exactly the admin accounts, each with its own key, sudo and a locked password."
   }
+  assert {
+    condition = (data.hcloud_ssh_key.admin["admin_a"].name == "test-key-a"
+    && data.hcloud_ssh_key.admin["admin_b"].name == "test-key-b")
+    error_message = "Each admin must look up their own Hetzner key by name."
+  }
 }
 
 # Under ssh.socket activation ssh.service can be inactive during first
@@ -119,7 +123,14 @@ run "reload_active_ssh_in_both_templates" {
   }
   assert {
     condition = alltrue([for s in [hcloud_server.main, hcloud_server.custodian] :
-      !contains(yamldecode(s.user_data).runcmd, "systemctl reload ssh")
+      !anytrue(flatten([for e in yamldecode(s.user_data).runcmd :
+        # A shell entry is checked line by line, outside shell comments.
+        # A list entry is one command with its arguments.
+        try(
+          [for l in split("\n", e) : can(regex("^[^#]*\\bsystemctl\\s+reload\\s+sshd?(\\.service)?\\b", l))],
+          [can(regex("^[^#]*\\bsystemctl\\s+reload\\s+sshd?(\\.service)?\\b", join(" ", e)))],
+        )
+      ]))
     ])
     error_message = "runcmd must not run a plain systemctl reload ssh."
   }
