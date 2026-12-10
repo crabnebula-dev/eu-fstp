@@ -17,10 +17,11 @@ permissions:
   contents: read
 
 concurrency:
-  # Runs on main and manual runs share one queue, so one OpenTofu run at a
-  # time reaches the account. Pull requests only check, each in its own
-  # group, so they never replace a queued run on main.
-  group: ${{ github.event_name == 'pull_request' && format('infra-pr-{0}', github.ref) || 'infra-pilot' }}
+  # Deployment runs (a push or a manual run on the deployment branch) share
+  # one queue, so one OpenTofu run at a time reaches the account. Pull
+  # requests and manual runs on other refs only check, each in its own
+  # group, so they never replace a queued deployment.
+  group: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'infra-pilot' || format('infra-check-{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: false
 
 env:
