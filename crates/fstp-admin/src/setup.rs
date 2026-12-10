@@ -840,32 +840,10 @@ pub fn credentials(
         if needs_issue(&layout.pg_dir(cl).join("super.pem")) && layout.pg_dir(cl).is_dir() {
             crate::pg::issue_super(layout, cl, ca).map_err(|e| Fail::Step(step, e.into()))?;
         }
-        let tls = layout.pg_data(cl).join("tls");
-        if tls.is_dir()
-            && let Some(i) = issue_to(
-                ca,
-                &tls,
-                "server.pem",
-                "server.key",
-                &Leaf {
-                    cn: "127.0.0.1",
-                    ou: Some(cl.kind()),
-                    kind: CertKind::Server,
-                    dns: &["localhost"],
-                    ips: &LOOPBACK,
-                },
-                step,
-            )?
-        {
-            state
-                .set(
-                    &format!("server-spki.{}", cl.name()),
-                    &crate::pki::hex(&i.spki_sha256),
-                )
-                .map_err(io(step))?;
-        }
-        // Every run, so a pair an earlier renewal left to root is repaired.
-        crate::pg::own_server_tls(layout, cl).map_err(|e| Fail::Step(step, e.into()))?;
+        let log = Manager::new(layout).log();
+        server_tls(layout, state, cl, ca, step, |cmd| {
+            crate::svc::run_ok(cmd, &log)
+        })?;
     }
     if layout.cfg.services == Services::Systemd {
         for (dir, user) in [
@@ -878,6 +856,56 @@ pub fn credentials(
         }
     }
     facts(layout, state, cell)
+}
+
+/// Issues cluster `c`'s server pair when due, then gives it back to the
+/// database user through `run`. The new digest stays pending until that
+/// repair succeeds, and only then becomes `server-spki.<cluster>`. A
+/// renewal that fails at the repair still sees the digest change when it
+/// runs again, so it restarts the database.
+///
+/// # Errors
+///
+/// [`Fail::Step`] of `step` for the issue, the repair or the state.
+pub(crate) fn server_tls(
+    layout: &Layout,
+    state: &mut State,
+    c: Cluster,
+    ca: &Ca,
+    step: &'static str,
+    run: impl FnOnce(&mut std::process::Command) -> Result<(), crate::svc::RunFail>,
+) -> Result<(), Fail> {
+    let pending = format!("server-spki-pending.{}", c.name());
+    let tls = layout.pg_data(c).join("tls");
+    if tls.is_dir()
+        && let Some(i) = issue_to(
+            ca,
+            &tls,
+            "server.pem",
+            "server.key",
+            &Leaf {
+                cn: "127.0.0.1",
+                ou: Some(c.kind()),
+                kind: CertKind::Server,
+                dns: &["localhost"],
+                ips: &LOOPBACK,
+            },
+            step,
+        )?
+    {
+        state
+            .set(&pending, &crate::pki::hex(&i.spki_sha256))
+            .map_err(io(step))?;
+    }
+    // Every run, so a pair an earlier renewal left to root is repaired.
+    crate::pg::own_server_tls_with(layout, c, run).map_err(|e| Fail::Step(step, e.into()))?;
+    if let Some(digest) = state.get(&pending).map(str::to_owned) {
+        state
+            .set(&format!("server-spki.{}", c.name()), &digest)
+            .map_err(io(step))?;
+        state.remove(&pending).map_err(io(step))?;
+    }
+    Ok(())
 }
 
 /// Reads the published public key `name` of `kind` in `public` for the
@@ -1887,6 +1915,59 @@ mod tests {
             assert_eq!(std::fs::read(&path).unwrap(), bytes, "{name}");
             std::fs::remove_dir_all(&root).unwrap();
         }
+    }
+
+    /// ADR-028: a renewal whose ownership repair fails keeps the old
+    /// server digest active. The retry repairs the pair, makes the new
+    /// digest active and restarts both database clusters.
+    #[test]
+    fn adr028_renew_retry_after_a_failed_repair_restarts_the_databases() {
+        let root = scratch("renew-retry");
+        let layout = layout_in(&root, "systemd");
+        let tls = layout.pg_data(Cluster::App).join("tls");
+        std::fs::create_dir_all(&tls).unwrap();
+        std::fs::create_dir_all(layout.admin_dir()).unwrap();
+        let ca = Ca::open_or_create(&root.join("ca"), "app-db").unwrap();
+        let state_file = layout.admin_dir().join("state");
+        let old = "ab".repeat(32);
+        let mut state = State::load(&state_file).unwrap();
+        state.set("server-spki.app", &old).unwrap();
+
+        let r = server_tls(&layout, &mut state, Cluster::App, &ca, "renew", |_| {
+            Err(crate::svc::RunFail::Exit("chown".into(), Some(1)))
+        });
+        assert!(matches!(r, Err(Fail::Step("renew", _))), "{r:?}");
+        assert!(tls.join("server.pem").is_file());
+        assert_eq!(state.get("server-spki.app"), Some(old.as_str()));
+
+        let mut state = State::load(&state_file).unwrap();
+        let before = state.get("server-spki.app").map(str::to_owned);
+        assert_eq!(before.as_deref(), Some(old.as_str()));
+        let new = state.get("server-spki-pending.app").unwrap().to_owned();
+        let ran = std::cell::RefCell::new(Vec::new());
+        server_tls(&layout, &mut state, Cluster::App, &ca, "renew", |cmd| {
+            ran.borrow_mut().push(cmd.get_program().to_owned());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(ran.into_inner(), [std::ffi::OsString::from("chown")]);
+        let after = state.get("server-spki.app").map(str::to_owned);
+        assert_eq!(after.as_deref(), Some(new.as_str()));
+        assert_ne!(after, before);
+        assert_eq!(state.get("server-spki-pending.app"), None);
+
+        let restarts: Vec<String> = crate::ops::renew_restarts(&layout, false, after != before)
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        for c in Cluster::ALL {
+            assert!(
+                restarts.contains(&crate::pg::service(&layout, c).name),
+                "{restarts:?}"
+            );
+        }
+        assert!(crate::ops::renew_restarts(&layout, false, false).is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// A layout under `root` whose state holds both server digests, so

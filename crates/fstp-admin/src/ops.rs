@@ -1249,22 +1249,14 @@ pub fn renew(layout: &Layout) -> Result<(), Fail> {
             "  done     custodian certificates renewed and key custody restarted",
         )]);
     }
-    if before == sidecars(layout) && spki_before == spki_after {
+    let services = renew_restarts(
+        layout,
+        before != sidecars(layout),
+        spki_before != spki_after,
+    );
+    if services.is_empty() {
         out(&[Part::T("  skipped  certificates (none near its end)")]);
     } else {
-        let mut services = Vec::new();
-        if spki_before != spki_after {
-            services.extend(Cluster::ALL.iter().map(|c| crate::pg::service(layout, *c)));
-        }
-        services.extend([
-            stack::witness(layout),
-            stack::vault(layout),
-            stack::cell(layout),
-        ]);
-        if crate::route::ROUTE_FEED {
-            services.push(stack::control(layout));
-        }
-        services.push(stack::edge(layout));
         for s in services.iter().rev() {
             m.stop(s).map_err(|e| Fail::Step("renew", e.into()))?;
         }
@@ -1286,6 +1278,33 @@ pub fn renew(layout: &Layout) -> Result<(), Fail> {
         )]);
     }
     Ok(())
+}
+
+/// The services `renew` restarts, in start order: none when neither the
+/// service certificates nor a database server digest changed. A changed
+/// digest adds both database clusters.
+pub(crate) fn renew_restarts(
+    layout: &Layout,
+    certs_changed: bool,
+    spki_changed: bool,
+) -> Vec<crate::svc::Service> {
+    if !certs_changed && !spki_changed {
+        return Vec::new();
+    }
+    let mut services = Vec::new();
+    if spki_changed {
+        services.extend(Cluster::ALL.iter().map(|c| crate::pg::service(layout, *c)));
+    }
+    services.extend([
+        stack::witness(layout),
+        stack::vault(layout),
+        stack::cell(layout),
+    ]);
+    if crate::route::ROUTE_FEED {
+        services.push(stack::control(layout));
+    }
+    services.push(stack::edge(layout));
+    services
 }
 
 /// `fstp-admin start`: every service in order.
