@@ -30,7 +30,7 @@ env:
   TOFU_VERSION: "1.13.11"
   # The linux_amd64.tar.gz line of the release's tofu_<version>_SHA256SUMS.
   TOFU_SHA256: "a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44"
-  # plan-guard.sh refuses creates and updates unless this is true.
+  # plan-guard.sh refuses any plan with changes unless this is true.
   ALLOW_CHANGES: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_changes) || vars.INFRA_ALLOW_CHANGES == 'true' }}
 
 defaults:
@@ -145,6 +145,8 @@ jobs:
         id: plan
         run: |
           set -euo pipefail
+          # The saved plan and its text never outlive the step, refused or not.
+          trap 'rm -f "$RUNNER_TEMP/plan" "$RUNNER_TEMP/plan.txt"' EXIT
           tofu init -lockfile=readonly -backend-config=envs/pilot.s3.tfbackend
           rc=0
           tofu plan -var-file=envs/pilot.tfvars -lock-timeout=5m -detailed-exitcode -out "$RUNNER_TEMP/plan" || rc=$?
@@ -157,16 +159,16 @@ jobs:
           {
             echo "### OpenTofu plan"
             echo
-            echo "Digest \`$digest\`. Changes: $([ "$rc" = 2 ] && echo yes || echo none). Applies enabled: $ALLOW_CHANGES."
+            echo "Digest \`$digest\`. Changes: $([ "$rc" = 2 ] && echo yes || echo none). Changes enabled: $ALLOW_CHANGES."
             echo
             echo '```'
             cat "$RUNNER_TEMP/plan.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           # The summary above shows the plan even when the guard refuses it.
-          tofu show -json "$RUNNER_TEMP/plan" > "$RUNNER_TEMP/plan.json"
-          ci/plan-guard.sh "$RUNNER_TEMP/plan.json"
-          rm -f "$RUNNER_TEMP/plan" "$RUNNER_TEMP/plan.json"
+          # With changes disabled the guard refuses every plan with changes,
+          # so apply never starts. The JSON goes through a pipe only.
+          tofu show -json "$RUNNER_TEMP/plan" | ci/plan-guard.sh "$rc"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "changes=$([ "$rc" = 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
@@ -219,10 +221,15 @@ jobs:
       - name: apply the approved plan
         run: |
           set -euo pipefail
+          trap 'rm -f "$RUNNER_TEMP/plan" "$RUNNER_TEMP/plan.txt"' EXIT
           tofu init -lockfile=readonly -backend-config=envs/pilot.s3.tfbackend
-          tofu plan -var-file=envs/pilot.tfvars -lock-timeout=5m -out "$RUNNER_TEMP/plan"
-          tofu show -json "$RUNNER_TEMP/plan" > "$RUNNER_TEMP/plan.json"
-          ci/plan-guard.sh "$RUNNER_TEMP/plan.json"
+          rc=0
+          tofu plan -var-file=envs/pilot.tfvars -lock-timeout=5m -detailed-exitcode -out "$RUNNER_TEMP/plan" || rc=$?
+          case "$rc" in
+            0 | 2) ;;
+            *) exit "$rc" ;;
+          esac
+          tofu show -json "$RUNNER_TEMP/plan" | ci/plan-guard.sh "$rc"
           tofu show -no-color "$RUNNER_TEMP/plan" > "$RUNNER_TEMP/plan.txt"
           digest="$(sha256sum "$RUNNER_TEMP/plan.txt" | cut -d' ' -f1)"
           if [ "$digest" != "$APPROVED_DIGEST" ]; then
@@ -231,5 +238,4 @@ jobs:
             exit 1
           fi
           tofu apply -lock-timeout=5m "$RUNNER_TEMP/plan"
-          rm -f "$RUNNER_TEMP/plan"
           tofu plan -var-file=envs/pilot.tfvars -lock-timeout=5m -detailed-exitcode
