@@ -1264,25 +1264,118 @@ fn marker(places: &Places) -> PathBuf {
     places.root.join("upgrade-from")
 }
 
-/// Writes (`Some`) or removes (`None`) the marker.
-fn mark(places: &Places, from: Option<&Version>) -> Result<(), UpgradeFail> {
-    match from {
-        Some(v) => crate::state::write_atomic(&marker(places), v.as_str().as_bytes(), 0o644)
-            .map_err(|_| UpgradeFail::Io("the upgrade marker")),
-        None => match fs::remove_file(marker(places)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                Err(UpgradeFail::Io("the upgrade marker"))
+/// What an unfinished upgrade recorded in its marker, so a rerun starts
+/// from the host as it was before the first run changed it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Progress {
+    /// The release it started from, or none.
+    from: Option<Version>,
+    /// The release it went to.
+    to: Option<Version>,
+    /// The status of the host before anything changed, once surveyed.
+    /// `Some(None)` is a status that did not run or died.
+    health: Option<Option<i32>>,
+    /// Whether the configured backup completed.
+    backup: bool,
+    /// When the services stopped.
+    restore_point: Option<String>,
+}
+
+impl Progress {
+    fn encode(&self) -> String {
+        let mut t = format!(
+            "from={}\n",
+            self.from.as_ref().map_or("none", Version::as_str)
+        );
+        if let Some(to) = &self.to {
+            t.push_str(&format!("to={}\n", to.as_str()));
+        }
+        if let Some(h) = self.health {
+            t.push_str(&format!("health={}\n", code_word(h)));
+        }
+        if self.backup {
+            t.push_str("backup=done\n");
+        }
+        if let Some(rp) = &self.restore_point {
+            t.push_str(&format!("restore-point={rp}\n"));
+        }
+        t
+    }
+
+    /// Reads a marker. One written before the marker held progress is a
+    /// bare version: the release the upgrade started from.
+    fn decode(text: &str) -> Option<Progress> {
+        if !text.contains('=') {
+            return Some(Progress {
+                from: Some(Version::parse(text.trim())?),
+                ..Progress::default()
+            });
+        }
+        let mut p = Progress::default();
+        let mut from = false;
+        for line in text.lines() {
+            let (key, value) = line.split_once('=')?;
+            match key {
+                "from" if value == "none" => from = true,
+                "from" => {
+                    p.from = Some(Version::parse(value)?);
+                    from = true;
+                }
+                "to" => p.to = Some(Version::parse(value)?),
+                "health" if value == "none" => p.health = Some(None),
+                "health" => p.health = Some(Some(value.parse().ok()?)),
+                "backup" if value == "done" => p.backup = true,
+                "restore-point" => {
+                    crate::pitr::parse_time(value)?;
+                    p.restore_point = Some(value.to_owned());
+                }
+                _ => return None,
             }
-            _ => Ok(()),
-        },
+        }
+        from.then_some(p)
     }
 }
 
-/// The release an unfinished upgrade started from, when it is still
-/// installed.
-fn interrupted(places: &Places) -> Option<Version> {
-    let v = Version::parse(read_small(&marker(places))?.trim())?;
-    places.release(&v).is_dir().then_some(v)
+/// Writes the marker.
+fn mark(places: &Places, p: &Progress) -> Result<(), UpgradeFail> {
+    crate::state::write_atomic(&marker(places), p.encode().as_bytes(), 0o644)
+        .map_err(|_| UpgradeFail::Io("the upgrade marker"))
+}
+
+/// The restore point of the upgrade under way: the one its marker holds,
+/// or `now`, which then goes into the marker. Its write is best effort:
+/// the services are stopped, and the upgrade log keeps the time too.
+fn stopped_at(places: &Places, now: u64) -> String {
+    let Some(mut p) = read_small(&marker(places)).and_then(|t| Progress::decode(&t)) else {
+        return crate::pitr::format_time(now);
+    };
+    if let Some(rp) = &p.restore_point {
+        return rp.clone();
+    }
+    let rp = crate::pitr::format_time(now);
+    p.restore_point = Some(rp.clone());
+    let _ = mark(places, &p);
+    rp
+}
+
+/// Removes the marker.
+fn unmark(places: &Places) -> Result<(), UpgradeFail> {
+    match fs::remove_file(marker(places)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(UpgradeFail::Io("the upgrade marker"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// What an unfinished upgrade recorded, when the release it started
+/// from is still installed.
+fn interrupted(places: &Places) -> Option<Progress> {
+    let p = Progress::decode(&read_small(&marker(places))?)?;
+    match &p.from {
+        Some(v) if !places.release(v).is_dir() => None,
+        _ => Some(p),
+    }
 }
 
 /// Removes the unpack directories and tarball copies of upgrades that
@@ -1452,18 +1545,19 @@ pub fn upgrade(
     let _lock = lock(places)?;
     let v = stage(places, &req.tarball, req.sha256)?;
 
-    // A killed upgrade left the release it started from in the marker.
-    let prev = match (interrupted(places), live(places)) {
-        (Some(from), _) => {
+    // A killed upgrade left in its marker the release it started from,
+    // and how far it got.
+    let resumed = interrupted(places);
+    let prev = match &resumed {
+        Some(r) => {
             out(&[
                 Part::T("  an earlier upgrade from "),
-                Part::Name(from.as_str()),
+                Part::Name(r.from.as_ref().map_or("none", Version::as_str)),
                 Part::T(" did not finish; going back still leads there"),
             ]);
-            Some(from)
+            r.from.clone()
         }
-        (None, Some(p)) => Some(p),
-        (None, None) => None,
+        None => live(places),
     };
     preflight(places, &v)?;
     if let Some(p) = &prev {
@@ -1486,9 +1580,14 @@ pub fn upgrade(
     } else {
         None
     };
-    let before = admin
-        .as_ref()
-        .and_then(|bin| host.admin(bin, &["status"], true));
+    // The earlier run surveyed the host before it changed anything; the
+    // host now may be stopped or on another release.
+    let before = match resumed.as_ref().and_then(|r| r.health) {
+        Some(h) => h,
+        None => admin
+            .as_ref()
+            .and_then(|bin| host.admin(bin, &["status"], true)),
+    };
     out(&[
         Part::T("  live release "),
         Part::Name(prev.as_ref().map_or("none", Version::as_str)),
@@ -1498,7 +1597,12 @@ pub fn upgrade(
             ", not healthy before the upgrade"
         }),
     ]);
-    if let Some(bin) = admin.as_ref().filter(|_| req.backups) {
+    let backed_up = resumed.as_ref().is_some_and(|r| r.backup);
+    if req.backups && backed_up {
+        out(&[Part::T(
+            "  the earlier upgrade's backup completed: not taking another",
+        )]);
+    } else if let Some(bin) = admin.as_ref().filter(|_| req.backups) {
         out(&[Part::T("  taking a backup first")]);
         match host.admin(bin, &["backup"], false) {
             Some(0) => {}
@@ -1514,9 +1618,14 @@ pub fn upgrade(
         )]);
     }
     // The timers run the linked fstp-admin, which is about to move.
-    if let Some(p) = &prev {
-        mark(places, Some(p))?;
-    }
+    let progress = Progress {
+        from: prev.clone(),
+        to: Some(v.clone()),
+        health: Some(before),
+        backup: backed_up || (req.backups && admin.is_some()),
+        restore_point: resumed.and_then(|r| r.restore_point),
+    };
+    mark(places, &progress)?;
     host.timers(false);
     let r = switch_over(
         places,
@@ -1527,7 +1636,7 @@ pub fn upgrade(
         req.databases,
         admin.as_deref(),
     );
-    let _ = mark(places, None);
+    let _ = unmark(places);
     host.timers(true);
     r?;
     let mut keep = vec![&v];
@@ -1582,8 +1691,9 @@ fn switch_over(
     if let Some(bin) = stop_admin {
         stop(bin, host)?;
     }
-    // The services are stopped, so nothing writes after this time.
-    let restore_point = crate::pitr::format_time(host.now());
+    // The services are stopped, so nothing writes after this time. A
+    // rerun keeps the time of the first stop.
+    let restore_point = stopped_at(places, host.now());
     let migrates = databases && adds_migrations(places, prev, v);
     log(
         places,
@@ -1702,7 +1812,7 @@ pub fn rollback(places: &Places, host: &mut dyn Host, v: &Version) -> Result<(),
     host.timers(true);
     let setup = setup?;
     // The admin chose this release, so a killed upgrade's marker is void.
-    let _ = mark(places, None);
+    let _ = unmark(places);
     log(
         places,
         host.now(),
@@ -3035,8 +3145,9 @@ mod tests {
         upgrade(&p, &mut FakeHost::new(&p), &req(tb1, d1, false)).unwrap();
         let (tb2, d2) = release_tarball(&s, "v0.2.0", "two");
         upgrade(&p, &mut FakeHost::new(&p), &req(tb2.clone(), d2, false)).unwrap();
-        // As if the run from v0.1.0 was killed after the switch.
-        mark(&p, Some(&v("v0.1.0"))).unwrap();
+        // As if the run from v0.1.0 was killed after the switch, by a
+        // release whose marker held the version only.
+        fs::write(marker(&p), "v0.1.0\n").unwrap();
         let mut host = FakeHost::new(&p).on("setup", &[Some(1)]);
         let r = upgrade(&p, &mut host, &req(tb2, d2, false));
         assert!(
@@ -3045,6 +3156,127 @@ mod tests {
         );
         assert_eq!(live(&p), Some(v("v0.1.0")));
         assert!(!marker(&p).exists());
+    }
+
+    /// The marker an upgrade from v0.0.9 to v0.1.0 leaves when it is
+    /// killed after the stop: the host was healthy and backed up.
+    fn killed_after_stop(p: &Places) -> Progress {
+        let progress = Progress {
+            from: Some(v("v0.0.9")),
+            to: Some(v("v0.1.0")),
+            health: Some(Some(0)),
+            backup: true,
+            restore_point: Some("2026-12-01T10:00:00Z".to_owned()),
+        };
+        mark(p, &progress).unwrap();
+        progress
+    }
+
+    /// ADR-028 "Order": a rerun after a run killed once the services
+    /// stopped keeps that run's health, backup and restore point. The
+    /// stopped host now fails its status and could not be backed up, and
+    /// a failed health check after setup still goes back.
+    #[test]
+    fn adr028_a_rerun_after_the_stop_keeps_the_first_survey() {
+        let s = Scratch::new("resume-stop");
+        let p = on_v009(&s);
+        killed_after_stop(&p);
+        let (tb, d) = release_tarball(&s, "v0.1.0", "new");
+        let mut host = FakeHost::new(&p)
+            .on("status", &[Some(1), Some(0)])
+            .on("backup", &[Some(1)]);
+        let r = upgrade(&p, &mut host, &req(tb, d, true));
+        assert!(
+            matches!(&r, Err(UpgradeFail::RolledBack { to, restore_point, .. })
+                if *to == v("v0.0.9") && restore_point == "2026-12-01T10:00:00Z"),
+            "{r:?}"
+        );
+        assert_eq!(
+            host.words(),
+            [
+                "timers-off@v0.0.9",
+                "stop@v0.0.9",
+                "setup@v0.1.0",
+                "status@v0.1.0",
+                "stop-units@v0.1.0",
+                "setup@v0.0.9",
+                "status@v0.0.9",
+                "timers-on@v0.0.9"
+            ]
+        );
+        let log = fs::read_to_string(&p.log).unwrap();
+        assert!(
+            log.contains("upgrade-start v0.1.0 from=v0.0.9 restore-point=2026-12-01T10:00:00Z"),
+            "{log}"
+        );
+        assert!(!marker(&p).exists());
+    }
+
+    /// ADR-028 "Order": a rerun after a run killed once it switched goes
+    /// back to the release the first run started from, with the first
+    /// restore point, when setup passes but the host lost its health.
+    #[test]
+    fn adr028_a_rerun_after_the_switch_goes_back_to_the_start() {
+        let s = Scratch::new("resume-switch");
+        let p = on_v009(&s);
+        let (tb, d) = release_tarball(&s, "v0.1.0", "new");
+        // The first run got as far as the switch.
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb.clone(), d, false)).unwrap();
+        assert_eq!(live(&p), Some(v("v0.1.0")));
+        killed_after_stop(&p);
+        let mut host = FakeHost::new(&p).on("status", &[Some(1)]);
+        let r = upgrade(&p, &mut host, &req(tb, d, false));
+        assert!(
+            matches!(&r, Err(UpgradeFail::RolledBack { to, restore_point, setup: Some(0), .. })
+                if *to == v("v0.0.9") && restore_point == "2026-12-01T10:00:00Z"),
+            "{r:?}"
+        );
+        assert_eq!(live(&p), Some(v("v0.0.9")));
+        assert!(!host.words().iter().any(|w| w.starts_with("backup")));
+    }
+
+    /// ADR-028 "Order": the marker records the survey and the backup
+    /// before the timers pause, and the restore point once the services
+    /// stop; an unreadable marker counts as none.
+    #[test]
+    fn adr028_the_marker_round_trips_and_refuses_what_it_does_not_know() {
+        let s = Scratch::new("marker");
+        let p = on_v009(&s);
+        let progress = killed_after_stop(&p);
+        assert_eq!(interrupted(&p), Some(progress.clone()));
+        let none = Progress {
+            from: None,
+            to: Some(v("v0.1.0")),
+            health: Some(None),
+            ..Progress::default()
+        };
+        assert_eq!(Progress::decode(&none.encode()), Some(none));
+        for bad in [
+            "",
+            "to=v0.1.0\n",
+            "from=v0.0.9\nhealth=bad\n",
+            "from=v0.0.9\nrestore-point=yesterday\n",
+            "from=v0.0.9\nother=1\n",
+        ] {
+            assert_eq!(Progress::decode(bad), None, "{bad:?}");
+        }
+        // A marker naming a release no longer installed counts as none.
+        fs::write(marker(&p), "from=v0.0.1\n").unwrap();
+        assert_eq!(interrupted(&p), None);
+        // A fresh run records its restore point at the stop.
+        fs::write(marker(&p), "from=v0.0.9\n").unwrap();
+        assert_eq!(
+            stopped_at(&p, 1_796_239_265),
+            crate::pitr::format_time(1_796_239_265)
+        );
+        assert_eq!(
+            interrupted(&p).and_then(|r| r.restore_point),
+            Some(crate::pitr::format_time(1_796_239_265))
+        );
+        assert_eq!(
+            stopped_at(&p, 1_796_239_999),
+            crate::pitr::format_time(1_796_239_265)
+        );
     }
 
     #[test]

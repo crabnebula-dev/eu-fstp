@@ -73,9 +73,16 @@ time. If switching back fails too, it says the services may be stopped
 and names the `fstp-admin rollback` to run.
 
 An upgrade that is killed half way, for example by a power cut, leaves
-`/opt/fstp/upgrade-from`. Run the same `fstp-admin upgrade` again: it
-still switches back to the release it started from if setup fails, and
-it clears what the killed run left.
+`/opt/fstp/upgrade-from`. It records the previous release, the target,
+the health before the upgrade and whether the backup completed. Once the
+services stop, it also records the restore point.
+
+After an interrupted upgrade, inspect the current release, service
+status and `upgrades.log` before restarting. Then run the same
+`fstp-admin upgrade` again. It reuses the recorded health, backup and
+restore point, and takes no second backup. It clears what the killed
+run left. A marker left by an older release records the previous
+release only, so the rerun surveys the host again.
 
 ## Other commands
 
