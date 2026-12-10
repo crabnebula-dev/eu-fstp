@@ -21,10 +21,9 @@ packages:
 
 write_files:
   # Security updates can restart the services that use an updated
-  # library (needrestart). Start them at a fixed time instead of Ubuntu's
-  # random morning slot. The main server starts at 06:30, so the two hosts
-  # do not usually restart services at the same time. A long upgrade can
-  # still overlap.
+  # library (needrestart). Run them at a fixed time instead of Ubuntu's
+  # random morning slot. The upgrade timers are scheduled for 06:30 UTC on
+  # the main server and 06:45 UTC on the custodian. Upgrades can overlap.
   - path: /etc/systemd/system/apt-daily-upgrade.timer.d/10-fstp.conf
     owner: root:root
     permissions: "0644"
