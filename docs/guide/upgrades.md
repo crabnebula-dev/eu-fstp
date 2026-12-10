@@ -29,8 +29,13 @@ host, in an empty directory, they look like this:
 ```sh
 curl -fLO https://github.com/crabnebula-dev/eu-fstp/releases/download/v0.2.0-pilot.3/fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz
 curl -fLO https://github.com/crabnebula-dev/eu-fstp/releases/download/v0.2.0-pilot.3/SHA256SUMS
-sudo fstp-admin upgrade fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz --sums SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+tar -xzf fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz fstp-v0.2.0-pilot.3/bin/fstp-admin
+sudo ./fstp-v0.2.0-pilot.3/bin/fstp-admin upgrade fstp-v0.2.0-pilot.3-x86_64-linux.tar.gz --sums SHA256SUMS
 ```
+
+Use the admin from the release you are installing so it can verify
+shutdown before switching.
 
 `--sums` reads the line of `SHA256SUMS` that names the tarball, so keep
 the published file name. `--sha256 <hex>` takes the digest written out.
@@ -49,11 +54,12 @@ link. Then it:
    migrations and starts everything;
 5. runs `fstp-admin status`, and starts the timers again.
 
-After the stop, `fstp-admin` asks systemd itself that every service is
-inactive before it records the restore point and switches. An installed
-`fstp-admin` from before that check may report a failed stop as done, so
-upgrade from one with the new release's own `fstp-admin`. `install.sh`
-and the steps by hand under "Install on a host" do that.
+After the stop, the driver checks the long-running units it discovers
+and accepts inactive or failed units. If it cannot list or query them,
+it switches nothing. It then writes the restore point to `upgrades.log`
+and synchronizes it to disk. If that write fails, it stops before
+switching, with the services stopped: fix the disk, start them again
+with `sudo fstp-admin setup`, and retry.
 
 `fstp-admin status` shows the live release.
 
@@ -80,16 +86,24 @@ time. If switching back fails too, it says the services may be stopped
 and names the `fstp-admin rollback` to run.
 
 An upgrade that is killed half way, for example by a power cut, leaves
-`/opt/fstp/upgrade-from`. It records the previous release, the target,
-the health before the upgrade and whether the backup completed. Once the
-services stop, it also records the restore point.
+`/opt/fstp/upgrade-from`, which names the release it started from. While
+that marker remains, `fstp-admin upgrade` refuses with a non-zero status
+and changes nothing. Recover by hand:
 
-After an interrupted upgrade, inspect the current release, service
-status and `upgrades.log` before restarting. Then run the same
-`fstp-admin upgrade` again. It reuses the recorded health, backup and
-restore point, and takes no second backup. It clears what the killed
-run left. A marker left by an older release records the previous
-release only, so the rerun surveys the host again.
+1. Check the live release with `fstp-admin releases` and the services
+   with `fstp-admin status`.
+2. In `upgrades.log`, read the lines after the last `upgrade-begin`. An
+   `upgrade-start` line there gives the restore point, the time the
+   services stopped. Without one, no setup ran.
+3. As needed, run `fstp-admin restore --to <that time>` and
+   `fstp-admin rollback <version>`.
+4. Remove the marker, then upgrade again:
+
+   ```sh
+   sudo rm /opt/fstp/upgrade-from
+   ```
+
+`fstp-admin rollback` leaves the marker in place.
 
 ## Other commands
 

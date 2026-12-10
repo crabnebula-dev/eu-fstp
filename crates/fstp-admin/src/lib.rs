@@ -170,8 +170,7 @@ fn upgrade_with(
 }
 
 /// `explicit` says that `--config` or `FSTP_ADMIN_CONFIG` named
-/// `config_path`. A missing file named that way is an error, never a sign
-/// of a new host.
+/// `config_path`. For upgrade, an explicit configuration path must exist.
 fn dispatch(
     config_path: &Path,
     explicit: bool,
