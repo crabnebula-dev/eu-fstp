@@ -39,7 +39,6 @@ defaults:
 jobs:
   check:
     name: fmt and validate
-    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -92,6 +91,7 @@ jobs:
 
   plan:
     name: plan
+    needs: check
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
