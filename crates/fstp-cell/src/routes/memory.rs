@@ -111,6 +111,9 @@ pub enum SeedError {
 pub struct MemoryBackend {
     mem: Mutex<Mem>,
     now: AtomicI64,
+    /// Microseconds the next `sessions_of` advances the clock by before
+    /// it touches the rows it reads. 0 for none.
+    touch_in_read: AtomicI64,
     /// The vault ticket key, drawn at start. `None` when no key could be
     /// drawn, and then the ticket routes answer 501.
     ticket: Option<Arc<Ed25519SigningKey>>,
@@ -136,6 +139,7 @@ impl MemoryBackend {
         MemoryBackend {
             mem: Mutex::new(Mem::default()),
             now: AtomicI64::new(DEFAULT_NOW_US),
+            touch_in_read: AtomicI64::new(0),
             ticket: Ed25519SigningKey::generate().ok().map(Arc::new),
             anon: Arc::default(),
         }
@@ -160,6 +164,13 @@ impl MemoryBackend {
     /// Sets the clock.
     pub fn set_now(&self, now: Timestamp) {
         self.now.store(now.micros(), Ordering::SeqCst);
+    }
+
+    /// Makes the next `sessions_of` advance the clock by `by_us` and
+    /// touch the rows it reads at the new time, as a concurrent request
+    /// does while a route reads an account's sessions.
+    pub fn touch_during_next_read(&self, by_us: i64) {
+        self.touch_in_read.store(by_us, Ordering::SeqCst);
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Mem) -> T) -> Result<T, BackendFault> {
@@ -342,11 +353,21 @@ impl Backend for MemoryBackend {
         &self,
         account: AccountId,
     ) -> impl Future<Output = Result<Vec<SessionRow>, BackendFault>> + Send {
+        let by = self.touch_in_read.swap(0, Ordering::SeqCst);
+        let touched = (by != 0).then(|| {
+            let at = self.now.fetch_add(by, Ordering::SeqCst).saturating_add(by);
+            Timestamp::from_micros(at)
+        });
         ready(self.with(|m| {
             m.sessions
-                .values()
+                .values_mut()
                 .filter(|s| s.account == account)
-                .cloned()
+                .map(|s| {
+                    if let Some(at) = touched {
+                        s.last_used = at;
+                    }
+                    s.clone()
+                })
                 .collect()
         }))
     }

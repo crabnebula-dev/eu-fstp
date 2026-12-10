@@ -1758,23 +1758,40 @@ fn session_rows(rows: &[SessionRow]) -> SessionRows {
     SessionRows::new(rows.iter().map(SessionRow::view).collect(), logins)
 }
 
+/// The rows `read` returns that are live sessions of `a` on `s`, by id.
+/// Samples the clock after the row read so changes observed during that
+/// read use the later sample (P-72). The HTTP session routes, recovery
+/// completion and the API core's session port all list through it.
+///
+/// # Errors
+///
+/// The error of `read`.
+pub(crate) async fn live_after<E>(
+    s: &CellState,
+    a: AccountId,
+    read: impl Future<Output = Result<Vec<SessionRow>, E>>,
+    clock: impl FnOnce() -> Timestamp,
+) -> Result<Vec<SessionRow>, E> {
+    let mut rows = read.await?;
+    let now = clock();
+    let holdings = holds(s, a, now);
+    rows.retain(|r| r.account == a && live(s, r, holdings, now));
+    rows.sort_by_key(|r| r.id);
+    Ok(rows)
+}
+
 /// The live sessions of the caller's account.
 async fn live_sessions<B: Backend>(
     ctx: &Ctx<B>,
     s: &CellState,
     caller: &Caller,
 ) -> Result<Vec<SessionRow>, Reply> {
-    let now = ctx.backend.now();
     let account = caller.view.account;
-    let holdings = holds(s, account, now);
-    let mut rows = ctx
-        .backend
-        .sessions_of(account)
-        .await
-        .map_err(unavailable)?;
-    rows.retain(|r| r.account == account && live(s, r, holdings, now));
-    rows.sort_by_key(|r| r.id);
-    Ok(rows)
+    live_after(s, account, ctx.backend.sessions_of(account), || {
+        ctx.backend.now()
+    })
+    .await
+    .map_err(unavailable)
 }
 
 /// `GET /auth/sessions` (Session, R-LG-04): the account's own live
@@ -2460,13 +2477,11 @@ async fn complete_recovery<B: Backend>(
         Err(f) => return unavailable(f),
     };
     let account = token.account;
-    let holdings = holds(&s, account, now);
-    let mut rows = match ctx.backend.sessions_of(account).await {
+    let read = ctx.backend.sessions_of(account);
+    let rows = match live_after(&s, account, read, || ctx.backend.now()).await {
         Ok(r) => r,
         Err(f) => return unavailable(f),
     };
-    rows.retain(|r| r.account == account && live(&s, r, holdings, now));
-    rows.sort_by_key(|r| r.id);
     let command_id = match random::<16>() {
         Ok(id) => id,
         Err(r) => return r,

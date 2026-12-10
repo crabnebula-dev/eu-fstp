@@ -39,7 +39,7 @@ use fstp_rt::Runtime;
 use super::session::POLICY;
 use super::{Inner, login_method, session_bytes, session_id};
 use crate::engine::VaultClient;
-use crate::routes::{Backend, SessionRow};
+use crate::routes::{Backend, BackendFault, SessionRow};
 
 fn session_rows(rows: &[SessionRow]) -> SessionRows {
     let logins = rows
@@ -61,31 +61,21 @@ async fn live_rows<R: Runtime, V>(
     s: &CellState,
     a: AccountId,
 ) -> Result<Vec<SessionRow>, PortError> {
-    let read = async {
-        inner
-            .backend
-            .sessions_of(a)
-            .await
-            .map_err(|_| PortError::Unavailable)
-    };
-    live_after(s, a, read, || inner.now()).await
+    port_rows(s, a, inner.backend.sessions_of(a), || inner.now()).await
 }
 
-/// The rows `read` returns that are live sessions of `a` on `s`, by id.
-/// The clock is read after the rows (P-72), so a touch by a concurrent
-/// request during the read is never ahead of it.
-async fn live_after(
+/// The live rows of `a` on `s` that the backend's `read` returns, as
+/// [`crate::routes::live_after`] lists them. A failed read is
+/// unavailable, never an empty list.
+async fn port_rows(
     s: &CellState,
     a: AccountId,
-    read: impl Future<Output = Result<Vec<SessionRow>, PortError>>,
+    read: impl Future<Output = Result<Vec<SessionRow>, BackendFault>>,
     clock: impl FnOnce() -> Timestamp,
 ) -> Result<Vec<SessionRow>, PortError> {
-    let mut rows = read.await?;
-    let now = clock();
-    let holdings = crate::routes::holds(s, a, now);
-    rows.retain(|r| r.account == a && crate::routes::live_session(s, r, holdings, now));
-    rows.sort_by_key(|r| r.id);
-    Ok(rows)
+    crate::routes::live_after(s, a, read, clock)
+        .await
+        .map_err(|_| PortError::Unavailable)
 }
 
 /// The sessions admin port.
@@ -231,7 +221,7 @@ mod live_rows_tests {
             clock.set(after);
             Ok(rows)
         };
-        let live = fstp_rt::future::block_on(live_after(&s, AccountId::from_raw(7), read, || {
+        let live = fstp_rt::future::block_on(port_rows(&s, AccountId::from_raw(7), read, || {
             Timestamp::from_micros(clock.get())
         }))?;
         Ok(live.iter().map(|r| r.id).collect())
@@ -261,14 +251,15 @@ mod live_rows_tests {
         assert_eq!(listed(vec![row(1, 7, T - 31 * MIN)], T), Ok(Vec::new()));
     }
 
-    /// R-LG-04: a failed read is unavailable, never an empty list.
+    /// R-LG-04: a backend read that fails is unavailable at the port,
+    /// never an empty list.
     #[test]
     fn rlg04_admin_list_reports_a_failed_read() {
         let s = CellState::genesis();
-        let r = fstp_rt::future::block_on(live_after(
+        let r = fstp_rt::future::block_on(port_rows(
             &s,
             AccountId::from_raw(7),
-            async { Err(PortError::Unavailable) },
+            async { Err(BackendFault::Unavailable) },
             || Timestamp::from_micros(T),
         ));
         assert_eq!(r.map(|v| v.len()), Err(PortError::Unavailable));
