@@ -55,6 +55,38 @@ fn fixture() -> (PathBuf, PathBuf) {
     (compiled, sources)
 }
 
+/// ADR-026 packages the shell, stylesheets and modules under web/auth.
+#[test]
+fn adr026_release_auth_directory_loads_only_packaged_assets() {
+    let (auth, sources) = fixture();
+    for name in ["shell.html", "auth.css"] {
+        std::fs::copy(sources.join(name), auth.join(name)).unwrap();
+    }
+    let pages = Pages::load(&auth, &auth).unwrap();
+    assert_eq!(pages.shell(), SHELL);
+    assert_eq!(pages.asset("auth.css").unwrap().content_type, CSS);
+    assert_eq!(
+        pages.asset("pages/login.js").unwrap().content_type,
+        JAVASCRIPT
+    );
+    assert!(pages.asset("shell.html").is_none());
+
+    for name in ["notes.txt", "pages/unexpected.css", ".hidden.js"] {
+        let path = auth.join(name);
+        std::fs::write(&path, b"").unwrap();
+        assert!(matches!(
+            Pages::load(&auth, &auth),
+            Err(PagesError::Name(_))
+        ));
+        std::fs::remove_file(path).unwrap();
+    }
+    std::os::unix::fs::symlink(sources.join("auth.css"), auth.join("link.css")).unwrap();
+    assert!(matches!(
+        Pages::load(&auth, &auth),
+        Err(PagesError::NotAFile(_))
+    ));
+}
+
 fn front(pages: Option<Pages>) -> Front<MemoryBackend, MemoryLog> {
     let cfg = FrontConfig {
         cell: CELL,
