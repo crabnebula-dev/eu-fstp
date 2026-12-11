@@ -8,7 +8,7 @@ Used where: the page behind the footer element "Privacy notice" on every interfa
 
 Drafting notes for Daniel (not part of the notice):
 
-- Section 1 names the controller through the per-tenant value `{{controller.*}}` (`README.md`, Q1, answered). For a funder tenant it names that tenant. For the two programmes CrabNebula Ltd coordinates itself, it names CrabNebula Ltd. Section 1 shows the rendered text for each case.
+- Section 1 names the controller through the per-tenant value `{{controller.*}}` (`README.md`, Q1, answered). For a funder tenant it names that tenant. For the two programmes CrabNebula Ltd. coordinates itself, it names CrabNebula Ltd. Section 1 shows the rendered text for each case.
 - Every legal basis, every right and every authority stays `TODO(legal)`. Nothing here cites an article.
 - Lines marked `[NOT BUILT: ...]` describe a rule of the specification that the code does not carry out yet. Remove the line or wait for the build before approval.
 - `{{controller.*}}` and `{{tenant.*}}` name values the tenant supplies. The platform has no such placeholder yet (see `README.md`, wiring).
@@ -17,7 +17,7 @@ Drafting notes for Daniel (not part of the notice):
 
 ## 1. Who is responsible for your data
 
-This service runs funding programmes. An organisation that runs a programme on the service is called the "programme operator" in this notice. CrabNebula Ltd builds and operates the service.
+This service runs funding programmes. An organisation that runs a programme on the service is called the "programme operator" in this notice. CrabNebula Ltd. builds and operates the service.
 
 The programme operator decides why and how your data is used for its programme. It is the controller of that data. This covers your account in its programme space, your proposals, reviews, contracts, payments and identity checks.
 
@@ -25,40 +25,40 @@ The controller of this programme is: {{controller.legal_name}}, {{controller.add
 
 ### When a funder runs the programme
 
-The programme operator is a funder or a consortium. It is the controller. CrabNebula Ltd processes your data for it, as its processor, under a data processing agreement and only on its instructions.
+The programme operator is a funder or a consortium. It is the controller. CrabNebula Ltd. processes your data for it, as its processor, under a data processing agreement and only on its instructions.
 
-Rendered example: "The controller of this programme is {{tenant.legal_name}}, {{tenant.address}}. CrabNebula Ltd processes your data on its behalf."
+Rendered example: "The controller of this programme is {{tenant.legal_name}}, {{tenant.address}}. CrabNebula Ltd. processes your data on its behalf."
 
-### When CrabNebula Ltd runs the programme
+### When CrabNebula Ltd. runs the programme
 
-CrabNebula Ltd coordinates two grant programmes of its own on this service:
+CrabNebula Ltd. coordinates two grant programmes of its own on this service:
 
 - SuperSAFE, grant agreement 101342989.
 - ELFA, grant agreement 101298715.
 
-For these programmes, CrabNebula Ltd is the controller. No other organisation processes your data as its processor on the platform side.
+For these programmes, CrabNebula Ltd. is the controller. No other organisation processes your data as its processor on the platform side.
 
-Rendered example: "The controller of this programme is CrabNebula Ltd, 27 Triq it-Tramuntana, Birgu BRG1160, Malta."
+Rendered example: "The controller of this programme is CrabNebula Ltd., 27, Triq it-Tramuntana, Birgu, BRG 1160, Malta."
 
-### Data CrabNebula Ltd controls for every tenant
+### Data CrabNebula Ltd. controls for every tenant
 
-CrabNebula Ltd is also the controller of the data an organisation gives when it signs up for the service: its legal name, billing address, contracting signatory and the agreements it accepts. The same holds for licence registration data of self-hosted installations.
+CrabNebula Ltd. is also the controller of the data an organisation gives when it signs up for the service: its legal name, billing address, contracting signatory and the agreements it accepts. The same holds for licence registration data of self-hosted installations.
 
-### CrabNebula Ltd
+### CrabNebula Ltd.
 
 - Name: CrabNebula Ltd.
-- Registered address: 27 Triq it-Tramuntana, Birgu BRG1160, Malta.
+- Registered address: 27, Triq it-Tramuntana, Birgu, BRG 1160, Malta.
 - Company Registration Number: C 103590.
 - Privacy contact: privacy@crabnebula.dev.
 
 ## 2. Data Protection Officer
 
-CrabNebula Ltd has designated Daniel Thompson-Yvetot as its Data Protection Officer (DPO).
+CrabNebula Ltd. has designated Daniel Thompson-Yvetot as its Data Protection Officer (DPO).
 
 - DPO email: privacy@crabnebula.dev.
-- DPO postal address: 27 Triq it-Tramuntana, Birgu BRG1160, Malta.
+- DPO postal address: 27, Triq it-Tramuntana, Birgu, BRG 1160, Malta.
 
-For a programme a funder runs, contact the funder first: {{controller.privacy_contact}}. The funder's own DPO, if it has one: {{controller.dpo_contact}}. You can also write to the DPO of CrabNebula Ltd, who passes your request to the funder.
+For a programme a funder runs, contact the funder first: {{controller.privacy_contact}}. The funder's own DPO, if it has one: {{controller.dpo_contact}}. You can also write to the DPO of CrabNebula Ltd., who passes your request to the funder.
 
 ## 3. What this notice covers
 
@@ -149,7 +149,7 @@ We do not sell your data. We do not use your data for advertising. Public pages 
 | OVHcloud | Hosting of the service and the databases | European Union | TODO(legal): L-15, the contracting entity and its terms |
 | OVHcloud Object Storage | Encrypted backups | European Union | TODO(legal): L-15, and the backup retention period (ADR-012) |
 | Second backup provider | Encrypted backups | European Union | TODO(legal): not chosen yet (ADR-012, Q25) |
-| The tenant's mail provider | Sends the emails of the tenant's programmes | Chosen by the tenant | The tenant's provider, not CrabNebula Ltd's (ADR-018). TODO(legal): how this notice names it |
+| The tenant's mail provider | Sends the emails of the tenant's programmes | Chosen by the tenant | The tenant's provider, not CrabNebula Ltd.'s (ADR-018). TODO(legal): how this notice names it |
 | The tenant's AI provider | Runs the AI assessment | Chosen by the tenant. The default protocol is Anthropic's, which may be outside the EU | TODO(legal): ADR-019, the DPIA and the transfer basis |
 
 Backups are encrypted before they leave the service. Erasing your data destroys its keys, so erased data cannot be read from backups.
@@ -199,7 +199,7 @@ You can ask for:
 
 Where we rely on your consent, you can withdraw it at any time. A withdrawal does not affect what happened before it.
 
-To use a right, write to the controller of the programme or to the DPO in section 2. The controller answers your request. Where a funder is the controller, CrabNebula Ltd helps it answer. Where CrabNebula Ltd is the controller, the DPO answers.
+To use a right, write to the controller of the programme or to the DPO in section 2. The controller answers your request. Where a funder is the controller, CrabNebula Ltd. helps it answer. Where CrabNebula Ltd. is the controller, the DPO answers.
 
 TODO(legal): confirm the list of rights, which rights apply to each legal basis, and the response time to state.
 
@@ -207,7 +207,7 @@ TODO(legal): confirm the list of rights, which rights apply to each legal basis,
 
 You can complain to a data protection supervisory authority.
 
-- For the programmes CrabNebula Ltd runs itself (SuperSAFE and ELFA), and for data CrabNebula Ltd controls, the lead supervisory authority is the Information and Data Protection Commissioner (IDPC) of Malta. Contact: TODO(legal): the IDPC postal address and web address.
+- For the programmes CrabNebula Ltd. runs itself (SuperSAFE and ELFA), and for data CrabNebula Ltd. controls, the lead supervisory authority is the Information and Data Protection Commissioner (IDPC) of Malta. Contact: Floor 2, Airways House, Triq il-Kbira, Sliema SLM 1549, Malta. Telephone +356 2328 7100. Email idpc.info@idpc.org.mt.
 - For a programme a funder runs, the funder's own lead supervisory authority applies: {{controller.supervisory_authority}}.
 
 TODO(legal): state the right to complain to the authority where you live or work, in wording Daniel approves.

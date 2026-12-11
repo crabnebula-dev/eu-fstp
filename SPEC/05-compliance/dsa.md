@@ -4,9 +4,9 @@ Assessed in dossier FSTP-DOS-DA-DSA v1.0.0 (10 October 2026). Gap IDs G-12 to G-
 
 ## Position
 
-- The SaaS is a hosting service. CrabNebula Ltd is its provider. Self-hosted cells make the tenant, not CrabNebula, the potential provider.
+- The SaaS is a hosting service. CrabNebula Ltd. is its provider. Self-hosted cells make the tenant, not CrabNebula, the potential provider.
 - Online platform status depends on the cross-tenant directory of open calls (P-76), the public MCP tools and the template library. Public subgrant pages are a minor and purely ancillary feature (G-17).
-- Whether CrabNebula Ltd is a micro or small enterprise decides most online platform duties and the transparency reports (L-16).
+- Whether CrabNebula Ltd. is a micro or small enterprise decides most online platform duties and the transparency reports (L-16).
 
 ## Duties to add to the specification
 
