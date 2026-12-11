@@ -61,21 +61,20 @@ async fn live_rows<R: Runtime, V>(
     s: &CellState,
     a: AccountId,
 ) -> Result<Vec<SessionRow>, PortError> {
-    port_rows(s, a, inner.backend.sessions_of(a), || inner.now()).await
+    let read = inner.backend.sessions_of(a).await;
+    port_rows(s, a, read, || inner.now())
 }
 
-/// The live rows of `a` on `s` that the backend's `read` returns, as
+/// The live rows of `a` on `s` in the backend's finished `read`, as
 /// [`crate::routes::live_after`] lists them. A failed read is
 /// unavailable, never an empty list.
-async fn port_rows(
+fn port_rows(
     s: &CellState,
     a: AccountId,
-    read: impl Future<Output = Result<Vec<SessionRow>, BackendFault>>,
+    read: Result<Vec<SessionRow>, BackendFault>,
     clock: impl FnOnce() -> Timestamp,
 ) -> Result<Vec<SessionRow>, PortError> {
-    crate::routes::live_after(s, a, read, clock)
-        .await
-        .map_err(|_| PortError::Unavailable)
+    crate::routes::live_after(s, a, read, clock).map_err(|_| PortError::Unavailable)
 }
 
 /// The sessions admin port.
@@ -217,13 +216,13 @@ mod live_rows_tests {
     fn listed(rows: Vec<SessionRow>, after: i64) -> Result<Vec<[u8; 16]>, PortError> {
         let s = CellState::genesis();
         let clock = Cell::new(T);
-        let read = async {
+        let read = {
             clock.set(after);
             Ok(rows)
         };
-        let live = fstp_rt::future::block_on(port_rows(&s, AccountId::from_raw(7), read, || {
+        let live = port_rows(&s, AccountId::from_raw(7), read, || {
             Timestamp::from_micros(clock.get())
-        }))?;
+        })?;
         Ok(live.iter().map(|r| r.id).collect())
     }
 
@@ -256,12 +255,12 @@ mod live_rows_tests {
     #[test]
     fn rlg04_admin_list_reports_a_failed_read() {
         let s = CellState::genesis();
-        let r = fstp_rt::future::block_on(port_rows(
+        let r = port_rows(
             &s,
             AccountId::from_raw(7),
-            async { Err(BackendFault::Unavailable) },
+            Err(BackendFault::Unavailable),
             || Timestamp::from_micros(T),
-        ));
+        );
         assert_eq!(r.map(|v| v.len()), Err(PortError::Unavailable));
     }
 }

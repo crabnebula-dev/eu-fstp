@@ -1758,21 +1758,26 @@ fn session_rows(rows: &[SessionRow]) -> SessionRows {
     SessionRows::new(rows.iter().map(SessionRow::view).collect(), logins)
 }
 
-/// The rows `read` returns that are live sessions of `a` on `s`, by id.
-/// Samples the clock after the row read so changes observed during that
-/// read use the later sample (P-72). The HTTP session routes, recovery
-/// completion and the API core's session port all list through it.
+/// The rows of a finished `read` that are live sessions of `a` on `s`, by
+/// id. Samples the clock only after the read has finished, so changes
+/// observed during that read use the later sample (P-72). The HTTP
+/// session routes, recovery completion and the API core's session port
+/// all list through it.
+///
+/// It takes the result of the read rather than the read's future. An
+/// async wrapper would store that future again in each caller's state.
+/// Debug-build route futures then outgrow a worker thread's stack.
 ///
 /// # Errors
 ///
 /// The error of `read`.
-pub(crate) async fn live_after<E>(
+pub(crate) fn live_after<E>(
     s: &CellState,
     a: AccountId,
-    read: impl Future<Output = Result<Vec<SessionRow>, E>>,
+    read: Result<Vec<SessionRow>, E>,
     clock: impl FnOnce() -> Timestamp,
 ) -> Result<Vec<SessionRow>, E> {
-    let mut rows = read.await?;
+    let mut rows = read?;
     let now = clock();
     let holdings = holds(s, a, now);
     rows.retain(|r| r.account == a && live(s, r, holdings, now));
@@ -1787,11 +1792,8 @@ async fn live_sessions<B: Backend>(
     caller: &Caller,
 ) -> Result<Vec<SessionRow>, Reply> {
     let account = caller.view.account;
-    live_after(s, account, ctx.backend.sessions_of(account), || {
-        ctx.backend.now()
-    })
-    .await
-    .map_err(unavailable)
+    let read = ctx.backend.sessions_of(account).await;
+    live_after(s, account, read, || ctx.backend.now()).map_err(unavailable)
 }
 
 /// `GET /auth/sessions` (Session, R-LG-04): the account's own live
@@ -2477,8 +2479,8 @@ async fn complete_recovery<B: Backend>(
         Err(f) => return unavailable(f),
     };
     let account = token.account;
-    let read = ctx.backend.sessions_of(account);
-    let rows = match live_after(&s, account, read, || ctx.backend.now()).await {
+    let read = ctx.backend.sessions_of(account).await;
+    let rows = match live_after(&s, account, read, || ctx.backend.now()) {
         Ok(r) => r,
         Err(f) => return unavailable(f),
     };
