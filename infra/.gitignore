@@ -1,0 +1,9 @@
+# OpenTofu working files. The lock file .terraform.lock.hcl is committed,
+# and so are envs/*.tfvars, which hold no secret.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.local.tfvars
+*_override.tf
+crash.log

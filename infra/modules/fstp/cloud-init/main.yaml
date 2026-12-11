@@ -1,0 +1,200 @@
+#cloud-config
+# Host preparation of the main server, for a server built from
+# scratch. OpenTofu ignores changes to this file on a running server.
+#
+# First boot creates the relay TLS identity. It never installs an fstp
+# release and never runs fstp-admin setup. Those steps stay with the
+# operator (infra/README.md).
+#
+# It reproduces the live main server as recorded on 2026-12-02: PostgreSQL
+# 16 from PGDG with no default cluster, a loopback-only Postfix that
+# relays to Google, its smtps listener for the relay name
+# relay.fstp.internal (ADR-018) with a private CA, certbot, sshd and ufw.
+
+# One account per person (var.admins), each with their own key and sudo.
+# Root cannot log in over SSH, and no account has a password.
+users: ${jsonencode(admin_users)}
+disable_root: true
+ssh_pwauth: false
+
+manage_etc_hosts: false
+package_update: true
+package_upgrade: true
+
+apt:
+  debconf_selections:
+    postfix: |
+      postfix postfix/main_mailer_type select No configuration
+
+packages:
+  - ca-certificates
+  - certbot
+  - gnupg
+  - libsasl2-modules
+  - postfix
+  - postgresql-common
+  - sasl2-bin
+  - ufw
+  - uuid-runtime
+  - xxd
+
+write_files:
+  # Security updates can restart the services that use an updated
+  # library (needrestart). Run them at a fixed time instead of Ubuntu's
+  # random morning slot. The upgrade timers are scheduled for 06:30 UTC on
+  # the main server and 06:45 UTC on the custodian. Upgrades can overlap.
+  - path: /etc/systemd/system/apt-daily-upgrade.timer.d/10-fstp.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Timer]
+      OnCalendar=
+      OnCalendar=*-*-* 06:30:00 UTC
+      RandomizedDelaySec=0
+  - path: /etc/ssh/sshd_config.d/10-fstp.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+
+  # fstp-admin creates its own clusters under /var/lib/fstp/pg (ADR-028).
+  # Debian's default 16/main cluster must never exist.
+  - path: /etc/postgresql-common/createcluster.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      create_main_cluster = false
+      ssl = on
+      cluster_name = '%v/%c'
+      stats_temp_directory = '/var/run/postgresql/%v-%c.pg_stat_tmp'
+      log_line_prefix = '%%m [%%p] %%q%%u@%%d '
+      add_include_dir = 'conf.d'
+      include_dir '/etc/postgresql-common/createcluster.d'
+
+  # SASL for the loopback smtps listener. The operator adds the one
+  # account, `cell`, from /etc/fstp/mail.password before setup.
+  # TODO(verify): compare with /etc/postfix/sasl/smtpd.conf on the live
+  # main server before relying on a rebuilt host.
+  - path: /etc/postfix/sasl/smtpd.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      pwcheck_method: auxprop
+      auxprop_plugin: sasldb
+      mech_list: PLAIN LOGIN
+
+  # A renewed Let's Encrypt certificate reaches the origin files and the
+  # services only through fstp-admin renew and a restart.
+  - path: /etc/letsencrypt/renewal-hooks/deploy/50-fstp
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -eu
+      if command -v fstp-admin > /dev/null 2>&1; then
+        fstp-admin renew
+        systemctl try-restart fstp-cell.service fstp-vault.service
+      fi
+      systemctl reload postfix
+
+runcmd:
+  # runcmd is one shell script. Stop at the first failure, so a half
+  # prepared host shows as failed in `cloud-init status`.
+  - set -eu
+
+  # PostgreSQL 16 from PGDG, through postgresql-common's own script.
+  # Refuse to install unless the key is the PGDG key.
+  - |
+    /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+    fpr=$(gpg --show-keys --with-colons /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg | awk -F: '/^fpr:/ {print $10; exit}')
+    if [ "$fpr" != "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8" ]; then
+      echo "unexpected PGDG key $fpr" >&2
+      exit 1
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql-16
+
+  # Postfix: a null client on loopback that relays to Google, which
+  # accepts the main server by its IPv4 address. No local delivery.
+  # "No configuration" leaves no main.cf, and postconf -e needs one.
+  - test -f /etc/postfix/main.cf || install -m 0644 /usr/share/postfix/main.cf.debian /etc/postfix/main.cf
+  - postconf -e "compatibility_level = 3.9"
+  - postconf -e "inet_interfaces = loopback-only"
+  - postconf -e "inet_protocols = all"
+  - postconf -e "mydestination ="
+  - postconf -e "local_transport = error:local delivery disabled"
+  - postconf -e "message_size_limit = 26214400"
+  - postconf -e "myhostname = ${domain}"
+  - postconf -e "myorigin = ${sender_domain}"
+  - postconf -e "mynetworks = 127.0.0.0/8 [::1]/128"
+  - postconf -e "relayhost = ${mail_smarthost}"
+  - postconf -e "smtp_helo_name = ${domain}"
+  - postconf -e "smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt"
+  - postconf -e "smtp_tls_security_level = encrypt"
+  - postconf -e "smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination"
+  - postconf -e "smtpd_sasl_auth_enable = no"
+  - postconf -e "cyrus_sasl_config_path = /etc/postfix/sasl"
+  - postconf -e "smtpd_sasl_local_domain = ${domain}"
+  - postconf -e "smtpd_tls_cert_file = /etc/letsencrypt/live/${domain}/fullchain.pem"
+  - postconf -e "smtpd_tls_key_file = /etc/letsencrypt/live/${domain}/privkey.pem"
+  - postconf -e "smtpd_tls_security_level = may"
+
+  # The relay name relay.fstp.internal (ADR-018) with a private CA.
+  # The CA key exists only while this runs: a new relay certificate means
+  # a new CA, and fstp.json's mail.ca_file pins the new ca.pem.
+  - install -d -o root -g root -m 0711 /etc/fstp
+  - install -d -o root -g root -m 0755 /etc/fstp/mail-ca
+  - |
+    work=$(mktemp -d)
+    cd "$work"
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+      -days 3650 -subj "/CN=fstp relay CA" \
+      -addext "keyUsage=critical,keyCertSign,cRLSign" \
+      -keyout ca.key -out ca.pem
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+      -subj "/CN=relay.fstp.internal" \
+      -addext "subjectAltName=DNS:relay.fstp.internal" \
+      -addext "keyUsage=critical,digitalSignature" \
+      -addext "extendedKeyUsage=serverAuth" \
+      -keyout relay.key -out relay.csr
+    openssl x509 -req -in relay.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
+      -days 825 -copy_extensions copy -out relay.crt
+    cat relay.crt ca.pem > relay-fullchain.pem
+    install -o root -g root -m 0644 ca.pem /etc/fstp/mail-ca/ca.pem
+    install -o root -g root -m 0644 relay-fullchain.pem /etc/fstp/mail-ca/relay-fullchain.pem
+    install -o root -g root -m 0600 relay.key /etc/fstp/mail-ca/relay.key
+    cd /
+    rm -rf "$work"
+  - grep -q 'relay\.fstp\.internal' /etc/hosts || printf '127.0.0.1 relay.fstp.internal\n' >> /etc/hosts
+
+  # The loopback smtps listener the cell submits to, with SASL. The
+  # listener runs outside the chroot, so it reads /etc/sasldb2 directly.
+  - adduser postfix sasl
+  - postconf -M "smtps/inet=smtps inet n - n - - smtpd"
+  - postconf -P "smtps/inet/syslog_name=postfix/smtps"
+  - postconf -P "smtps/inet/smtpd_tls_chain_files=/etc/fstp/mail-ca/relay.key,/etc/fstp/mail-ca/relay-fullchain.pem"
+  - postconf -P "smtps/inet/smtpd_tls_wrappermode=yes"
+  - postconf -P "smtps/inet/smtpd_tls_security_level=encrypt"
+  - postconf -P "smtps/inet/smtpd_sasl_auth_enable=yes"
+  - postconf -P "smtps/inet/smtpd_sasl_type=cyrus"
+  - postconf -P "smtps/inet/smtpd_sasl_path=smtpd"
+  - postconf -P "smtps/inet/smtpd_sasl_security_options=noanonymous"
+  - postconf -P "smtps/inet/smtpd_client_restrictions=permit_sasl_authenticated,reject"
+  - postconf -P "smtps/inet/smtpd_relay_restrictions=permit_sasl_authenticated,reject"
+  - postconf -P "smtps/inet/smtpd_recipient_restrictions=permit_sasl_authenticated,reject"
+  - systemctl restart postfix
+
+  # Host firewall, a second layer behind the Hetzner firewall. 465 stays
+  # closed: the relay listens on loopback only.
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow 22/tcp
+  - ufw allow 80/tcp
+  - ufw allow 443/tcp
+  - ufw logging low
+  - ufw --force enable
+
+  - systemctl try-reload-or-restart ssh
+  - systemctl daemon-reload
+  - systemctl restart apt-daily-upgrade.timer

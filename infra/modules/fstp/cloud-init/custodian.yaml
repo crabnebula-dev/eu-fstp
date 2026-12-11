@@ -1,0 +1,53 @@
+#cloud-config
+# Host preparation of the second custodian, for a server built
+# from scratch. OpenTofu ignores changes to this file on a running server.
+#
+# The custodian runs one service, fstp-keyd as a guard on TCP 7460. This
+# file only hardens the host. The fstp-keyd binary and its pairing stay
+# with the operator (infra/README.md, ADR-028).
+
+# One account per person (var.admins), each with their own key and sudo.
+# Root cannot log in over SSH, and no account has a password.
+users: ${jsonencode(admin_users)}
+disable_root: true
+ssh_pwauth: false
+
+package_update: true
+package_upgrade: true
+
+packages:
+  - ca-certificates
+  - ufw
+
+write_files:
+  # Security updates can restart the services that use an updated
+  # library (needrestart). Run them at a fixed time instead of Ubuntu's
+  # random morning slot. The upgrade timers are scheduled for 06:30 UTC on
+  # the main server and 06:45 UTC on the custodian. Upgrades can overlap.
+  - path: /etc/systemd/system/apt-daily-upgrade.timer.d/10-fstp.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Timer]
+      OnCalendar=
+      OnCalendar=*-*-* 06:45:00 UTC
+      RandomizedDelaySec=0
+  - path: /etc/ssh/sshd_config.d/10-fstp.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+
+runcmd:
+  - set -eu
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow 22/tcp
+  - ufw allow from ${main_ipv4} to any port 7460 proto tcp
+  - ufw logging low
+  - ufw --force enable
+  - systemctl try-reload-or-restart ssh
+  - systemctl daemon-reload
+  - systemctl restart apt-daily-upgrade.timer
