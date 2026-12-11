@@ -16,6 +16,14 @@ pub struct State {
     pairs: BTreeMap<String, String>,
 }
 
+/// The seconds since the Unix epoch, or 0 before it.
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 /// The longest state file read.
 const MAX_STATE_LEN: u64 = 1 << 20;
 
@@ -99,11 +107,29 @@ impl State {
     ///
     /// The I/O error of the write.
     pub fn mark(&mut self, name: &str) -> std::io::Result<()> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        self.set(&format!("step.{name}"), &now.to_string())
+        self.set(&format!("step.{name}"), &now_secs().to_string())
+    }
+
+    /// Records the step `name` as done now and sets `key` to `value`,
+    /// in one write.
+    ///
+    /// # Errors
+    ///
+    /// An invalid key or value, or the I/O error of the write. Then
+    /// neither is recorded, in the file or in this state.
+    pub fn mark_and_set(&mut self, name: &str, key: &str, value: &str) -> std::io::Result<()> {
+        let step = format!("step.{name}");
+        if !valid(&step) || !valid(key) || !valid(value) {
+            return Err(std::io::Error::other("a state word is not printable ASCII"));
+        }
+        let before = self.pairs.clone();
+        self.pairs.insert(step, now_secs().to_string());
+        self.pairs.insert(key.to_owned(), value.to_owned());
+        let saved = self.save();
+        if saved.is_err() {
+            self.pairs = before;
+        }
+        saved
     }
 
     fn save(&self) -> std::io::Result<()> {
@@ -197,6 +223,54 @@ mod tests {
         let back = State::load(&path).unwrap();
         assert!(back.done("pki"));
         assert_eq!(back.get("cell"), Some("00112233445566778899aabbccddeeff"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("fstp-admin-state-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// ADR-028 "Simple key backup": a step and a value recorded together
+    /// both survive a reload.
+    #[test]
+    fn adr028_mark_and_set_records_both() {
+        let dir = scratch("both");
+        let path = dir.join("state");
+        let mut s = State::load(&path).unwrap();
+        s.mark_and_set("copied", "copied.at", "17").unwrap();
+        let back = State::load(&path).unwrap();
+        assert!(back.done("copied"));
+        assert_eq!(back.get("copied.at"), Some("17"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-028 "Simple key backup": an invalid value records neither.
+    #[test]
+    fn adr028_mark_and_set_refuses_an_invalid_word() {
+        let dir = scratch("invalid");
+        let path = dir.join("state");
+        let mut s = State::load(&path).unwrap();
+        assert!(s.mark_and_set("copied", "copied.at", "").is_err());
+        assert!(s.mark_and_set("copied", "bad key", "1").is_err());
+        assert!(!s.done("copied"));
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-028 "Simple key backup": a failed write records neither, in
+    /// the file or in memory.
+    #[test]
+    fn adr028_mark_and_set_failed_write_records_neither() {
+        let dir = scratch("unwritten");
+        let mut s = State::load(&dir.join("sub").join("state")).unwrap();
+        std::fs::write(dir.join("sub"), b"x").unwrap();
+        assert!(s.mark_and_set("copied", "copied.at", "17").is_err());
+        assert!(!s.done("copied"));
+        assert_eq!(s.get("copied.at"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -125,12 +125,34 @@ const ED25519_SMALL_ORDER: [[u8; sig::ED25519_PUBLIC_KEY_LEN]; 7] = [
 /// Whether `public_key` encodes an Ed25519 point of small order, in any
 /// spelling: either sign bit, canonical or not. Public keys are public,
 /// so the comparison need not run in constant time.
+// TODO(crypto): this small-order check is an in-house table comparison.
+// It should come from a function of an allowlisted crate (ADR-001) with
+// documented canonical-point and weak-key behaviour. It accepts every
+// other 32-byte value, including noncanonical encodings above p + 1.
 fn ed25519_has_small_order(public_key: &[u8; sig::ED25519_PUBLIC_KEY_LEN]) -> bool {
     let mut masked = *public_key;
     if let Some(last) = masked.last_mut() {
         *last &= 0x7f;
     }
     ED25519_SMALL_ORDER.contains(&masked)
+}
+
+/// Checks a lone Ed25519 public key as [`CompositePublicKey::from_bytes`]
+/// checks the Ed25519 half: its length, and that it is not a point of
+/// small order.
+///
+/// # Errors
+///
+/// Returns [`CryptoError::InvalidLength`] unless `bytes` is
+/// [`sig::ED25519_PUBLIC_KEY_LEN`] bytes long, and
+/// [`CryptoError::InvalidKey`] when it is a point of small order.
+pub fn ed25519_public_key_check(bytes: &[u8]) -> Result<(), CryptoError> {
+    let key: &[u8; sig::ED25519_PUBLIC_KEY_LEN] =
+        bytes.try_into().map_err(|_| CryptoError::InvalidLength)?;
+    if ed25519_has_small_order(key) {
+        return Err(CryptoError::InvalidKey);
+    }
+    Ok(())
 }
 
 /// The message representative of draft 19 sections 2.2 and 3.2:

@@ -616,3 +616,63 @@ fn adr008_p70_set_login_policy_turns_magic_links_off() {
     assert_eq!(c.backend().outbox().len(), sent, "no link was issued");
     assert!(c.applicant_session().is_err());
 }
+
+/// The ids `GET /auth/sessions` lists to `cookie`.
+fn listed_sessions(c: &LocalCell, cookie: &[u8]) -> Vec<String> {
+    let resp = c.serve(request("GET", "/auth/sessions", Some(cookie), None));
+    assert_eq!(status(&resp), 200);
+    let v = fstp_json::parse(&resp.body).unwrap();
+    v.get("sessions")
+        .and_then(|s| s.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| s.get("id").and_then(|i| i.as_str()).map(str::to_owned))
+                .collect()
+        })
+        .unwrap()
+}
+
+/// P-72, R-LG-04: `GET /auth/sessions` still lists sessions that a
+/// concurrent request touched while the route read the rows, since the
+/// route samples the clock after the read.
+#[test]
+fn p72_session_list_keeps_sessions_touched_during_the_read() {
+    let c = cell();
+    let first = c.admin_session().unwrap();
+    let _second = c.admin_session().unwrap();
+    c.backend().touch_during_next_read(1_000_000);
+    assert_eq!(listed_sessions(&c, &first).len(), 2);
+}
+
+/// P-72, R-LG-04: `DELETE /auth/sessions/{id}` ends a session that a
+/// concurrent request touched while the route read the rows, instead of
+/// answering 404.
+#[test]
+fn p72_session_end_finds_a_session_touched_during_the_read() {
+    let c = cell();
+    let first = c.admin_session().unwrap();
+    let _second = c.admin_session().unwrap();
+    let resp = c.serve(request("GET", "/auth/sessions", Some(&first), None));
+    let v = fstp_json::parse(&resp.body).unwrap();
+    let other = v
+        .get("sessions")
+        .and_then(|s| s.as_array())
+        .and_then(|a| {
+            a.iter()
+                .find(|s| s.get("current") == Some(&fstp_json::Value::Bool(false)))
+        })
+        .and_then(|s| s.get("id"))
+        .and_then(|i| i.as_str())
+        .map(str::to_owned)
+        .unwrap();
+    c.backend().touch_during_next_read(1_000_000);
+    let path = format!("/auth/sessions/{other}");
+    let resp = c.serve(request("DELETE", &path, Some(&first), None));
+    assert_eq!(
+        status(&resp),
+        200,
+        "{}",
+        String::from_utf8_lossy(&resp.body)
+    );
+    assert_eq!(listed_sessions(&c, &first).len(), 1);
+}

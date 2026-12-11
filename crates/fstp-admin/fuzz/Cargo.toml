@@ -68,6 +68,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "staged_key_parse"
+path = "fuzz_targets/staged_key_parse.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]
 
 [lints.rust]

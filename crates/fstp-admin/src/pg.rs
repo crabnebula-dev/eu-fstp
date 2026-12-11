@@ -113,11 +113,52 @@ fn as_pg_user(layout: &Layout, program: &Path) -> Command {
     crate::stack::as_user(layout, PG_USER, program)
 }
 
+/// The command that gives `path` and everything under it to the database
+/// user. Systemd mode only: direct mode runs PostgreSQL as the admin's own
+/// user.
+fn chown_pg_command(layout: &Layout, path: &Path) -> Option<Command> {
+    match layout.cfg.services {
+        Services::Systemd => {
+            let mut c = Command::new("chown");
+            c.arg("-R").arg(format!("{PG_USER}:{PG_USER}")).arg(path);
+            Some(c)
+        }
+        Services::Direct => None,
+    }
+}
+
 fn chown_pg(layout: &Layout, path: &Path) -> Result<(), PgFail> {
-    if layout.cfg.services == Services::Systemd {
-        let mut c = Command::new("chown");
-        c.arg("-R").arg(format!("{PG_USER}:{PG_USER}")).arg(path);
+    if let Some(mut c) = chown_pg_command(layout, path) {
         crate::svc::run_ok(&mut c, &crate::svc::Manager::new(layout).log())?;
+    }
+    Ok(())
+}
+
+/// Gives the server certificate and key of cluster `c` to the database
+/// user, as [`init_cluster`] leaves them. Root writes a renewed pair, and
+/// PostgreSQL could not read it at its next start. A cluster without a
+/// TLS directory is left alone.
+///
+/// # Errors
+///
+/// [`PgFail`] when `chown` fails.
+pub fn own_server_tls(layout: &Layout, c: Cluster) -> Result<(), PgFail> {
+    let log = crate::svc::Manager::new(layout).log();
+    own_server_tls_with(layout, c, |cmd| crate::svc::run_ok(cmd, &log))
+}
+
+/// [`own_server_tls`], running its command with `run`.
+pub(crate) fn own_server_tls_with(
+    layout: &Layout,
+    c: Cluster,
+    run: impl FnOnce(&mut Command) -> Result<(), RunFail>,
+) -> Result<(), PgFail> {
+    let tls = layout.pg_data(c).join("tls");
+    if !tls.is_dir() {
+        return Ok(());
+    }
+    if let Some(mut cmd) = chown_pg_command(layout, &tls) {
+        run(&mut cmd)?;
     }
     Ok(())
 }
@@ -261,6 +302,41 @@ pub fn issue_super(layout: &Layout, c: Cluster, ca: &Ca) -> Result<(), PgFail> {
     Ok(())
 }
 
+/// Each superuser login file in the cluster's directory and the name of
+/// the agent's copy.
+const AGENT_LOGIN: [(&str, &str); 3] = [
+    ("super.pem", "fstp_super.pem"),
+    ("super.key", "fstp_super-key.pem"),
+    ("super.password", "fstp_super.password"),
+];
+
+/// Copies the superuser login of `c` into the agent's credentials where a
+/// copy differs. All sources are read first, so a missing one leaves the
+/// copies untouched. Returns whether a file was copied.
+///
+/// # Errors
+///
+/// [`PgFail`] for a missing source or a failed write.
+pub fn sync_agent_login(layout: &Layout, c: Cluster) -> Result<bool, PgFail> {
+    let creds = layout.creds(&format!("pgagent-{}", c.name()));
+    let su = layout.pg_dir(c);
+    let sources = AGENT_LOGIN
+        .iter()
+        .map(|(from, to)| Ok((*to, std::fs::read(su.join(from))?)))
+        .collect::<Result<Vec<_>, std::io::Error>>()?;
+    let mut copied = false;
+    for (to, b) in sources {
+        if std::fs::read(creds.join(to)).ok().as_deref() != Some(b.as_slice()) {
+            write_atomic(&creds.join(to), &b, 0o600)?;
+            copied = true;
+        }
+    }
+    if copied {
+        chown_pg(layout, &creds)?;
+    }
+    Ok(copied)
+}
+
 /// The agent's configuration file of `c`.
 #[must_use]
 pub fn agent_config(layout: &Layout, c: Cluster) -> PathBuf {
@@ -282,15 +358,7 @@ pub fn write_agent(
 ) -> Result<(), PgFail> {
     let creds = layout.creds(&format!("pgagent-{}", c.name()));
     std::fs::create_dir_all(&creds)?;
-    let su = layout.pg_dir(c);
-    for (from, to) in [
-        ("super.pem", "fstp_super.pem"),
-        ("super.key", "fstp_super-key.pem"),
-        ("super.password", "fstp_super.password"),
-    ] {
-        let b = std::fs::read(su.join(from))?;
-        write_atomic(&creds.join(to), &b, 0o600)?;
-    }
+    sync_agent_login(layout, c)?;
     write_atomic(&creds.join("cluster-ca.pem"), &cluster_ca.pem, 0o600)?;
     write_atomic(&creds.join("control-ca.pem"), &tunnel_ca.pem, 0o600)?;
     if crate::pki::needs_issue(&creds.join("pgagent.pem")) {
@@ -716,6 +784,112 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "test code")]
 
     use super::*;
+
+    fn layout_of(root: &Path, services: &str) -> Layout {
+        let cfg = format!(
+            r#"{{"domain":"grants.example.eu","operator_email":"admin@example.eu",
+            "mail":{{"relay":"smtp.example.eu","username":"cell"}},"services":"{services}",
+            "paths":{{"etc":"{0}/etc","state":"{0}/state","bin":"{0}/bin","pg_bin":"/usr/lib/postgresql/16/bin"}}}}"#,
+            root.display()
+        );
+        Layout::new(crate::config::decode(cfg.as_bytes()).unwrap())
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("fstp-admin-pg-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    /// ADR-028 "Services": in systemd mode the database user gets the whole
+    /// tree, recursively. Direct mode changes no owner.
+    #[test]
+    fn adr028_pg_files_go_to_the_database_user_in_systemd_mode() {
+        let root = scratch("chown");
+        let path = root.join("data");
+        let c = chown_pg_command(&layout_of(&root, "systemd"), &path).unwrap();
+        assert_eq!(c.get_program(), "chown");
+        let args: Vec<&std::ffi::OsStr> = c.get_args().collect();
+        assert_eq!(
+            args,
+            [
+                "-R".as_ref(),
+                "postgres:postgres".as_ref(),
+                path.as_os_str()
+            ]
+        );
+        assert!(chown_pg_command(&layout_of(&root, "direct"), &path).is_none());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The program and arguments of `cmd`, for a recording runner.
+    fn spelled(cmd: &Command) -> Vec<std::ffi::OsString> {
+        std::iter::once(cmd.get_program())
+            .chain(cmd.get_args())
+            .map(std::ffi::OsStr::to_owned)
+            .collect()
+    }
+
+    /// ADR-028 "Services": renewal gives the server pair of each cluster
+    /// to the database user, as initial setup does. In systemd mode the
+    /// production operation runs `chown -R postgres:postgres` on that
+    /// cluster's own existing TLS directory.
+    #[test]
+    fn adr028_renewed_server_tls_goes_to_the_database_user() {
+        let root = scratch("server-tls");
+        let systemd = layout_of(&root, "systemd");
+        for c in [Cluster::App, Cluster::Vault] {
+            let tls = systemd.pg_data(c).join("tls");
+            std::fs::create_dir_all(&tls).unwrap();
+            let mut ran = Vec::new();
+            own_server_tls_with(&systemd, c, |cmd| {
+                ran.push(spelled(cmd));
+                Ok(())
+            })
+            .unwrap();
+            let want: Vec<std::ffi::OsString> = vec![
+                "chown".into(),
+                "-R".into(),
+                "postgres:postgres".into(),
+                tls.into_os_string(),
+            ];
+            assert_eq!(ran, [want], "{c:?}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR-028 "Services": a cluster without a TLS directory, and direct
+    /// mode, run no command and succeed.
+    #[test]
+    fn adr028_server_tls_runs_nothing_without_a_directory_or_in_direct_mode() {
+        let root = scratch("server-tls-none");
+        let systemd = layout_of(&root, "systemd");
+        let direct = layout_of(&root, "direct");
+        std::fs::create_dir_all(direct.pg_data(Cluster::App).join("tls")).unwrap();
+        for (layout, c) in [(&systemd, Cluster::Vault), (&direct, Cluster::App)] {
+            own_server_tls_with(layout, c, |cmd| panic!("ran {:?}", spelled(cmd))).unwrap();
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR-028 "Services": a failed ownership change is an error, never
+    /// skipped, so renewal does not restart a cluster that cannot read
+    /// its key.
+    #[test]
+    fn adr028_server_tls_reports_a_failed_chown() {
+        let root = scratch("server-tls-fail");
+        let systemd = layout_of(&root, "systemd");
+        std::fs::create_dir_all(systemd.pg_data(Cluster::App).join("tls")).unwrap();
+        let r = own_server_tls_with(&systemd, Cluster::App, |cmd| {
+            Err(RunFail::Exit(cmd.get_program().into(), Some(1)))
+        });
+        assert!(
+            matches!(r, Err(PgFail::Run(RunFail::Exit(_, Some(1))))),
+            "{r:?}"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     /// I-82, R-NF-09: the first `pg_hba.conf` admits only verified TLS
     /// logins of the superuser and the replication role.

@@ -60,6 +60,9 @@ pub(crate) enum Rule {
     Adr024,
     /// The spec rule of a domain refusal.
     Spec(&'static str),
+    /// The log class of an internal fault that answered 500. The reply
+    /// never names it.
+    Fault(&'static str),
 }
 
 impl Rule {
@@ -75,7 +78,7 @@ impl Rule {
             Rule::Th05 => "TH-05",
             Rule::Th26 => "TH-26",
             Rule::Adr024 => "ADR-024",
-            Rule::Spec(s) => s,
+            Rule::Spec(s) | Rule::Fault(s) => s,
         }
     }
 }
@@ -314,7 +317,74 @@ pub(crate) fn exec_failed(e: &ExecError) -> Reply {
         | ExecError::Store(_)
         | ExecError::Fold(_)
         | ExecError::Unfoldable(_)
-        | ExecError::Protocol => Reply::refuse(StatusCode::INTERNAL_SERVER_ERROR, None, "internal"),
+        | ExecError::Protocol => Reply::refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            fault_class(e).map(Rule::Fault),
+            "internal",
+        ),
+    }
+}
+
+/// The log class of an execution fault that answers 500, or `None` for
+/// any other error (R-NF-02).
+pub(crate) fn fault_class(e: &ExecError) -> Option<&'static str> {
+    use fstp_ledger::StoreError as S;
+    Some(match e {
+        ExecError::NoCommandId => "fault.no_command_id",
+        ExecError::NotACommand => "fault.not_a_command",
+        ExecError::Protocol => "fault.protocol",
+        ExecError::Store(S::Unavailable) => "fault.store.unavailable",
+        ExecError::Store(S::TimeOutOfRange) => "fault.store.time_out_of_range",
+        ExecError::Store(S::Full) => "fault.store.full",
+        ExecError::Store(S::EmptyBatch) => "fault.store.empty_batch",
+        // `StoreError` is non-exhaustive: a later kind logs as a store fault.
+        ExecError::Store(_) => "fault.store",
+        ExecError::Fold(f) => fold_class(Folding::Stored, *f),
+        ExecError::Unfoldable(f) => fold_class(Folding::Decided, *f),
+        ExecError::ReservedCommandId
+        | ExecError::NotASystemCommandId
+        | ExecError::VaultFault
+        | ExecError::Refused(_)
+        | ExecError::CommandIdMismatch
+        | ExecError::CommandIdTaken { .. }
+        | ExecError::Contended
+        | ExecError::NotImplemented(_) => return None,
+    })
+}
+
+/// Whether folding failed on stored events or on the command's proposed
+/// events.
+#[derive(Clone, Copy)]
+enum Folding {
+    Stored,
+    Decided,
+}
+
+/// The log class of a fold refusal. Each class fits the log encoder's
+/// 32-byte limit, or the encoder drops the whole request line.
+const fn fold_class(at: Folding, f: fstp_cell_core::FoldError) -> &'static str {
+    use Folding::{Decided, Stored};
+    use fstp_cell_core::FoldError::{Engine, NotImplemented};
+    use fstp_domain::FoldError as D;
+    match (at, f) {
+        (Stored, NotImplemented(_)) => "fault.fold.not_implemented",
+        (Stored, Engine(D::NotImplemented)) => "fault.fold.engine_missing",
+        (Stored, Engine(D::UnknownEntity)) => "fault.fold.unknown_entity",
+        (Stored, Engine(D::DuplicateId)) => "fault.fold.duplicate_id",
+        (Stored, Engine(D::TimeBackwards)) => "fault.fold.time_backwards",
+        (Stored, Engine(D::OutOfOrder)) => "fault.fold.out_of_order",
+        (Stored, Engine(D::CorrectionTarget)) => "fault.fold.bad_correction",
+        (Stored, Engine(D::SealedStage)) => "fault.fold.sealed_stage",
+        (Stored, Engine(D::Inconsistent)) => "fault.fold.inconsistent",
+        (Decided, NotImplemented(_)) => "fault.unfoldable.not_implemented",
+        (Decided, Engine(D::NotImplemented)) => "fault.unfoldable.engine_missing",
+        (Decided, Engine(D::UnknownEntity)) => "fault.unfoldable.unknown_entity",
+        (Decided, Engine(D::DuplicateId)) => "fault.unfoldable.duplicate_id",
+        (Decided, Engine(D::TimeBackwards)) => "fault.unfoldable.time_backwards",
+        (Decided, Engine(D::OutOfOrder)) => "fault.unfoldable.out_of_order",
+        (Decided, Engine(D::CorrectionTarget)) => "fault.unfoldable.bad_correction",
+        (Decided, Engine(D::SealedStage)) => "fault.unfoldable.sealed_stage",
+        (Decided, Engine(D::Inconsistent)) => "fault.unfoldable.inconsistent",
     }
 }
 
@@ -445,13 +515,7 @@ async fn caller<B: Backend>(ctx: &Ctx<B>, req: &Request) -> Result<Caller, Reply
             return Err(no_session(Rule::Th05));
         }
     }
-    let view = SessionView {
-        id: row.id,
-        account: row.account,
-        method: row.method,
-        started: row.started,
-        last_used: row.last_used,
-    };
+    let view = row.view();
     Ok(Caller { row, view })
 }
 
@@ -769,4 +833,97 @@ pub(crate) async fn unrouted<B: Backend>(ctx: &Ctx<B>, req: &Request) -> (Respon
         return (Response::new(StatusCode::NOT_FOUND), Outcome { rule: None });
     };
     reply.into_response()
+}
+
+#[cfg(test)]
+mod fault_tests {
+    use super::*;
+    use fstp_cell_core::FoldError;
+    use fstp_ledger::StoreError;
+
+    #[test]
+    fn rnf02_internal_faults_log_their_class_and_reply_alike() {
+        for (e, class) in [
+            (
+                ExecError::Store(StoreError::Unavailable),
+                "fault.store.unavailable",
+            ),
+            (
+                ExecError::Unfoldable(FoldError::Engine(fstp_domain::FoldError::Inconsistent)),
+                "fault.unfoldable.inconsistent",
+            ),
+            (
+                ExecError::Fold(FoldError::NotImplemented("op")),
+                "fault.fold.not_implemented",
+            ),
+            (ExecError::Protocol, "fault.protocol"),
+        ] {
+            let r = exec_failed(&e);
+            assert_eq!(r.status, StatusCode::INTERNAL_SERVER_ERROR, "{e:?}");
+            assert_eq!(r.rule, Some(Rule::Fault(class)), "{e:?}");
+            assert_eq!(r.rule.map(Rule::as_str), Some(class));
+            assert_eq!(r.body, br#"{"error":"internal"}"#, "{e:?}");
+        }
+        for e in [ExecError::VaultFault, ExecError::Contended] {
+            assert_eq!(fault_class(&e), None, "{e:?}");
+            assert_ne!(exec_failed(&e).status, StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    /// R-NF-02: every class an execution fault emits is the exact class
+    /// listed here, and the log encoder accepts it. A refused class would
+    /// drop the whole request line.
+    #[test]
+    fn rnf02_every_fault_class_is_exact_and_encodes() {
+        use fstp_domain::FoldError as D;
+        let fold_kinds = [
+            (FoldError::NotImplemented("op"), "not_implemented"),
+            (FoldError::Engine(D::NotImplemented), "engine_missing"),
+            (FoldError::Engine(D::UnknownEntity), "unknown_entity"),
+            (FoldError::Engine(D::DuplicateId), "duplicate_id"),
+            (FoldError::Engine(D::TimeBackwards), "time_backwards"),
+            (FoldError::Engine(D::OutOfOrder), "out_of_order"),
+            (FoldError::Engine(D::CorrectionTarget), "bad_correction"),
+            (FoldError::Engine(D::SealedStage), "sealed_stage"),
+            (FoldError::Engine(D::Inconsistent), "inconsistent"),
+        ];
+        let mut cases: Vec<(ExecError, String)> = vec![
+            (ExecError::NoCommandId, "fault.no_command_id".into()),
+            (ExecError::NotACommand, "fault.not_a_command".into()),
+            (ExecError::Protocol, "fault.protocol".into()),
+            (
+                ExecError::Store(StoreError::Unavailable),
+                "fault.store.unavailable".into(),
+            ),
+            (
+                ExecError::Store(StoreError::TimeOutOfRange),
+                "fault.store.time_out_of_range".into(),
+            ),
+            (
+                ExecError::Store(StoreError::Full),
+                "fault.store.full".into(),
+            ),
+            (
+                ExecError::Store(StoreError::EmptyBatch),
+                "fault.store.empty_batch".into(),
+            ),
+        ];
+        for (f, kind) in fold_kinds {
+            cases.push((ExecError::Fold(f), format!("fault.fold.{kind}")));
+            cases.push((ExecError::Unfoldable(f), format!("fault.unfoldable.{kind}")));
+        }
+        for (e, want) in &cases {
+            let class = fault_class(e).unwrap_or_else(|| panic!("{e:?} has no class"));
+            assert_eq!(class, want, "{e:?}");
+            let line = fstp_obs::encode_log(&fstp_obs::LogEvent::Fault {
+                method: fstp_obs::Method::Post,
+                route: "/api/v1/{op}",
+                class,
+                status: 500,
+                elapsed: std::time::Duration::from_micros(1),
+            })
+            .unwrap_or_else(|err| panic!("{class} does not encode: {err:?}"));
+            assert!(line.contains(&format!("\"class\":\"{class}\"")), "{line}");
+        }
+    }
 }

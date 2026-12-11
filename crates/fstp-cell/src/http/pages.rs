@@ -65,6 +65,8 @@ pub const MAX_ASSETS: usize = 128;
 /// The longest asset file name.
 const MAX_NAME: usize = 64;
 
+const SHELL: &str = "shell.html";
+
 /// The media type of the shell.
 pub const HTML: &str = "text/html; charset=utf-8";
 /// The media type of a module.
@@ -155,13 +157,23 @@ fn read_file(path: &Path) -> Result<Vec<u8>, PagesError> {
     std::fs::read(path).map_err(|_| PagesError::Read(shown()))
 }
 
+/// What else a module directory may hold beside its modules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Beside {
+    /// Nothing: a compiled directory of its own.
+    Nothing,
+    /// The shell and stylesheets: an installed release directory.
+    Sources,
+}
+
 /// The assets of `dir` whose media type is `want`, keyed by `prefix` and
 /// the file name. Directories are skipped, and every other entry must be
-/// an asset of an allowed name.
+/// an asset of an allowed name, or one of the files `beside` admits.
 fn load_dir(
     dir: &Path,
     prefix: &str,
     want: &'static str,
+    beside: Beside,
     out: &mut BTreeMap<String, Asset>,
 ) -> Result<(), PagesError> {
     let shown = || dir.display().to_string();
@@ -187,6 +199,9 @@ fn load_dir(
             // and a compiled one holds only modules: other files of an
             // allowed form are not this directory's assets.
             _ if want == CSS => continue,
+            // Their own pass loads them.
+            Some(CSS) if beside == Beside::Sources => continue,
+            None if beside == Beside::Sources && name == SHELL => continue,
             _ => return Err(PagesError::Name(name.to_owned())),
         }
         if out.len() >= MAX_ASSETS {
@@ -208,6 +223,7 @@ impl Pages {
     /// Loads the pages from `compiled`, the `tsc` output of `web/src/auth`
     /// (`web/dist/auth`), and `sources`, the directory `web/src/auth` that
     /// holds the shell and the stylesheets (module documentation).
+    /// Both name one directory in an installed release.
     ///
     /// # Errors
     ///
@@ -215,14 +231,19 @@ impl Pages {
     /// symbolic link, a name outside the grammar, a file over
     /// [`MAX_ASSET`] bytes, or more than [`MAX_ASSETS`] assets.
     pub fn load(compiled: &Path, sources: &Path) -> Result<Pages, PagesError> {
-        let shell = read_file(&sources.join("shell.html"))?;
+        let beside = if compiled == sources {
+            Beside::Sources
+        } else {
+            Beside::Nothing
+        };
+        let shell = read_file(&sources.join(SHELL))?;
         let mut assets = BTreeMap::new();
-        load_dir(compiled, "", JAVASCRIPT, &mut assets)?;
+        load_dir(compiled, "", JAVASCRIPT, beside, &mut assets)?;
         let pages = compiled.join("pages");
         if std::fs::symlink_metadata(&pages).is_ok_and(|m| m.is_dir()) {
-            load_dir(&pages, "pages/", JAVASCRIPT, &mut assets)?;
+            load_dir(&pages, "pages/", JAVASCRIPT, Beside::Nothing, &mut assets)?;
         }
-        load_dir(sources, "", CSS, &mut assets)?;
+        load_dir(sources, "", CSS, Beside::Nothing, &mut assets)?;
         if !assets.contains_key("main.js") {
             return Err(PagesError::Missing("main.js"));
         }
@@ -342,5 +363,22 @@ mod tests {
             headless.landing_on_account(),
             Err(PagesError::Missing(_))
         ));
+    }
+
+    #[test]
+    fn adr003_pages_load_from_one_merged_directory() {
+        let dir = std::env::temp_dir().join(format!("fstp_pages_merged_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.js"), b"export {};\n").unwrap();
+        std::fs::write(dir.join("auth.css"), b"main { }\n").unwrap();
+        std::fs::write(dir.join("shell.html"), b"<!doctype html><head></head>").unwrap();
+        let pages = Pages::load(&dir, &dir).unwrap();
+        assert!(pages.asset("main.js").is_some());
+        assert_eq!(pages.asset("auth.css").unwrap().content_type, CSS);
+        assert!(pages.asset("shell.html").is_none());
+        std::fs::write(dir.join("main.js.map"), b"{}").unwrap();
+        assert!(matches!(Pages::load(&dir, &dir), Err(PagesError::Name(_))));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

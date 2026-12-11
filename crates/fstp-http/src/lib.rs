@@ -132,7 +132,7 @@ pub use crate::error::{InvalidInput, ParseError, ParseErrorKind};
 pub use crate::handler::{Handler, HandlerFn, handler_fn};
 pub use crate::header::{HeaderName, HeaderValue, Headers};
 pub use crate::limits::Limits;
-pub use crate::message::{BodyKind, Request, RequestHead, Response, ResponseHead};
+pub use crate::message::{BodyKind, LogNote, Request, RequestHead, Response, ResponseHead};
 pub use crate::method::Method;
 pub use crate::navigation::is_page_navigation;
 pub use crate::router::{RouteError, Router};

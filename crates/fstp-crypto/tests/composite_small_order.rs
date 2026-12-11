@@ -165,3 +165,39 @@ fn i90_teeth_small_order_rows_are_weak_ed25519_keys_for_aws_lc() {
         assert!(hits > 0, "row {h} verified no message");
     }
 }
+
+/// I-90: the lone Ed25519 key check refuses every small-order spelling
+/// with `InvalidKey`, as the composite decoder refuses its Ed25519 half.
+#[test]
+fn i90_ed25519_key_check_refuses_small_order_keys() {
+    for e in small_order_spellings() {
+        assert_eq!(
+            composite::ed25519_public_key_check(&e),
+            Err(CryptoError::InvalidKey),
+            "small-order Ed25519 key {e:02x?} accepted"
+        );
+    }
+}
+
+/// I-90: the lone Ed25519 key check accepts a generated key.
+#[test]
+fn i90_ed25519_key_check_accepts_a_generated_key() {
+    let key = fstp_crypto::sig::Ed25519SigningKey::generate().unwrap();
+    assert_eq!(
+        composite::ed25519_public_key_check(&key.public_key()),
+        Ok(())
+    );
+}
+
+/// I-90: the lone Ed25519 key check refuses any other length, including
+/// none, with `InvalidLength`.
+#[test]
+fn i90_ed25519_key_check_refuses_a_wrong_length() {
+    for len in [0, 31, 33, 64] {
+        assert_eq!(
+            composite::ed25519_public_key_check(&vec![9; len]),
+            Err(CryptoError::InvalidLength),
+            "{len} bytes"
+        );
+    }
+}

@@ -130,13 +130,7 @@ impl<R: Runtime, V: Send + Sync> fstp_api_core::port::Sessions for CellSessions<
         {
             return Err(PortError::Refused);
         }
-        let view = SessionView {
-            id: row.id,
-            account: row.account,
-            method: row.method,
-            started: row.started,
-            last_used: row.last_used,
-        };
+        let view = view_at(&row, now);
         match gate::admit(
             &s,
             &view,
@@ -160,6 +154,27 @@ impl<R: Runtime, V: Send + Sync> fstp_api_core::port::Sessions for CellSessions<
             phishing_resistant: phishing_resistant(row.method),
             tenant_admin: s.tenant().is_admin(row.account),
         })
+    }
+}
+
+/// How far past a request's `now` a concurrent request of the same session
+/// may have touched it. A last use further ahead is a clock that went
+/// back, and still refuses (P-72).
+const CONCURRENT_TOUCH_US: i64 = 5_000_000;
+
+/// The session as it stands at `now`, taken when the request started. A
+/// concurrent request's later touch proves the session live, so a last
+/// use up to [`CONCURRENT_TOUCH_US`] ahead counts as a use at `now`.
+pub(super) fn view_at(row: &crate::routes::SessionRow, now: Timestamp) -> SessionView {
+    let ahead = row.last_used.micros().saturating_sub(now.micros());
+    let last_used = if (0..=CONCURRENT_TOUCH_US).contains(&ahead) {
+        now
+    } else {
+        row.last_used
+    };
+    SessionView {
+        last_used,
+        ..row.view()
     }
 }
 
@@ -266,13 +281,7 @@ impl<R: Runtime, V: Send + Sync> StepUp for CellStepUp<R, V> {
             .into_iter()
             .find(|r| r.id == session && r.account == account)
             .ok_or(PortError::Refused)?;
-        let view = SessionView {
-            id: row.id,
-            account: row.account,
-            method: row.method,
-            started: row.started,
-            last_used: row.last_used,
-        };
+        let view = view_at(&row, now);
         let stepup = super::engine::stepup_view_of(&self.0, &state, id).await?;
         let command = fstp_cell_core::CellCommand::Ops(
             fstp_cell_core::ops::OpsCommand::ApproveAgentConsent {
@@ -297,5 +306,70 @@ impl<R: Runtime, V: Send + Sync> StepUp for CellStepUp<R, V> {
             Err(crate::engine::EngineError::Exec(_)) => Err(PortError::Refused),
             Err(_) => Err(PortError::Unavailable),
         }
+    }
+}
+
+#[cfg(test)]
+mod idle_clock_tests {
+    use super::*;
+    use crate::routes::SessionRow;
+    use fstp_auth::{SessionDeny, SessionLifetimes, admit_session};
+
+    const MIN: i64 = 60_000_000;
+
+    fn row(started: i64, last_used: i64) -> SessionRow {
+        SessionRow {
+            id: [7; 16],
+            account: AccountId::from_raw(7),
+            method: Method::Passkey,
+            started: Timestamp::from_micros(started),
+            last_used: Timestamp::from_micros(last_used),
+            credential: None,
+        }
+    }
+
+    fn admitted(started: i64, last_used: i64, now: i64) -> Result<(), SessionDeny> {
+        let now = Timestamp::from_micros(now);
+        admit_session(
+            false,
+            &view_at(&row(started, last_used), now),
+            now,
+            &SessionLifetimes::DEFAULT,
+        )
+    }
+
+    #[test]
+    fn p72_a_later_touch_by_a_concurrent_request_keeps_the_session() {
+        assert_eq!(admitted(0, 10 * MIN + 5, 10 * MIN), Ok(()));
+        assert_eq!(admitted(0, 10 * MIN, 10 * MIN), Ok(()));
+    }
+
+    #[test]
+    fn p72_a_last_use_far_ahead_still_refuses() {
+        assert_eq!(
+            admitted(0, 10 * MIN + CONCURRENT_TOUCH_US, 10 * MIN),
+            Ok(())
+        );
+        assert_eq!(
+            admitted(0, 10 * MIN + CONCURRENT_TOUCH_US + 1, 10 * MIN),
+            Err(SessionDeny::SessionEnded)
+        );
+        assert_eq!(
+            admitted(0, 20 * MIN, 10 * MIN),
+            Err(SessionDeny::SessionEnded)
+        );
+    }
+
+    #[test]
+    fn p72_the_session_lifetimes_still_end_a_session() {
+        assert_eq!(admitted(0, 0, 31 * MIN), Err(SessionDeny::SessionEnded));
+        assert_eq!(
+            admitted(0, 12 * 60 * MIN, 12 * 60 * MIN + 1),
+            Err(SessionDeny::SessionEnded)
+        );
+        assert_eq!(
+            admitted(10 * MIN, 10 * MIN, 10 * MIN - 1),
+            Err(SessionDeny::SessionEnded)
+        );
     }
 }

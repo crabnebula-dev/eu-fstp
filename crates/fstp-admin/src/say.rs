@@ -40,12 +40,45 @@ fn render(parts: &[Part<'_>]) -> String {
     s
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The lines said while [`captured`] runs on this thread.
+    static CAPTURED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Keeps `line` when [`captured`] runs on this thread, with `stream`
+/// before it. Whether it was kept.
+#[cfg(test)]
+fn kept(stream: &str, line: &str) -> bool {
+    CAPTURED.with(|c| match c.borrow_mut().as_mut() {
+        Some(lines) => {
+            lines.push(format!("{stream}: {}", line.trim_end_matches('\n')));
+            true
+        }
+        None => false,
+    })
+}
+
+/// Runs `f` and returns the lines it said instead of writing them, each
+/// after `out: ` or `err: ` for its stream.
+#[cfg(test)]
+pub(crate) fn captured<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    CAPTURED.with(|c| *c.borrow_mut() = Some(Vec::new()));
+    let r = f();
+    let lines = CAPTURED.with(|c| c.borrow_mut().take()).unwrap_or_default();
+    (r, lines)
+}
+
 /// Writes one line to standard output.
 #[allow(
     clippy::disallowed_methods,
     reason = "ADR-028 Human output, interim, pending Daniel"
 )]
 pub fn out(parts: &[Part<'_>]) {
+    #[cfg(test)]
+    if kept("out", &render(parts)) {
+        return;
+    }
     let mut o = std::io::stdout();
     let _ = o
         .write_all(render(parts).as_bytes())
@@ -58,6 +91,10 @@ pub fn out(parts: &[Part<'_>]) {
     reason = "ADR-028 Human output, interim, pending Daniel"
 )]
 pub fn err(parts: &[Part<'_>]) {
+    #[cfg(test)]
+    if kept("err", &render(parts)) {
+        return;
+    }
     let mut o = std::io::stderr();
     let _ = o
         .write_all(render(parts).as_bytes())

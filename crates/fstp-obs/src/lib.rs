@@ -38,7 +38,7 @@ pub mod witness_copy;
 
 use crate::assurance::{Assurance, DeploymentMode, HostCheck};
 pub use crate::encode::{
-    MAX_ROUTE_LEN, MAX_RULE_LEN, UNROUTED, encode_log, encode_metric, log_to_stderr,
+    MAX_ROUTE_LEN, MAX_RULE_LEN, UNROUTED, encode_log, encode_metric, is_rule_ref, log_to_stderr,
     metric_to_stdout, write_log, write_metric,
 };
 
@@ -168,6 +168,26 @@ pub enum LogEvent {
         /// The response status code.
         status: u16,
     },
+    /// A request answered 500 after an internal fault of this class, such
+    /// as `fault.store.unavailable`. Only the log names the class.
+    Fault {
+        /// The request method.
+        method: Method,
+        /// The route template that matched, or [`UNROUTED`].
+        route: &'static str,
+        /// The fault class: `fault.` then lower-case words joined by `.`.
+        class: &'static str,
+        /// The response status code.
+        status: u16,
+        /// Time from the end of the request head to the end of the response.
+        elapsed: Duration,
+    },
+    /// A store write failed after an internal fault of this class, such
+    /// as `fault.pending.witness`. Only the log names the class.
+    StoreFault {
+        /// The fault class: `fault.` then lower-case words joined by `.`.
+        class: &'static str,
+    },
     /// Key custody started, at this assurance for I-81 (I-81 NOTE of
     /// 2026-11-01, ADR-004 part 2).
     KeyCustodyStarted {
@@ -249,6 +269,24 @@ impl fmt::Debug for LogEvent {
                 .field("route", &encode::shown_route(route))
                 .field("rule", &encode::shown_rule(rule))
                 .field("status", &status)
+                .finish(),
+            Self::Fault {
+                method,
+                route,
+                class,
+                status,
+                elapsed,
+            } => f
+                .debug_struct("Fault")
+                .field("method", &method)
+                .field("route", &encode::shown_route(route))
+                .field("class", &encode::shown_fault(class))
+                .field("status", &status)
+                .field("elapsed", &elapsed)
+                .finish(),
+            Self::StoreFault { class } => f
+                .debug_struct("StoreFault")
+                .field("class", &encode::shown_fault(class))
                 .finish(),
             Self::KeyCustodyStarted { mode, assurance } => f
                 .debug_struct("KeyCustodyStarted")

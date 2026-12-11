@@ -1726,20 +1726,10 @@ pub(crate) async fn add_passkey<B: Backend>(ctx: &Ctx<B>, req: &Request, caller:
 /// start, and inside P-72 under I-77 (design sections 5.4 and 8.2). The API
 /// core's session port reads the same rule (ADR-026 record of lane L5).
 pub(crate) fn live(s: &CellState, row: &SessionRow, holdings: bool, now: Timestamp) -> bool {
-    let view = view_of(row);
+    let view = row.view();
     !s.auth().session_ended(row.id)
         && !s.binding_ended_between(row.account, row.started, now)
         && fstp_auth::admit_session(holdings, &view, now, &lifetimes(s)).is_ok()
-}
-
-fn view_of(row: &SessionRow) -> SessionView {
-    SessionView {
-        id: row.id,
-        account: row.account,
-        method: row.method,
-        started: row.started,
-        last_used: row.last_used,
-    }
 }
 
 const fn method_name(m: Method) -> &'static str {
@@ -1765,7 +1755,34 @@ fn session_rows(rows: &[SessionRow]) -> SessionRows {
             })
         })
         .collect();
-    SessionRows::new(rows.iter().map(view_of).collect(), logins)
+    SessionRows::new(rows.iter().map(SessionRow::view).collect(), logins)
+}
+
+/// The rows of a finished `read` that are live sessions of `a` on `s`, by
+/// id. Samples the clock only after the read has finished, so changes
+/// observed during that read use the later sample (P-72). The HTTP
+/// session routes, recovery completion and the API core's session port
+/// all list through it.
+///
+/// It takes the result of the read rather than the read's future. An
+/// async wrapper would store that future again in each caller's state.
+/// Debug-build route futures then outgrow a worker thread's stack.
+///
+/// # Errors
+///
+/// The error of `read`.
+pub(crate) fn live_after<E>(
+    s: &CellState,
+    a: AccountId,
+    read: Result<Vec<SessionRow>, E>,
+    clock: impl FnOnce() -> Timestamp,
+) -> Result<Vec<SessionRow>, E> {
+    let mut rows = read?;
+    let now = clock();
+    let holdings = holds(s, a, now);
+    rows.retain(|r| r.account == a && live(s, r, holdings, now));
+    rows.sort_by_key(|r| r.id);
+    Ok(rows)
 }
 
 /// The live sessions of the caller's account.
@@ -1774,17 +1791,9 @@ async fn live_sessions<B: Backend>(
     s: &CellState,
     caller: &Caller,
 ) -> Result<Vec<SessionRow>, Reply> {
-    let now = ctx.backend.now();
     let account = caller.view.account;
-    let holdings = holds(s, account, now);
-    let mut rows = ctx
-        .backend
-        .sessions_of(account)
-        .await
-        .map_err(unavailable)?;
-    rows.retain(|r| r.account == account && live(s, r, holdings, now));
-    rows.sort_by_key(|r| r.id);
-    Ok(rows)
+    let read = ctx.backend.sessions_of(account).await;
+    live_after(s, account, read, || ctx.backend.now()).map_err(unavailable)
 }
 
 /// `GET /auth/sessions` (Session, R-LG-04): the account's own live
@@ -1859,7 +1868,7 @@ pub(crate) async fn end_session<B: Backend>(ctx: &Ctx<B>, req: &Request, caller:
         Ok(r) => r,
         Err(reply) => return reply,
     };
-    let views: Vec<SessionView> = rows.iter().map(view_of).collect();
+    let views: Vec<SessionView> = rows.iter().map(SessionRow::view).collect();
     if !may_end_session(&views, caller.view.account, id) {
         return Reply::refuse(StatusCode::NOT_FOUND, None, "session");
     }
@@ -2470,13 +2479,11 @@ async fn complete_recovery<B: Backend>(
         Err(f) => return unavailable(f),
     };
     let account = token.account;
-    let holdings = holds(&s, account, now);
-    let mut rows = match ctx.backend.sessions_of(account).await {
+    let read = ctx.backend.sessions_of(account).await;
+    let rows = match live_after(&s, account, read, || ctx.backend.now()) {
         Ok(r) => r,
         Err(f) => return unavailable(f),
     };
-    rows.retain(|r| r.account == account && live(&s, r, holdings, now));
-    rows.sort_by_key(|r| r.id);
     let command_id = match random::<16>() {
         Ok(id) => id,
         Err(r) => return r,

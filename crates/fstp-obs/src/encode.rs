@@ -98,16 +98,42 @@ fn is_rule_tail(prefix: &str, tail: &str) -> bool {
     number_ok && group_ok
 }
 
-/// A rule reference such as `I-78`, `R-NF-02`, `SoD-08` or `TH-18`: a known
-/// SPEC prefix, then `-` groups that end in a digit group, at most
-/// [`MAX_RULE_LEN`] bytes. A name or other word is refused.
-pub(crate) fn check_rule(rule: &'static str) -> Result<&'static str, ObsError> {
-    let ok = rule.len() <= MAX_RULE_LEN
+/// Whether `rule` is a rule reference such as `I-78`, `R-NF-02`, `SoD-08`
+/// or `TH-18`: a known SPEC prefix, then `-` groups that end in a digit
+/// group, at most [`MAX_RULE_LEN`] bytes. A name or other word is not.
+#[must_use]
+pub fn is_rule_ref(rule: &str) -> bool {
+    rule.len() <= MAX_RULE_LEN
         && RULE_PREFIXES
             .iter()
-            .any(|p| rule.strip_prefix(p).is_some_and(|t| is_rule_tail(p, t)));
-    if ok {
+            .any(|p| rule.strip_prefix(p).is_some_and(|t| is_rule_tail(p, t)))
+}
+
+/// `rule` when it is a rule reference ([`is_rule_ref`]).
+pub(crate) fn check_rule(rule: &'static str) -> Result<&'static str, ObsError> {
+    if is_rule_ref(rule) {
         Ok(rule)
+    } else {
+        Err(ObsError::InvalidRule)
+    }
+}
+
+/// A fault class such as `fault.store.unavailable`: `fault`, then one to
+/// three `.`-joined words of lower-case letters and `_`, at most
+/// [`MAX_RULE_LEN`] bytes. Anything else, a name or a value, is refused.
+pub(crate) fn check_fault(class: &'static str) -> Result<&'static str, ObsError> {
+    let words = class
+        .strip_prefix("fault.")
+        .map(|t| t.split('.').collect::<Vec<_>>());
+    let ok = class.len() <= MAX_RULE_LEN
+        && words.is_some_and(|w| {
+            (1..=3).contains(&w.len())
+                && w.iter().all(|x| {
+                    !x.is_empty() && x.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                })
+        });
+    if ok {
+        Ok(class)
     } else {
         Err(ObsError::InvalidRule)
     }
@@ -120,6 +146,11 @@ const REFUSED: &str = "<refused>";
 /// and `<refused>` otherwise.
 pub(crate) fn shown_route(route: &'static str) -> &'static str {
     check_route(route).unwrap_or(REFUSED)
+}
+
+/// The fault class for a `Debug` view, as [`shown_rule`] does for a rule.
+pub(crate) fn shown_fault(class: &'static str) -> &'static str {
+    check_fault(class).unwrap_or(REFUSED)
 }
 
 /// The rule for a `Debug` view: the rule when it passes [`check_rule`], and
@@ -206,6 +237,21 @@ pub fn encode_log(event: &LogEvent) -> Result<String, ObsError> {
             .text("route", check_route(route)?)
             .text("rule", check_rule(rule)?)
             .number("status", u64::from(status)),
+        LogEvent::Fault {
+            method,
+            route,
+            class,
+            status,
+            elapsed,
+        } => Line::new("fault")
+            .text("method", method.as_str())
+            .text("route", check_route(route)?)
+            .text("class", check_fault(class)?)
+            .number("status", u64::from(status))
+            .number("elapsed_us", micros(elapsed)),
+        LogEvent::StoreFault { class } => {
+            Line::new("store_fault").text("class", check_fault(class)?)
+        }
         LogEvent::KeyCustodyStarted { mode, assurance } => {
             let line = Line::new("key_custody_started")
                 .text("mode", mode.as_str())
@@ -600,6 +646,63 @@ mod tests {
         };
         assert_eq!(write_log(&mut bad, &e), Err(ObsError::InvalidRule));
         assert!(bad.is_empty());
+    }
+
+    #[test]
+    fn r_nf_02_a_fault_line_names_its_class() {
+        let fault = |class| LogEvent::Fault {
+            method: Method::Post,
+            route: "/api/v1/{op}",
+            class,
+            status: 500,
+            elapsed: Duration::from_micros(7),
+        };
+        assert_eq!(
+            encode_log(&fault("fault.store.unavailable")).as_deref(),
+            Ok(
+                "{\"event\":\"fault\",\"method\":\"POST\",\"route\":\"/api/v1/{op}\",\"class\":\"fault.store.unavailable\",\"status\":500,\"elapsed_us\":7}\n"
+            )
+        );
+        assert_eq!(
+            encode_log(&LogEvent::StoreFault {
+                class: "fault.pending.witness"
+            })
+            .as_deref(),
+            Ok("{\"event\":\"store_fault\",\"class\":\"fault.pending.witness\"}\n")
+        );
+        assert_eq!(
+            encode_log(&LogEvent::StoreFault {
+                class: "fault.Alice"
+            }),
+            Err(ObsError::InvalidRule)
+        );
+        for class in [
+            "fault.unfoldable.inconsistent",
+            "fault.protocol",
+            "fault.store",
+        ] {
+            assert!(encode_log(&fault(class)).is_ok(), "{class}");
+        }
+        for class in [
+            "",
+            "fault.",
+            "fault..x",
+            "fault.Store",
+            "store.unavailable",
+            "fault.a.b.c.d",
+            "fault.alice@example.com",
+            "fault.x y",
+        ] {
+            assert_eq!(
+                encode_log(&fault(class)),
+                Err(ObsError::InvalidRule),
+                "{class}"
+            );
+            assert!(
+                format!("{:?}", fault(class)).contains("<refused>"),
+                "{class}"
+            );
+        }
     }
 
     /// R-NF-02: the stream writers refuse what `encode_log` refuses, before

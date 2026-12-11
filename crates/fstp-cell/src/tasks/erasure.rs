@@ -806,14 +806,19 @@ impl<C> std::fmt::Debug for ErasureRunner<C> {
     }
 }
 
+/// The epoch of the App chain's first root. Custody creates a new chain at
+/// epoch 1 and refuses any other (ADR-004 "Epochs without gaps").
+pub const ROOT_EPOCH: u64 = 1;
+
 /// A fresh request id for a custody call.
 fn request_id() -> Result<RequestId, CellError> {
     RequestId::generate().map_err(|_| keys_err("request id"))
 }
 
 impl<C: Custody> ErasureRunner<C> {
-    /// Creates the chain at epoch 0 for `cell`: root `R(0)` in custody and
-    /// a fresh `S(0)` wrapped under it, each custody call recorded first.
+    /// Creates the chain at epoch [`ROOT_EPOCH`] for `cell`: root `R(1)` in
+    /// custody and a fresh `S(1)` wrapped under it, each custody call
+    /// recorded first.
     ///
     /// # Errors
     ///
@@ -829,7 +834,7 @@ impl<C: Custody> ErasureRunner<C> {
             engine,
             store: Keystore {
                 cell,
-                chain_state: ChainState::genesis(Epoch(0)),
+                chain_state: ChainState::genesis(Epoch(ROOT_EPOCH)),
                 roots: BTreeMap::new(),
                 receipts: BTreeMap::new(),
                 groups: BTreeMap::new(),
@@ -845,7 +850,7 @@ impl<C: Custody> ErasureRunner<C> {
                 persist: tables::Persist::default(),
                 snapshots: None,
             },
-            chain: ChainState::genesis(Epoch(0)),
+            chain: ChainState::genesis(Epoch(ROOT_EPOCH)),
             work: Work::new(SealKey::generate().map_err(CellError::Custody)?),
             events: Vec::new(),
             erased: Vec::new(),
@@ -854,9 +859,12 @@ impl<C: Custody> ErasureRunner<C> {
             daily_started: fstp_obs::snapshot_status::now(),
             daily_last: None,
         };
-        let root = runner.create_root(0).await?;
-        let wrapped = runner.wrap(&root, &runner.work.current, 0).await?;
-        runner.store.roots.insert(0, RootRow { root, wrapped });
+        let root = runner.create_root(ROOT_EPOCH).await?;
+        let wrapped = runner.wrap(&root, &runner.work.current, ROOT_EPOCH).await?;
+        runner
+            .store
+            .roots
+            .insert(ROOT_EPOCH, RootRow { root, wrapped });
         Ok(runner)
     }
 

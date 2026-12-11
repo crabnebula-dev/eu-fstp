@@ -23,7 +23,7 @@ import { frame } from "../applicant/ui.js";
 import { type Child, h } from "../core/dom.js";
 import { type I18n, type Label, createI18n } from "../core/i18n.js";
 import { createRouter, type Router } from "../core/router.js";
-import { myRoles } from "../home/session.js";
+import { type RolesAnswer, myRoles } from "../home/session.js";
 import { homeLabel } from "../home/nav.js";
 import { type Guard, browserEnv, isId, isText, list, oneOf, readOp, record } from "../reviewer/kit.js";
 import { SITE_LABELS } from "./messages.en.js";
@@ -90,6 +90,34 @@ function verificationChip(v: Verification | null): HTMLElement {
   ]);
 }
 
+/**
+ * The "Roles held" row of the profile. An account the setup gate holds
+ * back sees the setup notice, never a failure (ADR-021).
+ */
+export function rolesHeld(a: RolesAnswer): Child {
+  if (a.kind === "setting_up") {
+    return h("span", { "data-setup": "" }, [homeLabel("home.setup_notice")]);
+  }
+  if (a.kind !== "roles") {
+    return t("me.failed");
+  }
+  const items: HTMLElement[] = [];
+  if (a.roles.tenantAdmin) {
+    items.push(h("li", {}, [t("me.profile.tenant_admin")]));
+  }
+  for (const b of a.roles.roles) {
+    const role = homeLabel(`role.${b.role}`);
+    items.push(
+      h("li", {}, [
+        b.proposal === null
+          ? t("me.profile.role", { role, programme: b.programme })
+          : t("me.profile.role_proposal", { role, proposal: b.proposal, programme: b.programme }),
+      ]),
+    );
+  }
+  return items.length === 0 ? h("p", {}, [t("me.profile.roles.none")]) : h("ul", {}, items);
+}
+
 /** Mounts the profile page `/app/me`. */
 function mountProfile(): void {
   const f = frame(t("me.title"));
@@ -141,27 +169,7 @@ function mountProfile(): void {
     verification.replaceChildren(...parts);
   });
 
-  void myRoles().then((a) => {
-    if (a.kind !== "roles") {
-      roles.replaceChildren(t("me.failed"));
-      return;
-    }
-    const items: HTMLElement[] = [];
-    if (a.roles.tenantAdmin) {
-      items.push(h("li", {}, [t("me.profile.tenant_admin")]));
-    }
-    for (const b of a.roles.roles) {
-      const role = homeLabel(`role.${b.role}`);
-      items.push(
-        h("li", {}, [
-          b.proposal === null
-            ? t("me.profile.role", { role, programme: b.programme })
-            : t("me.profile.role_proposal", { role, proposal: b.proposal, programme: b.programme }),
-        ]),
-      );
-    }
-    roles.replaceChildren(items.length === 0 ? h("p", {}, [t("me.profile.roles.none")]) : h("ul", {}, items));
-  });
+  void myRoles().then((a) => roles.replaceChildren(rolesHeld(a)));
 
   void readOp(env, "me.sessions", {}, isSessions).then((s) => {
     if (!s.ok) {

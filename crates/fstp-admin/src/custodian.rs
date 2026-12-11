@@ -512,6 +512,7 @@ pub fn custodian_service(bin: &Path, port: u16) -> Service {
         user: Some(crate::stack::KEYD_USER.into()),
         unit_lines: vec![
             format!("StateDirectory={}", CUSTODIAN_UNIT),
+            crate::stack::PRIVATE_STATE_DIR.into(),
             format!("RuntimeDirectory={}", CUSTODIAN_UNIT),
             "RuntimeDirectoryPreserve=yes".into(),
             format!(
