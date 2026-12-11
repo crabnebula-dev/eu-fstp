@@ -70,6 +70,8 @@ Then open the demo page at `http://127.0.0.1:8641/demo`. It lists the people of 
 
 The site runs on your machine only, on loopback, with synthetic data. It needs Node.js 24.11.1 with `npm ci` run once in `web/` and `e2e/`, and the Rust toolchain of `rust-toolchain.toml`.
 
+Run `make` to list short commands for the usual jobs: `make setup` for the npm packages, `make check` for the fast CI checks, `make test`, `make demo`, `make demo-reset` and `make demo-stop`. Each runs the same command as CI or the script below.
+
 1. Build and start it. The command compiles the pages with tsc, packs the assets, builds the test cell and seeds the scene "review stage1":
 
    ```sh
@@ -109,6 +111,7 @@ The Playwright specs run against two stacks. `tools/demo/run.sh e2e` runs every 
 | `crates/` | Platform crates in Rust. Each parser-bearing crate has a cargo-fuzz project in `fuzz/`. |
 | `tools/deps-check/` | CI gate for the dependency policy, the no-Python rule and fuzz-target presence. |
 | `tools/fuzz-all.sh` | Runs every fuzz target for a fixed time. |
+| `Makefile` | Short names for the common commands. Run `make` for the list. |
 | `web/` | The pages, in TypeScript with no framework (ADR-014). |
 | `e2e/` | Playwright journeys against the demo cell. |
 | `tools/demo/run.sh` | Starts, seeds and stops the demo cell. |
