@@ -46,6 +46,10 @@ const LABELS: Readonly<Record<string, string>> = {
   "onboarding.section.failed": "This part did not load.",
   "onboarding.section.retry": "Try again",
   "onboarding.locked": "This step opens once every earlier step is validated.",
+  "onboarding.second_admin.title": "Your organisation needs a second administrator",
+  "onboarding.second_admin.text":
+    "You can invite them now from the onboarding summary, before the steps are done. An invitation counts once they have created their passkey.",
+  "onboarding.second_admin.go": "Invite the second administrator",
   "onboarding.locked_go": "Go to the step that is open",
   "onboarding.save": "Save and validate this step",
   "onboarding.values_invalid": "These values cannot be sent as they are. Reload the page and try again.",

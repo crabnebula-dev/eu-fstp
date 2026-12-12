@@ -46,7 +46,7 @@ import {
   type StepView,
 } from "../model.js";
 import { badge, button, buttonClass, callout, linkButton, skeleton, stepTone } from "../../ui/kit.js";
-import { PATHS, loadSteps, statusText, statusesOf, stepName, stepNav, stepState, progressBox } from "./common.js";
+import { PATHS, loadSteps, secondAdminHint, statusText, statusesOf, stepName, stepNav, stepState, progressBox } from "./common.js";
 import { loadSignatories, signatorySection } from "./signatories.js";
 
 /** The text of a save outcome code. */
@@ -382,13 +382,6 @@ function adminSection(alert: HTMLElement, admins: readonly AdminRow[], reload: (
   ]);
 }
 
-/** Reads the tenant admins, or shows why not in `alert`. */
-async function loadAdmins(alert: HTMLElement): Promise<AdminRow[] | null> {
-  const o = await call("tenant.list_admins", [], undefined, (v) => readAdmins(v) !== null);
-  if (report(alert, o) || o.kind !== "done") return null;
-  return readAdmins(o.body);
-}
-
 /** A plain card around a section that brings its own heading. */
 function boxed(section: HTMLElement): HTMLElement {
   return h("div", { class: "ui-card" }, [h("div", { class: "ui-card__body" }, [section])]);
@@ -431,7 +424,8 @@ export function mount(step: OnboardingStep, signal?: AbortSignal): void {
     body,
   ]);
   const extras = h("div", { id: "onboarding-extras" });
-  main.append(h("div", { class: "ui-wizard" }, [nav, h("div", {}, [stepCard, extras])]));
+  const hint = h("div", { class: "ui-page-hint" });
+  main.append(hint, h("div", { class: "ui-wizard" }, [nav, h("div", {}, [stepCard, extras])]));
 
   /** Shows fresh statuses in the stepper, the progress bar and the badge. */
   const show = (statuses: Readonly<Record<string, StepStatus>>): void => {
@@ -471,7 +465,15 @@ export function mount(step: OnboardingStep, signal?: AbortSignal): void {
     show(statuses);
     const view = steps.get(step);
     if (view === undefined) return failed(why);
-    if (!openableSteps(statuses).includes(step)) {
+    const unlocked = openableSteps(statuses).includes(step);
+    // Every step page reads the admins, for the pointer to the second
+    // admin's invitation; Organisation and Administrators also need them.
+    const adminsRead = await call("tenant.list_admins", [], undefined, (v) => readAdmins(v) !== null);
+    if (left()) return;
+    const known = adminsRead.kind === "done" ? readAdmins(adminsRead.body) : null;
+    const pointer = secondAdminHint(known, unlocked && step === "administrators");
+    hint.replaceChildren(...(pointer === null ? [] : [pointer]));
+    if (!unlocked) {
       const open = nextOpenStep(statuses) ?? openableSteps(statuses).slice(-1)[0] ?? "organisation";
       body.replaceChildren(
         h("div", { class: "ui-card__body" }, [
@@ -484,9 +486,11 @@ export function mount(step: OnboardingStep, signal?: AbortSignal): void {
       return;
     }
     const needsAdmins = step === "organisation" || step === "administrators";
-    const admins = needsAdmins ? await loadAdmins(why) : [];
-    if (left()) return;
-    if (admins === null) return failed(why);
+    let admins: readonly AdminRow[] = [];
+    if (needsAdmins) {
+      if (report(why, adminsRead) || known === null) return failed(why);
+      admins = known;
+    }
     const outcome = h("p", { id: "onboarding-outcome", role: "status", class: "fstp-status" });
     const next = nextOnboardingStep(step);
     const nextBox = h("div", { class: "ui-step-next" });
