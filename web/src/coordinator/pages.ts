@@ -572,7 +572,6 @@ async function mountBoard(env: PageEnv, params: Readonly<Record<string, string>>
       }
       // ADR-023: the people of the proposal, each with an Unmask control.
       action.push(
-        " ",
         h("a", { id: `unmask-link-${r.proposal}`, href: `/app/proposals/${r.proposal}/parties` }, [
           t.label("coord.unmask.link", { id: r.proposal }),
         ]),
@@ -581,7 +580,7 @@ async function mountBoard(env: PageEnv, params: Readonly<Record<string, string>>
         h("th", { scope: "row" }, [proposalName(t, r.proposal)]),
         h("td", {}, [r.title]),
         h("td", {}, [stateChip(t, r.state)]),
-        h("td", {}, action),
+        h("td", {}, [h("div", { class: "row-actions" }, action)]),
       ]);
     });
     // NOTE 3, R-EV-01: a selected proposal keeps counting as selected once

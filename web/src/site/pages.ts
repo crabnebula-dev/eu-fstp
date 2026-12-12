@@ -21,6 +21,7 @@
 
 import { frame } from "../applicant/ui.js";
 import { type Child, h } from "../core/dom.js";
+import { loading } from "../ui/kit.js";
 import { type I18n, type Label, createI18n } from "../core/i18n.js";
 import { createRouter, type Router } from "../core/router.js";
 import { myRoles } from "../home/session.js";
@@ -94,9 +95,9 @@ function verificationChip(v: Verification | null): HTMLElement {
 function mountProfile(): void {
   const f = frame(t("me.title"));
   const env = browserEnv(document.body);
-  const verification = h("dd", {}, [h("span", { "aria-busy": "true" }, [t("me.loading")])]);
+  const verification = h("dd", {}, [loading(t("me.loading"), 1)]);
   const roles = h("dd", {}, []);
-  const sessions = h("div", {}, [h("p", { "aria-busy": "true" }, [t("me.loading")])]);
+  const sessions = h("div", {}, [loading(t("me.loading"), 3)]);
 
   f.main.append(
     h("nav", { class: "on-this-page", "aria-label": t("me.on_this_page") }, [

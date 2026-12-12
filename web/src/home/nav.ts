@@ -10,26 +10,22 @@
 // renders only its main content and never builds the shell itself.
 //
 // - Top bar: the tenant mark, which links to the home page, a spacer,
-//   Mailbox with its open count (lane m6/mailbox), Notifications, and a
-//   `nav` "Account tools" with the M3 page of
-//   passkeys and sessions (`/auth/account`), `navOf`'s Account link.
+//   Mailbox with its open count, Notifications and the theme toggle.
 //   Help has no page in this release, so it is left out.
-// - Sidebar, top to bottom: the role chip ("Signed in as ..."), the
-//   "Navigation" label, then `nav` with every page the caller may open
-//   without an id (`model.ts` `navOf`), and Account pinned at the
-//   bottom. Pages that need an id are listed on the home page.
-// - The masquerade banner of the design is a synthetic role preview that
-//   a later lane builds (`SPEC/12-journey-ui.md` section 8.6), so this
-//   shell has no slot for it yet.
-// - Sign out has no route of its own: the account page ends the current
-//   session. So the sidebar foot holds Account only.
-// - Account, the profile page `/app/me` (lane m4/site), stays in the
-//   sidebar foot at every width, outside the sidebar `nav`, and the top
-//   bar has no avatar. The top bar `nav a[data-nav="account"]` opens
-//   `/auth/account` and comes first in Tab order (the e2e contracts of
-//   `e2e/playwright.config.ts` `expectSignedIn` and
-//   `e2e/navigation/support.ts`), and `aside a[data-nav="account"]`
-//   opens `/app/me` (`e2e/site/screens.spec.ts`).
+// - Sidebar, top to bottom: who is signed in ("Signed in as ...")
+//   beside a default avatar, then `nav` with every page the caller may
+//   open without an id (`model.ts` `navOf`), then the `nav` "Account
+//   tools", drawn like it: the profile page `/app/me` and the page of
+//   passkeys and sessions (`/auth/account`, `navOf`'s Account link).
+//   Pages that need an id are listed on the home page.
+// - The masquerade banner of the design is a synthetic role preview
+//   that is not built yet, so this shell has no slot for it.
+// - Sign out has no route of its own: the page of passkeys and sessions
+//   ends the current session.
+// - `nav a[data-nav="account"]` opens `/auth/account` and is reached
+//   by Tab (the e2e contracts of `e2e/playwright.config.ts`
+//   `expectSignedIn` and `e2e/navigation/support.ts`), and
+//   `aside a[data-nav="profile"]` opens `/app/me`.
 //
 // Each link has `data-nav` naming it, and the current page's link has
 // `aria-current="page"`. The shell builds the navigation at once with
@@ -39,9 +35,16 @@
 // on the page and every one built later. So a feature entry or a page
 // test that never loads the shell makes no extra request, and this
 // module imports nothing from `gen/api.ts`.
+//
+// Until the read answers, the shell does not guess. The sidebar list
+// holds placeholder rows and the role line a placeholder bar, and the
+// top bar holds no Mailbox or Notifications link. When the answer comes
+// (`showRoles`, or `showNoRoles` for any other answer), the links take
+// their place once, so no link appears and then moves or goes away.
 
-import { h } from "../core/dom.js";
+import { type Child, h } from "../core/dom.js";
 import { type I18n, type Label, createI18n } from "../core/i18n.js";
+import { icon, navIcon } from "../auth/icons.js";
 import { HOME_LABELS } from "./messages.en.js";
 import { type MyRoles, type NavLink, WORK_PATHS, chipRoles, navOf } from "./model.js";
 import { type Theme, applyTheme, currentTheme, deviceIsDark, effectiveTheme, shellLogos, toggledTheme } from "../shell/theme.js";
@@ -74,6 +77,15 @@ export function homeLocale(): string {
 let known: MyRoles | null = null;
 
 /**
+ * Whether the shell's read of the roles has answered, whatever the
+ * answer. Before that, the navigation shows placeholders.
+ */
+let settled = false;
+
+/** How many placeholder rows the sidebar list holds while the roles load. */
+const PLACEHOLDER_ROWS = 4;
+
+/**
  * Whether the caller is a tenant admin of an organisation that waits for
  * its activation (ADR-021). Only onboarding runs then, so the navigation
  * offers the onboarding pages alone, and the top bar has no Mailbox or
@@ -98,7 +110,7 @@ function item(l: NavLink, current: string): HTMLElement {
   if (l.href === current || (l.kind === "home" && current === "/app")) {
     attrs["aria-current"] = "page";
   }
-  return h("li", l.kind === "account" ? { class: "sidebar-account" } : {}, [h("a", attrs, [homeLabel(l.label)])]);
+  return h("li", l.kind === "account" ? { class: "sidebar-account" } : {}, [h("a", attrs, [...navIcon(l.kind), homeLabel(l.label)])]);
 }
 
 /** The profile page `/app/me` (`docs/design/06-profile-page.md`). */
@@ -113,17 +125,24 @@ function links(roles: MyRoles | null): { readonly main: HTMLElement[]; readonly 
   const current = here();
   const all = navOf(roles, reviewWork, setup);
   return {
-    main: all.filter((l) => l.kind !== "account").map((l) => item(l, current)),
+    main: settled ? all.filter((l) => l.kind !== "account").map((l) => item(l, current)) : placeholderRows(),
     tools: all
       .filter((l) => l.kind === "account")
       .map((l) => {
-        const attrs: Record<string, string> = { class: "tool-link", href: l.href, "data-nav": l.kind };
+        const attrs: Record<string, string> = { href: l.href, "data-nav": l.kind };
         if (l.href === current) {
           attrs["aria-current"] = "page";
         }
-        return h("li", {}, [h("a", attrs, [homeLabel("nav.security")])]);
+        return h("li", { class: "sidebar-account" }, [h("a", attrs, [...navIcon("account"), homeLabel("nav.security")])]);
       }),
   };
+}
+
+/** The rows the sidebar list holds while the roles load: hidden from assistive technology. */
+function placeholderRows(): HTMLElement[] {
+  return Array.from({ length: PLACEHOLDER_ROWS }, () =>
+    h("li", { class: "nav-placeholder", "aria-hidden": "true" }, [h("span", { class: "ui-skeleton__line" })]),
+  );
 }
 
 /** Saves a theme choice (ADR-030), once the shell installed a saver. */
@@ -131,7 +150,7 @@ let saveTheme: ((t: Theme) => Promise<boolean>) | null = null;
 
 /**
  * Installs the saver of the theme switch (ADR-030 section 1). The shell
- * calls it once. Every sidebar built after it holds the switch, so a
+ * calls it once. Every top bar built after it holds the switch, so a
  * feature page or test that never loads the shell shows none.
  */
 export function installThemeSwitch(save: (t: Theme) => Promise<boolean>): void {
@@ -139,24 +158,23 @@ export function installThemeSwitch(save: (t: Theme) => Promise<boolean>): void {
 }
 
 /**
- * The theme toggle of the sidebar foot (ADR-030): one button that shows a
+ * The theme toggle at the end of the top bar (ADR-030): one button that shows a
  * moon on a light page and a sun on a dark one, and switches to the other.
  * With the choice still System, the device decides what shows, and the
- * first click saves an explicit choice. The icon is drawn in CSS, since
- * the DOM allowlist holds no SVG. The label names the action, which is
- * the button's state for a screen reader.
+ * first click saves an explicit choice. The label names the action, which
+ * is the button's state for a screen reader.
  */
 function themeSwitch(save: (t: Theme) => Promise<boolean>): HTMLElement {
   const button = h("button", { type: "button", class: "theme-toggle", "data-slot": "theme" });
-  const icon = h("span", { class: "theme-toggle-icon", "aria-hidden": "true" });
-  button.appendChild(icon);
   const show = (): void => {
     const showing = effectiveTheme(currentTheme(), deviceIsDark());
     const next = showing === "dark" ? "light" : "dark";
     const name = homeLabel(`nav.theme.to_${next}`);
     button.setAttribute("aria-label", name);
     button.setAttribute("title", name);
-    button.setAttribute("data-icon", showing === "dark" ? "sun" : "moon");
+    const glyph = showing === "dark" ? "sun" : "moon";
+    button.setAttribute("data-icon", glyph);
+    button.replaceChildren(icon(glyph));
     button.setAttribute("data-theme-showing", showing);
   };
   button.addEventListener("click", () => {
@@ -169,14 +187,25 @@ function themeSwitch(save: (t: Theme) => Promise<boolean>): HTMLElement {
   return button;
 }
 
-/** The Account link of the sidebar foot: the profile page. */
-function profileLink(): HTMLElement {
-  const attrs: Record<string, string> = { href: PROFILE, "data-nav": "account" };
+/** Who is signed in, at the top of the sidebar: a default avatar and the roles. */
+function accountBlock(): HTMLElement {
+  return h("div", { class: "sidebar-me" }, [h("p", { class: "role-chip", "data-slot": "role", [CHIP]: true }, [chipContent()])]);
+}
+
+/**
+ * The account group of the sidebar, under the site navigation and
+ * drawn like it: the `nav` "Account tools" with the profile page and
+ * the page of passkeys and sessions.
+ */
+function accountNav(): HTMLElement {
+  const attrs: Record<string, string> = { href: PROFILE, "data-nav": "profile" };
   if (here() === PROFILE) {
     attrs["aria-current"] = "page";
   }
-  return h("ul", { class: "sidebar-foot", "data-slot": "account" }, [
-    h("li", { class: "sidebar-account" }, [h("a", attrs, [homeLabel("nav.account")])]),
+  return h("nav", { class: "main-nav account-nav", "aria-label": homeLabel("nav.tools_label"), "data-slot": "account" }, [
+    h("p", { class: "sidebar-label", "aria-hidden": "true" }, [homeLabel("nav.tools_heading")]),
+    h("ul", { class: "fstp-nav" }, [h("li", { class: "sidebar-account" }, [h("a", attrs, [...navIcon("profile"), homeLabel("nav.account")])])]),
+    h("ul", { class: "fstp-nav", [LIST]: "tools" }, links(known).tools),
   ]);
 }
 
@@ -189,6 +218,26 @@ function chipText(roles: MyRoles | null): Label {
   return homeLabel("nav.role_chip", {
     roles: named.map((r) => homeLabel(`role.${r}`)).join(homeLabel("nav.role_join")),
   });
+}
+
+/**
+ * What the role line holds: the roles on one line, after "Signed in as"
+ * for assistive technology only, with the whole sentence as its tooltip.
+ * A placeholder bar while the roles load.
+ */
+function chipContent(): Child {
+  if (!settled) {
+    return h("span", { class: "ui-skeleton__line", "aria-hidden": "true" });
+  }
+  const named = known === null ? [] : chipRoles(known);
+  if (named.length === 0) {
+    return h("span", { class: "role-chip__text" }, [chipText(known)]);
+  }
+  const roles = named.map((r) => homeLabel(`role.${r}`)).join(homeLabel("nav.role_join"));
+  return h("span", { class: "role-chip__text", title: chipText(known) }, [
+    h("span", { class: "sr-only" }, [homeLabel("nav.signed_in_as"), " "]),
+    roles,
+  ]);
 }
 
 /**
@@ -208,15 +257,9 @@ export function siteNav(): HTMLElement {
   ]);
 }
 
-/** The sidebar: the role chip, the navigation label and the site navigation. */
+/** The sidebar: the account block, then the site navigation. */
 function sidebar(): HTMLElement {
-  return h("aside", { class: "sidebar", "aria-label": homeLabel("nav.label") }, [
-    h("p", { class: "role-chip", "data-slot": "role", [CHIP]: true }, [chipText(known)]),
-    h("p", { class: "sidebar-label", "aria-hidden": "true" }, [homeLabel("nav.section_label")]),
-    siteNav(),
-    profileLink(),
-    ...(saveTheme === null ? [] : [themeSwitch(saveTheme)]),
-  ]);
+  return h("aside", { class: "sidebar", "aria-label": homeLabel("nav.label") }, [accountBlock(), siteNav(), accountNav()]);
 }
 
 /** The number of messages to act on, once the shell read it (lane m6/mailbox). */
@@ -234,7 +277,7 @@ function mailboxLink(): HTMLElement {
   if (here() === WORK_PATHS.mailbox) {
     attrs["aria-current"] = "page";
   }
-  const a = h("a", attrs, [homeLabel("nav.mailbox")]);
+  const a = h("a", attrs, [...navIcon("mailbox"), homeLabel("nav.mailbox")]);
   fillCount(a);
   return a;
 }
@@ -245,7 +288,7 @@ function fillCount(a: Element): void {
   }
   const count = String(openCount);
   a.setAttribute("data-open", count);
-  a.replaceChildren(homeLabel("nav.mailbox_count", { count }));
+  a.replaceChildren(...navIcon("mailbox"), homeLabel("nav.mailbox_count", { count }));
 }
 
 /**
@@ -281,29 +324,36 @@ function brandMark(): HTMLElement[] {
   return [...images, h("span", { class: "sr-only" }, [homeLabel("nav.brand"), homeLabel("nav.brand_home")])];
 }
 
-/** The top bar: the tenant mark that links home, and Notifications. */
+/** The attribute that marks the top bar list of Mailbox and Notifications. */
+const WORK_TOOLS = "data-work-tools";
+
+/**
+ * Mailbox and Notifications, once the roles read answered and the
+ * organisation is not waiting for its activation; nothing before.
+ */
+function workTools(): HTMLElement[] {
+  if (!settled || setup) {
+    return [];
+  }
+  return [
+    h("li", {}, [mailboxLink()]),
+    h("li", {}, [
+      h("a", { class: "tool-link", href: WORK_PATHS.notices, "data-tool": "notices" }, [...navIcon("notices"), homeLabel("nav.notifications")]),
+    ]),
+  ];
+}
+
+/**
+ * The top bar: the tenant mark that links home, then at the end
+ * Mailbox, Notifications and the theme toggle.
+ */
 function topBar(): HTMLElement {
   return h("header", { class: "site-header site-header--app" }, [
     h("div", { class: "topbar" }, [
       h("a", { class: "brand", href: WORK_PATHS.home, "data-brand": "home" }, brandMark()),
       h("span", { class: "topbar-spacer" }),
-      h(
-        "ul",
-        { class: "topbar-tools" },
-        setup
-          ? []
-          : [
-              h("li", {}, [mailboxLink()]),
-              h("li", {}, [
-                h("a", { class: "tool-link", href: WORK_PATHS.notices, "data-tool": "notices" }, [
-                  homeLabel("nav.notifications"),
-                ]),
-              ]),
-            ],
-      ),
-      h("nav", { class: "topbar-nav", "aria-label": homeLabel("nav.tools_label") }, [
-        h("ul", { class: "topbar-tools", [LIST]: "tools" }, links(known).tools),
-      ]),
+      h("ul", { class: "topbar-tools", [WORK_TOOLS]: true }, workTools()),
+      ...(saveTheme === null ? [] : [themeSwitch(saveTheme)]),
     ]),
   ]);
 }
@@ -331,9 +381,35 @@ export function appShell(main: HTMLElement): HTMLElement[] {
  */
 export function showSetup(): void {
   setup = true;
-  for (const a of Array.from(document.querySelectorAll('a[data-tool="mailbox"], a[data-tool="notices"]'))) {
-    a.closest("li")?.remove();
+  refresh();
+}
+
+/**
+ * Fills every shell on the page from what is known now: the site
+ * navigation lists, the role chips and the top bar work links.
+ */
+function refresh(): void {
+  for (const list of Array.from(document.querySelectorAll(`ul[${LIST}]`))) {
+    const l = links(known);
+    list.replaceChildren(...(list.getAttribute(LIST) === "tools" ? l.tools : l.main));
   }
+  for (const chip of Array.from(document.querySelectorAll(`[${CHIP}]`))) {
+    chip.replaceChildren(chipContent());
+  }
+  for (const list of Array.from(document.querySelectorAll(`ul[${WORK_TOOLS}]`))) {
+    list.replaceChildren(...workTools());
+  }
+}
+
+/**
+ * The roles read answered without roles: no session on a public page,
+ * a setup refusal or a failed read. The navigation then shows Home and
+ * the pages anyone signed in may open, as `navOf` gives them without
+ * roles, in place of its placeholders.
+ */
+export function showNoRoles(): void {
+  settled = true;
+  refresh();
 }
 
 /**
@@ -342,13 +418,8 @@ export function showSetup(): void {
  */
 export function showRoles(roles: MyRoles): void {
   known = roles;
-  for (const list of Array.from(document.querySelectorAll(`ul[${LIST}]`))) {
-    const l = links(roles);
-    list.replaceChildren(...(list.getAttribute(LIST) === "tools" ? l.tools : l.main));
-  }
-  for (const chip of Array.from(document.querySelectorAll(`[${CHIP}]`))) {
-    chip.replaceChildren(chipText(roles));
-  }
+  settled = true;
+  refresh();
 }
 
 /**

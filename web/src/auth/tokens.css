@@ -23,15 +23,15 @@
 
   /* Surfaces */
   --color-surface-0: #FFFFFF;      /* page */
-  --color-surface-1: #F8FAFC;      /* cards, header */
-  --color-surface-2: #F1F5F9;      /* insets, table heads */
-  --color-surface-3: #E2E8F0;      /* borders, dividers (non-text) */
-  --color-border-strong: #64748B;  /* form control borders, 4.76:1 on surface-0 */
+  --color-surface-1: #F7F8FA;      /* cards, header */
+  --color-surface-2: #EEF1F4;      /* insets, table heads */
+  --color-surface-3: #D8DEE4;      /* borders, dividers (non-text) */
+  --color-border-strong: #848D97;  /* form control borders, 3.37:1 on surface-0 */
 
   /* Text */
-  --color-text-1: #0F172A;         /* 17.85:1 on surface-0 */
-  --color-text-2: #334155;         /* 10.35:1 on surface-0, 9.45:1 on surface-2 */
-  --color-text-3: #64748B;         /* 4.76:1 on surface-0, 4.55:1 on surface-1. Never on surface-2 or darker. */
+  --color-text-1: #1D2329;         /* 15.85:1 on surface-0 */
+  --color-text-2: #3E4751;         /* 9.44:1 on surface-0, 8.33:1 on surface-2 */
+  --color-text-3: #5D6773;         /* 5.75:1 on surface-0, 5.41:1 on surface-1, 5.07:1 on surface-2 */
 
   /* State pairs: background, border, text */
   --color-state-success-bg: #F0FDF4;
@@ -46,9 +46,9 @@
   --color-state-info-bg: #EFF6FF;
   --color-state-info-border: #93C5FD;
   --color-state-info-text: #1D4ED8;      /* 6.16:1 on its bg, 6.70:1 on surface-0 */
-  --color-state-neutral-bg: #F1F5F9;
-  --color-state-neutral-border: #CBD5E1;
-  --color-state-neutral-text: #334155;   /* 9.45:1 on its bg */
+  --color-state-neutral-bg: #EEF1F4;
+  --color-state-neutral-border: #CCD3DB;
+  --color-state-neutral-text: #3E4751;/* 8.33:1 on its bg */
 
   /* Danger action */
   --color-danger: #B91C1C;               /* white text on it 6.47:1 */
@@ -104,22 +104,22 @@
 
   /* Shape and layout */
   --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
   --radius-pill: 999px;
-  --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --shadow-1: 0 1px 0 rgba(29, 35, 41, 0.04);
   --content-max: 72rem;
 
   /* Layout: sidebar shell. Colour tokens alias theme tokens, so dark values follow automatically. */
   --sidebar-width: 220px;
-  --topbar-height: 3.75rem;
+  --topbar-height: 3.5rem;
   --main-max: 960px;
-  --color-sidebar-bg: var(--color-surface-1);          /* text-1 17.06:1 light, 13.35:1 dark */
-  --color-nav-active-bg: var(--color-state-info-bg);   /* brand-text on it 8.01:1 light, 8.15:1 dark */
-  --color-nav-active-text: var(--color-brand-text);
-  --color-nav-active-accent: var(--color-brand);       /* 4.94:1 light, 3.98:1 dark on sidebar bg (non-text 3:1) */
-  --color-masquerade-bg: var(--color-state-warning-bg); /* text-1 17.22:1 light, 13.30:1 dark */
-  --color-masquerade-accent: var(--color-state-warning-text); /* 4.80:1 light, 10.15:1 dark on sidebar bg */
+  --color-sidebar-bg: var(--color-surface-1);          /* text-1 14.92:1 light, 14.57:1 dark */
+  --color-nav-active-bg: var(--color-surface-2);       /* nav-active-text on it 13.98:1 light, 13.31:1 dark */
+  --color-nav-active-text: var(--color-text-1);
+  --color-nav-active-accent: var(--color-brand);       /* 4.86:1 light, 4.71:1 dark on sidebar bg (non-text 3:1) */
+  --color-masquerade-bg: var(--color-state-warning-bg); /* text-1 15.29:1 light, 12.26:1 dark */
+  --color-masquerade-accent: var(--color-state-warning-text); /* 4.73:1 light, 12.01:1 dark on sidebar bg */
   --target-min: 44px;
 }
 
@@ -128,18 +128,18 @@
 /* ------------------------------------------------------------------ */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --color-brand: #3B82F6;          /* 4.85:1 on surface-0 */
+    --color-brand: #3B82F6;          /* 5.07:1 on surface-0 */
     --color-brand-hover: #60A5FA;
-    --color-brand-text: #93C5FD;     /* 9.90:1 on surface-0, 8.11:1 on surface-1 */
+    --color-brand-text: #93C5FD;     /* 10.34:1 on surface-0, 9.60:1 on surface-1 */
     --color-on-brand: #0F172A;       /* 4.85:1 on brand, 7.02:1 on brand-hover. White fails (3.68:1). */
-    --color-surface-0: #0F172A;
-    --color-surface-1: #1E293B;
-    --color-surface-2: #293548;
-    --color-surface-3: #334155;
-    --color-border-strong: #94A3B8;
-    --color-text-1: #F1F5F9;         /* 16.30:1 */
-    --color-text-2: #CBD5E1;         /* 12.02:1 */
-    --color-text-3: #94A3B8;         /* 6.96:1 on surface-0, 5.71:1 on surface-1 */
+    --color-surface-0: #0F1318;
+    --color-surface-1: #161B21;
+    --color-surface-2: #1D232B;
+    --color-surface-3: #313943;
+    --color-border-strong: #6E7781;
+    --color-text-1: #E7ECF1;
+    --color-text-2: #C3CAD2;
+    --color-text-3: #949DA8;
     --color-state-success-bg: #052E16;
     --color-state-success-border: #15803D;
     --color-state-success-text: #4ADE80;
@@ -152,9 +152,9 @@
     --color-state-info-bg: #172554;
     --color-state-info-border: #1D4ED8;
     --color-state-info-text: #93C5FD;
-    --color-state-neutral-bg: #1E293B;
-    --color-state-neutral-border: #475569;
-    --color-state-neutral-text: #CBD5E1;
+    --color-state-neutral-bg: #1D232B;
+    --color-state-neutral-border: #3A434E;
+    --color-state-neutral-text: #C3CAD2;
     --color-danger: #F87171;
     --color-on-danger: #0F172A;      /* 6.45:1 */
     --color-journey-complete: #4ADE80;
@@ -164,9 +164,9 @@
     --color-journey-terminal-negative: #F87171;
     --color-journey-complete-fill: #052E16;
     --color-journey-current-fill: #172554;
-    --color-journey-upcoming-fill: #0F172A;
+    --color-journey-upcoming-fill: #0F1318;
     --color-journey-negative-fill: #450A0A;
-    --color-focus: #60A5FA;          /* 7.02:1 on surface-0 */
+    --color-focus: #60A5FA;          /* 7.33:1 on surface-0 */
     --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5);
   }
 }
@@ -177,14 +177,14 @@
   --color-brand-hover: #60A5FA;
   --color-brand-text: #93C5FD;
   --color-on-brand: #0F172A;
-  --color-surface-0: #0F172A;
-  --color-surface-1: #1E293B;
-  --color-surface-2: #293548;
-  --color-surface-3: #334155;
-  --color-border-strong: #94A3B8;
-  --color-text-1: #F1F5F9;
-  --color-text-2: #CBD5E1;
-  --color-text-3: #94A3B8;
+  --color-surface-0: #0F1318;
+  --color-surface-1: #161B21;
+  --color-surface-2: #1D232B;
+  --color-surface-3: #313943;
+  --color-border-strong: #6E7781;
+  --color-text-1: #E7ECF1;
+  --color-text-2: #C3CAD2;
+  --color-text-3: #949DA8;
   --color-state-success-bg: #052E16;
   --color-state-success-border: #15803D;
   --color-state-success-text: #4ADE80;
@@ -197,9 +197,9 @@
   --color-state-info-bg: #172554;
   --color-state-info-border: #1D4ED8;
   --color-state-info-text: #93C5FD;
-  --color-state-neutral-bg: #1E293B;
-  --color-state-neutral-border: #475569;
-  --color-state-neutral-text: #CBD5E1;
+  --color-state-neutral-bg: #1D232B;
+  --color-state-neutral-border: #3A434E;
+  --color-state-neutral-text: #C3CAD2;
   --color-danger: #F87171;
   --color-on-danger: #0F172A;
   --color-journey-complete: #4ADE80;
@@ -209,7 +209,7 @@
   --color-journey-terminal-negative: #F87171;
   --color-journey-complete-fill: #052E16;
   --color-journey-current-fill: #172554;
-  --color-journey-upcoming-fill: #0F172A;
+  --color-journey-upcoming-fill: #0F1318;
   --color-journey-negative-fill: #450A0A;
   --color-focus: #60A5FA;
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5);

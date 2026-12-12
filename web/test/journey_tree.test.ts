@@ -467,7 +467,8 @@ test("r_jv_03_o58_progress_page_shows_no_map_without_the_flag", async () => {
     }
     assert(!asked.some((p) => p.endsWith("/route-map")), `no route map read: ${show(asked)}`);
     assert(!asked.some((p) => p.endsWith("/me/proposals")), `J3-R2: no proposal.list_own read: ${show(asked)}`);
-    const svgs = fakeDocument.documentElement.descendants().filter((e) => e.localName === "svg");
+    // The shell's icons are SVG too (ADR-014 "Icons"); the map is any other.
+    const svgs = fakeDocument.documentElement.descendants().filter((e) => e.localName === "svg" && e.getAttribute("class") !== "ui-icon");
     eq(svgs.length, 0, "no map is drawn");
     const strips = fakeDocument.documentElement.descendants().filter((e) => (e.getAttribute("class") ?? "").split(" ").includes("strip"));
     eq(strips.length > 0, strip, `the strip follows the read (strip ${strip})`);
