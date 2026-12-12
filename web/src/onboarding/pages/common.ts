@@ -5,8 +5,17 @@ import { type Child, h, safeUrl } from "../../core/dom.js";
 import type { Label } from "../../core/i18n.js";
 import { call, report } from "../../creator/ops.js";
 import { labelOr, t } from "../i18n.js";
-import { ONBOARDING_STEPS, openableSteps, progressOf, readStep, type OnboardingStep, type StepStatus, type StepView } from "../model.js";
-import { progressBar, stepper, type StepState, type StepperItem } from "../../ui/kit.js";
+import {
+  ONBOARDING_STEPS,
+  openableSteps,
+  progressOf,
+  readStep,
+  type AdminRow,
+  type OnboardingStep,
+  type StepStatus,
+  type StepView,
+} from "../model.js";
+import { callout, linkButton, progressBar, stepper, type StepState, type StepperItem } from "../../ui/kit.js";
 import type { SectionWords } from "../../ui/section.js";
 
 /** The page paths of onboarding (e2e contract `APP`, interim beyond the step pages). */
@@ -46,6 +55,29 @@ export function statusText(s: StepStatus | undefined): Label {
 export function link(path: string, text: Label, attrs: Readonly<Record<string, string>> = {}): HTMLElement {
   const href = safeUrl(path);
   return href === null ? h("span", attrs, [text]) : h("a", { ...attrs, href }, [text]);
+}
+
+/**
+ * The pointer to the second admin's invitation on a step page, while the
+ * organisation has fewer than two tenant admins (SoD-07). The summary
+ * holds the invitation form whatever state the steps are in, while the
+ * Administrators step opens only after every earlier step validates. So
+ * every step page points there, except an open Administrators step,
+ * which holds a form of its own. `admins` null (a read that failed)
+ * shows nothing: the pointer is a help, and the summary still shows
+ * the form.
+ */
+export function secondAdminHint(admins: readonly AdminRow[] | null, ownForm: boolean): HTMLElement | null {
+  if (admins === null || admins.length >= 2 || ownForm) return null;
+  return callout(
+    "info",
+    [
+      h("p", { class: "ui-callout__title" }, [t.label("onboarding.second_admin.title")]),
+      h("p", {}, [t.label("onboarding.second_admin.text")]),
+      linkButton(PATHS.summary, t.label("onboarding.second_admin.go"), "secondary", { id: "onboarding-second-admin-go" }),
+    ],
+    { id: "onboarding-second-admin" },
+  );
 }
 
 /** Every step as the server answers it, or null when a read failed, shown in `alert`. */

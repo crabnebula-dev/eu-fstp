@@ -5,8 +5,8 @@
 
 import { createPageSignals, createPageTable, type PageEntry } from "../src/core/pages.js";
 import { RouterError } from "../src/core/router.js";
-import { ONBOARDING_STEPS, nextOpenStep, progressOf, type StepStatus } from "../src/onboarding/model.js";
-import { stepNav } from "../src/onboarding/pages/common.js";
+import { ONBOARDING_STEPS, nextOpenStep, progressOf, type AdminRow, type StepStatus } from "../src/onboarding/model.js";
+import { secondAdminHint, stepNav } from "../src/onboarding/pages/common.js";
 import { appPages } from "../src/shell/routes.js";
 import { badge, linkButton, progressBar, stepper, type StepperItem } from "../src/ui/kit.js";
 import { loadSection } from "../src/ui/section.js";
@@ -275,4 +275,27 @@ test("r_tn_01_onboarding_stepper_keeps_the_step_contract", () => {
   const unread = asFake(stepNav("organisation", null));
   eq(unread.getElementsByTagName("a").map((a) => a.getAttribute("href")), ["/app/admin/onboarding/summary"], "before the read only the summary links");
   eq(withAttr(unread, "data-status").length, 0, "and no step has a status");
+});
+
+const ADMIN_1: AdminRow = { account: "41", handle: "synthetic-a1", verified: false };
+const ADMIN_2: AdminRow = { account: "42", handle: "synthetic-a2", verified: false };
+
+/** SoD-07, R-TN-01: with one tenant admin, a step page points to the summary, which holds the invitation. */
+test("r_tn_01_step_page_points_to_the_second_admin_invitation", () => {
+  freshDom();
+  const el = secondAdminHint([ADMIN_1], false);
+  assert(el !== null, "one admin gets the pointer");
+  const hint = asFake(el);
+  eq(hint.getAttribute("id"), "onboarding-second-admin", "the pointer id");
+  eq(hint.getElementsByTagName("a").map((a) => a.getAttribute("href")), ["/app/admin/onboarding/summary"], "one link, to the summary");
+  assert(hint.textContent.includes("second administrator"), "it names what is missing");
+});
+
+/** SoD-07: no pointer once two admins exist, on an open Administrators step, or when the read failed. */
+test("r_tn_01_no_second_admin_pointer_when_not_needed", () => {
+  freshDom();
+  eq(secondAdminHint([ADMIN_1, ADMIN_2], false), null, "two admins");
+  eq(secondAdminHint([ADMIN_1], true), null, "the open Administrators step has its own form");
+  eq(secondAdminHint(null, false), null, "a failed read shows nothing");
+  assert(secondAdminHint([], false) !== null, "no admin read yet still points there");
 });

@@ -12,6 +12,10 @@
  *   empty `main`, scrolls sideways at phone width, holds a duplicate id,
  *   or holds a control without a name or an image without `alt`.
  *
+ * - with `FSTP_SCREENS_VIDEO=1` it also records a short clip of the
+ *   light view, the page loading and then scrolling to its end, to
+ *   `$FSTP_SCREENS_OUT/<name>.webm`.
+ *
  * The problems of every page are also written to
  * `$FSTP_SCREENS_OUT/problems.jsonl`, so the report in the job summary
  * can list them. Every person and value is synthetic.
@@ -31,6 +35,13 @@ test.describe.configure({ mode: 'default', timeout: 180_000 });
 
 const OUT = process.env['FSTP_SCREENS_OUT'] ?? join(process.cwd(), 'test-results', 'screens');
 const CHECK = process.env['FSTP_SCREENS_CHECK'] === '1';
+const VIDEO = process.env['FSTP_SCREENS_VIDEO'] === '1';
+
+/** The size of a clip: the light view, cut to a 16:10 frame. */
+const CLIP = { width: 1280, height: 800 } as const;
+
+/** The signed-in state of a context, as Playwright saves it. */
+type SignedIn = Awaited<ReturnType<BrowserContext['storageState']>>;
 
 /** The three views of every page. */
 const VIEWS = [
@@ -160,6 +171,42 @@ function steadyText(): void {
   }
 }
 
+/**
+ * Records `screen` loading, then scrolling to its end, into
+ * `<name>.webm`. The context starts signed in as `state`, so the clip
+ * holds the page alone and no sign-in.
+ */
+async function record(browser: Browser, origin: string, screen: Screen, state: SignedIn): Promise<void> {
+  const context = await browser.newContext({
+    viewport: CLIP,
+    colorScheme: 'light',
+    storageState: state,
+    recordVideo: { dir: join(OUT, '.video'), size: CLIP },
+  });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${origin}${screen.path}`);
+    await expect(page.locator('main')).toBeVisible();
+    await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(steadyText);
+    await page.waitForTimeout(1500);
+    const end = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+    for (let y = 0; y < end; y += 40) {
+      await page.mouse.wheel(0, 40);
+      await page.waitForTimeout(30);
+    }
+    await page.waitForTimeout(1000);
+  } finally {
+    await context.close();
+  }
+  const video = page.video();
+  if (video !== null) {
+    await video.saveAs(join(OUT, `${screen.name}.webm`));
+    await video.delete();
+  }
+}
+
 mkdirSync(OUT, { recursive: true });
 
 for (const screen of SCREENS) {
@@ -167,6 +214,7 @@ for (const screen of SCREENS) {
     const cell = suiteCell();
     await holdScene(browser, screen.scene);
     const problems: string[] = [];
+    let state: SignedIn | null = null;
     for (const v of VIEWS) {
       const context = await browser.newContext({
         viewport: { width: v.width, height: v.height },
@@ -180,10 +228,12 @@ for (const screen of SCREENS) {
         await page.evaluate(steadyText);
         await page.screenshot({ path: join(OUT, `${screen.name}.${v.view}.png`), fullPage: true, animations: 'disabled', caret: 'hide' });
         problems.push(...found.map((p) => `${v.view}: ${p}`));
+        if (VIDEO && v.view === 'light') state = await context.storageState();
       } finally {
         await context.close();
       }
     }
+    if (state !== null) await record(browser, cell.origin, screen, state);
     appendFileSync(join(OUT, 'problems.jsonl'), `${JSON.stringify({ name: screen.name, path: screen.path, problems })}\n`);
     if (CHECK) expect(problems, `${screen.path} has no page problems`).toEqual([]);
   });
