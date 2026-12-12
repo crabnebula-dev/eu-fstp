@@ -19,6 +19,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use fstp_api_core::port::{DomainRecords, TxtCheck};
 use fstp_creator::{ProbeKind, ProbeOutcome};
 use fstp_rt::{IoExt, Runtime, timeout};
 
@@ -112,20 +113,6 @@ impl<R: Runtime> CellProber<R> {
         }
     }
 
-    /// The sending domain probe of `domain`, the domain a tenant admin
-    /// saved in the Domains and email step, with the configured DKIM
-    /// selector (ADR-026 record of lane L18). Absent without a resolver
-    /// or a selector.
-    pub async fn domain_of(&self, domain: &str) -> ProbeOutcome {
-        let (Some(resolver), Some(selector)) = (
-            self.resolver.as_ref(),
-            self.settings.dkim_selector.as_deref(),
-        ) else {
-            return ProbeOutcome::Absent;
-        };
-        sending_domain(resolver.as_ref(), domain, selector).await
-    }
-
     async fn sending_domain(&self) -> ProbeOutcome {
         let (Some(resolver), Some(domain), Some(selector)) = (
             self.resolver.as_ref(),
@@ -145,22 +132,55 @@ pub async fn sending_domain(
     domain: &str,
     selector: &str,
 ) -> ProbeOutcome {
-    let dmarc = format!("_dmarc.{domain}");
-    let dkim = format!("{selector}._domainkey.{domain}");
-    let (Ok(spf), Ok(dmarc), Ok(dkim)) = (
-        resolver.txt(domain).await,
-        resolver.txt(&dmarc).await,
-        resolver.txt(&dkim).await,
-    ) else {
-        return ProbeOutcome::Fail;
-    };
-    if super::mailauth::spf_ok(&spf)
-        && super::mailauth::dmarc_ok(&dmarc)
-        && super::mailauth::dkim_ok(&dkim)
+    match domain_records(Some(resolver), domain, Some(selector))
+        .await
+        .outcome()
     {
-        ProbeOutcome::Pass
-    } else {
-        ProbeOutcome::Fail
+        fstp_api_core::port::ProbeOutcome::Pass => ProbeOutcome::Pass,
+        fstp_api_core::port::ProbeOutcome::Fail => ProbeOutcome::Fail,
+    }
+}
+
+async fn domain_records(
+    resolver: Option<&dyn TxtResolver>,
+    domain: &str,
+    selector: Option<&str>,
+) -> DomainRecords {
+    use super::mailauth::*;
+    let lookup = async |name: &str, valid: fn(&[Vec<u8>]) -> bool, candidate: fn(&[u8]) -> bool| {
+        let Some(resolver) = resolver else {
+            return TxtCheck::Unchecked;
+        };
+        let Ok(records) = resolver.txt(name).await else {
+            return TxtCheck::Unchecked;
+        };
+        let passed = valid(&records);
+        let observed: Vec<_> = records
+            .iter()
+            .filter(|r| {
+                if passed {
+                    valid(std::slice::from_ref(r))
+                } else {
+                    candidate(r)
+                }
+            })
+            .map(|r| String::from_utf8_lossy(r).into_owned())
+            .collect();
+        if passed {
+            TxtCheck::Found(observed)
+        } else if observed.is_empty() {
+            TxtCheck::NotFound
+        } else {
+            TxtCheck::WrongValue(observed)
+        }
+    };
+    DomainRecords {
+        spf: lookup(domain, spf_ok, spf_candidate).await,
+        dkim: match selector {
+            Some(s) => lookup(&format!("{s}._domainkey.{domain}"), dkim_ok, dkim_candidate).await,
+            None => TxtCheck::Unchecked,
+        },
+        dmarc: lookup(&format!("_dmarc.{domain}"), dmarc_ok, dmarc_candidate).await,
     }
 }
 
@@ -202,16 +222,32 @@ impl<R: Runtime> Prober for CellProber<R> {
 pub trait TenantProbe: Send + Sync + 'static {
     /// The email channel: the platform relay's TLS greeting.
     fn channel(&self) -> ProbeFuture<'_>;
+    /// The selector used to query a DKIM key.
+    fn dkim_selector(&self) -> Option<&str>;
     /// SPF, DKIM and DMARC of `domain`.
-    fn domain<'a>(&'a self, domain: &'a str) -> ProbeFuture<'a>;
+    fn domain<'a>(
+        &'a self,
+        domain: &'a str,
+    ) -> Pin<Box<dyn Future<Output = DomainRecords> + Send + 'a>>;
 }
 
 impl<R: Runtime> TenantProbe for CellProber<R> {
+    fn dkim_selector(&self) -> Option<&str> {
+        self.settings.dkim_selector.as_deref()
+    }
+
     fn channel(&self) -> ProbeFuture<'_> {
         Box::pin(CellProber::channel(self))
     }
 
-    fn domain<'a>(&'a self, domain: &'a str) -> ProbeFuture<'a> {
-        Box::pin(self.domain_of(domain))
+    fn domain<'a>(
+        &'a self,
+        domain: &'a str,
+    ) -> Pin<Box<dyn Future<Output = DomainRecords> + Send + 'a>> {
+        Box::pin(domain_records(
+            self.resolver.as_deref(),
+            domain,
+            self.dkim_selector(),
+        ))
     }
 }

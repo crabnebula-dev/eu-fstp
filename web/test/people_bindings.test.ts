@@ -4,7 +4,7 @@
 
 import { SCHEMAS, VALIDATORS } from "../src/gen/api.js";
 import { CATALOGUE } from "../src/people/messages.en.js";
-import { bindingActions, readBindings, reinstateBody, type BindingRow } from "../src/people/model.js";
+import { bindingActions, readBindings, reinstateBody, teamNames, type BindingRow } from "../src/people/model.js";
 import { assert, eq, show, test } from "./support/harness.js";
 
 const SAMPLE = [
@@ -45,4 +45,26 @@ test("i06_people_binding_actions_follow_the_state", () => {
     const label = CATALOGUE.labels[key];
     assert(typeof label === "string" && label !== "", `${key} has text`);
   }
+});
+
+/** R-NF-04: the people page names a person by display name, else by email, never by account number. */
+test("r_nf_04_people_names_come_from_the_team_list", () => {
+  const names = teamNames({
+    actions: [],
+    rows: [
+      { account: "201", display_name: " Synthetic Coordinator ", email: "c1@e2e.invalid" },
+      { account: "225", display_name: null, email: "i1@e2e.invalid" },
+      { account: "301", display_name: "", email: null },
+      { account: null, display_name: "Invited Person", email: "x@e2e.invalid" },
+      { account: "201", display_name: "Second row", email: null },
+    ],
+  });
+  eq([...names.entries()], [["201", "Synthetic Coordinator"], ["225", "i1@e2e.invalid"]], "names by account");
+});
+
+/** R-NF-04: a reply of another shape names no one, so the page shows its own words. */
+test("r_nf_04_team_names_refuse_other_shapes", () => {
+  eq(teamNames(null).size, 0, "null");
+  eq(teamNames({ rows: "x" }).size, 0, "rows not a list");
+  eq(teamNames({ rows: [{ account: "01", display_name: "A" }] }).size, 0, "a non-canonical id");
 });

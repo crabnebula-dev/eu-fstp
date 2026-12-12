@@ -10,11 +10,12 @@
  *
  * - r_pg_01_i67_setup_wizard_walks_from_start_to_request_activation:
  *   1. Tenant admin A2 clicks "Set up a new programme with the wizard"
- *      on the home page. Stage 1 opens a draft with the demo step-up
- *      and invites the programme manager by exact email, with role dates
+ *      on the home page. Five short questions, one per screen, then
+ *      open a draft with the demo step-up and invite the programme
+ *      manager by exact email, with role dates
  *      (design doc 11 Q1, Q3). The progress page of the new draft lists
  *      the invitation.
- *   2. M1 clicks "Set-up wizard of programme N" on the home page and
+ *   2. M1 clicks "Set-up wizard" under the programme name on the home page and
  *      saves each stage in turn. The stage bar marks one current stage
  *      and the summary panel names the set-up so far (R-PG-01).
  *   3. On the Team stage M1 plans a finance approver, an Operations role
@@ -93,14 +94,27 @@ test.describe('programme set-up wizard', () => {
     // so pick the link that starts a new programme.
     await a2.page.locator('#home-work a[data-work="setup"][href="/app/setup/new"]').click();
     await readyAt(a2.page, /^\/app\/setup\/new$/);
-    await expect(a2.page.locator('main h1')).toHaveText('Set up a new programme');
-    await expect(a2.page.locator('#setup-active')).toContainText('ADR-021');
-    const bar = a2.page.getByRole('navigation', { name: 'Set-up stages' });
-    await expect(bar.locator('li[aria-current="step"]')).toHaveAttribute('data-stage', 'start');
-    await expect(a2.page.getByRole('complementary', { name: 'Your set-up so far' })).toBeVisible();
+    // One question per screen, each with its progress and one primary.
+    const question = async (n: number, h1: string): Promise<void> => {
+      await expect(a2.page.locator('main h1')).toHaveText(h1);
+      await expect(a2.page.locator('#setup-progress-bar')).toContainText(`Question ${n} of 5`);
+    };
+    await question(1, 'What is the programme called?');
     await a2.page.locator('#setup-name').fill('Synthetic Open Calls 2027');
+    await a2.page.locator('#setup-continue').click();
+    // The funder profile is fixed for the tenant, so it is a fact.
+    await question(2, 'Already set up for you');
+    await expect(a2.page.locator('#setup-facts')).toContainText('Horizon Europe');
+    await a2.page.locator('#setup-continue').click();
+    await question(3, 'Who will build the programme?');
     await a2.page.locator('#setup-pm-email').fill(PM);
+    await a2.page.locator('#setup-continue').click();
+    await question(4, 'When does their role start?');
     await a2.page.locator('#setup-pm-end').fill('2029-12-31');
+    await a2.page.locator('#setup-continue').click();
+    await question(5, 'Open the draft');
+    await expect(a2.page.locator('#setup-answers')).toContainText('Synthetic Open Calls 2027');
+    await expect(a2.page.locator('#setup-answers')).toContainText(PM);
     await shot(a2.page, '01-start');
     await a2.page.locator('#setup-open').click();
     const dialog = a2.page.locator('dialog#stepup');
@@ -140,8 +154,25 @@ test.describe('programme set-up wizard', () => {
       ['applicants', 'evaluation'],
       ['evaluation', 'team'],
     ];
+    // A long stage shows its parts one at a time, each with its own
+    // "Save and continue"; the last part moves on to the next stage.
+    const parts: Readonly<Record<string, readonly string[]>> = {
+      programme: ['funder', 'identity'],
+      evaluation: ['scoring', 'reviewers', 'assessment', 'money', 'contract', 'support'],
+    };
     for (const [from, to] of walk) {
       await expect(m1.page.locator(`#setup-stage[data-stage="${from}"]`)).toBeVisible();
+      const own = parts[from] ?? [];
+      for (const [i, part] of own.entries()) {
+        await expect(m1.page.locator('#setup-fields')).toHaveAttribute('data-part', part);
+        await expect(m1.page.locator(`#setup-parts li[data-part="${part}"]`)).toHaveAttribute('aria-current', 'step');
+        const after = own[i + 1];
+        if (after === undefined) break;
+        await m1.page.locator('#setup-continue').click();
+        await m1.page.waitForURL((u) => u.pathname === `/app/programmes/${p}/setup/${from}` && u.searchParams.get('part') === after);
+        await settle(m1.page);
+        await expect(m1.page.locator('main[data-ready="true"]')).toHaveCount(1);
+      }
       await m1.page.locator('#setup-continue').click();
       await readyAt(m1.page, new RegExp(`^/app/programmes/${p}/setup/${to}$`));
       await expect(stages.locator('li[aria-current="step"]')).toHaveAttribute('data-stage', to);
@@ -162,7 +193,8 @@ test.describe('programme set-up wizard', () => {
     await m1.page.locator('#setup-role-payment_releaser').check();
     await expect(m1.page.locator('#setup-sod li[data-rule="SoD-04"]')).toHaveAttribute('data-badge', 'refused');
     await expect(m1.page.locator('#setup-team-add')).toBeDisabled();
-    await expect(m1.page.locator('#setup-team-add-why')).toContainText('SoD-04');
+    // SoD-04 in plain words: the page names the conflict, not the rule id.
+    await expect(m1.page.locator('#setup-team-add-why')).toContainText('This assignment creates a conflict.');
     await shot(m1.page, '05-team');
     await m1.page.locator('#setup-team-email').fill('');
     await m1.page.locator('#setup-continue').click();
@@ -180,7 +212,8 @@ test.describe('programme set-up wizard', () => {
     }
     await expect(m1.page.locator('#report li[data-severity="warning"][data-acknowledged="false"]')).toHaveCount(0);
     await expect(m1.page.locator('#request-activation')).toBeEnabled();
-    await expect(m1.page.locator('#setup-approver')).toContainText('I-67');
+    // I-67 in plain words: someone outside the builders approves.
+    await expect(m1.page.locator('#setup-approver')).toContainText('A tenant admin who has not worked on this draft approves its activation.');
     await expect(m1.page.locator('#setup-approver-override')).toBeHidden();
     await expect(m1.page.locator('[data-review-card]')).toHaveCount(5);
     await shot(m1.page, '07-review');

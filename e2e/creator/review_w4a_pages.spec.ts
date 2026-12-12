@@ -156,10 +156,9 @@ test.describe('W4a review reproducers', () => {
   });
 
   /**
-   * R-TN-01, P-18: the Identity step sends `p18` in the order of its
-   * checkboxes, EUDI Wallet first. `take_name_set` refuses
-   * `["eudi_wallet","document_upload"]`, so a tenant cannot default to
-   * both verification methods.
+   * R-TN-01, P-18: the Identity step sends `p18` as a strictly
+   * ascending set. `take_name_set` refuses any other order, such as
+   * `["eudi_wallet","document_upload"]`.
    */
   test('review_identity_step_sends_p18_strictly_ascending', async ({ page }) => {
     const sent = await cell(page, (method, path) => {
@@ -173,11 +172,9 @@ test.describe('W4a review reproducers', () => {
       if (m !== null && method === 'PUT') return [200, { status: 'validated', outcome: 'validated' }];
       return [404, { code: 'not_found', rule: null }];
     });
-    await page.goto(`${ORIGIN}/app/admin/onboarding/identity`);
-    await expect(page.locator('main[data-ready="true"]')).toBeVisible();
-    await page.locator('[id="ob.p18.eudi_wallet"]').check();
-    await page.locator('[id="ob.p18.document_upload"]').check();
-    await page.locator('[id="ob.p45.tenant_registration"]').check();
+    // The identity method is fixed for the tenant, so the question only confirms it.
+    await page.goto(`${ORIGIN}/app/admin/onboarding/questions/identity`);
+    await expect(page.locator('#onboarding-form[data-question="identity"]')).toBeVisible();
     await page.locator('#onboarding-save').click();
     await expect.poll(() => sent.filter((s) => s.method === 'PUT').length).toBe(1);
     const values = (sent.find((s) => s.method === 'PUT')?.body as { values?: { p18?: unknown } } | undefined)?.values;

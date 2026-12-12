@@ -21,7 +21,7 @@
 
   /* Surfaces */
   --color-surface-0: #FFFFFF;      /* page */
-  --color-surface-1: #F7F8FA;      /* cards, header */
+  --color-surface-1: #FAFAFA;      /* cards, header */
   --color-surface-2: #EEF1F4;      /* insets, table heads */
   --color-surface-3: #D8DEE4;      /* borders, dividers (non-text) */
   --color-border-strong: #848D97;  /* form control borders, 3.37:1 on surface-0 */
@@ -112,12 +112,12 @@
   --sidebar-width: 220px;
   --topbar-height: 3.5rem;
   --main-max: 960px;
-  --color-sidebar-bg: var(--color-surface-1);          /* text-1 14.92:1 light, 14.57:1 dark */
+  --color-sidebar-bg: var(--color-surface-1);          /* text-1 14.92:1 light, 15.87:1 dark */
   --color-nav-active-bg: var(--color-surface-2);       /* nav-active-text on it 13.98:1 light, 13.31:1 dark */
   --color-nav-active-text: var(--color-text-1);
-  --color-nav-active-accent: var(--color-brand);       /* 4.86:1 light, 4.71:1 dark on sidebar bg (non-text 3:1) */
+  --color-nav-active-accent: var(--color-brand);       /* 4.86:1 light, 5.13:1 dark on sidebar bg (non-text 3:1) */
   --color-masquerade-bg: var(--color-state-warning-bg); /* text-1 15.29:1 light, 12.26:1 dark */
-  --color-masquerade-accent: var(--color-state-warning-text); /* 4.73:1 light, 12.01:1 dark on sidebar bg */
+  --color-masquerade-accent: var(--color-state-warning-text); /* 4.73:1 light, 13.08:1 dark on sidebar bg */
   --target-min: 44px;
 }
 
@@ -126,12 +126,12 @@
 /* ------------------------------------------------------------------ */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --color-brand: #3B82F6;          /* 5.07:1 on surface-0 */
+    --color-brand: #3B82F6;          /* 5.41:1 on surface-0 */
     --color-brand-hover: #60A5FA;
-    --color-brand-text: #93C5FD;     /* 10.34:1 on surface-0, 9.60:1 on surface-1 */
+    --color-brand-text: #93C5FD;     /* 11.03:1 on surface-0, 10.46:1 on surface-1 */
     --color-on-brand: #0F172A;       /* 4.85:1 on brand, 7.02:1 on brand-hover. White fails (3.68:1). */
-    --color-surface-0: #0F1318;
-    --color-surface-1: #161B21;
+    --color-surface-0: #09090B;
+    --color-surface-1: #111113;
     --color-surface-2: #1D232B;
     --color-surface-3: #313943;
     --color-border-strong: #6E7781;
@@ -162,9 +162,9 @@
     --color-journey-terminal-negative: #F87171;
     --color-journey-complete-fill: #052E16;
     --color-journey-current-fill: #172554;
-    --color-journey-upcoming-fill: #0F1318;
+    --color-journey-upcoming-fill: #09090B;
     --color-journey-negative-fill: #450A0A;
-    --color-focus: #60A5FA;          /* 7.33:1 on surface-0 */
+    --color-focus: #60A5FA;          /* 7.83:1 on surface-0 */
     --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5);
   }
 }
@@ -175,8 +175,8 @@
   --color-brand-hover: #60A5FA;
   --color-brand-text: #93C5FD;
   --color-on-brand: #0F172A;
-  --color-surface-0: #0F1318;
-  --color-surface-1: #161B21;
+  --color-surface-0: #09090B;
+  --color-surface-1: #111113;
   --color-surface-2: #1D232B;
   --color-surface-3: #313943;
   --color-border-strong: #6E7781;
@@ -207,7 +207,7 @@
   --color-journey-terminal-negative: #F87171;
   --color-journey-complete-fill: #052E16;
   --color-journey-current-fill: #172554;
-  --color-journey-upcoming-fill: #0F1318;
+  --color-journey-upcoming-fill: #09090B;
   --color-journey-negative-fill: #450A0A;
   --color-focus: #60A5FA;
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5);

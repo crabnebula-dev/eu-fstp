@@ -10,6 +10,7 @@ import { call } from "../applicant/client.js";
 import { APP, frame, run, showFailure, t } from "../applicant/ui.js";
 import { type GuideNode, decodeGuide } from "../applicant/wire.js";
 import { h, safeUrl } from "../core/dom.js";
+import { emptyState } from "../ui/feedback.js";
 
 /** The DOM of one Guide node. A link whose target `safeUrl` refuses keeps its text only. */
 function build(n: GuideNode): Node | string {
@@ -36,7 +37,7 @@ export function mountGuide(id: string): void {
     }
     const nodes = r.value.nodes.map(build);
     if (!r.value.nodes.some((n) => typeof n !== "string")) {
-      nodes.push(h("p", {}, [t("guide.empty")]));
+      nodes.push(emptyState({ icon: "file-text", title: t("guide.empty_title"), text: t("guide.empty") }));
     }
     f.main.append(h("article", { id: "guide", "data-version": String(r.value.version), "data-digest": r.value.digest }, nodes));
   });

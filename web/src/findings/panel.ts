@@ -14,9 +14,12 @@
 
 import { h, type Child } from "../core/dom.js";
 import type { I18n, Label } from "../core/i18n.js";
-import { buttonEl, callOp, guarded, pageI18n, whileBusy, writeOp, type Frame, type PageEnv } from "../reviewer/kit.js";
+import { callOp, guarded, pageI18n, writeOp, type Frame, type PageEnv } from "../reviewer/kit.js";
 import { readMyRoles } from "../home/model.js";
 import { FINDINGS_LABELS } from "./messages.en.js";
+import { emptyState } from "../ui/feedback.js";
+import { dataTable } from "../ui/list.js";
+import type { MenuAction } from "../ui/menu.js";
 import {
   decodeFindingsStatus,
   decodeRefusedStages,
@@ -26,6 +29,7 @@ import {
   type RefusedStage,
   type ReviewFinding,
 } from "./model.js";
+import { button, whileBusy } from "../ui/button.js";
 
 /** The labels of the panels, under the page's terminology. */
 export function findingsI18n(env: PageEnv): I18n {
@@ -105,15 +109,15 @@ export async function findingsSection(env: PageEnv, f: Frame, assignment: string
       children.push(notice);
     }
     if (rows.length === 0) {
-      children.push(h("p", { id: "findings-none" }, [t.label("rev.findings.none")]));
+      children.push(emptyState({ title: t.label("rev.findings.none_title"), text: t.label("rev.findings.none"), attrs: { id: "findings-none" } }));
       section.replaceChildren(...children);
       return;
     }
     children.push(h("p", {}, [t.label("rev.findings.lead")]));
     const items = rows.map((r, i) => {
       const n = String(i + 1);
-      const agree = buttonEl(`finding-agree-${r.finding}`, "button", t.label("rev.findings.agree"));
-      const dispute = buttonEl(`finding-dispute-${r.finding}`, "button", t.label("rev.findings.dispute"));
+      const agree = button({ kind: "plain", id: `finding-agree-${r.finding}`, label: t.label("rev.findings.agree"), variant: "secondary" });
+      const dispute = button({ kind: "plain", id: `finding-dispute-${r.finding}`, label: t.label("rev.findings.dispute"), variant: "secondary" });
       agree.setAttribute("aria-label", t.label("rev.findings.agree_named", { n }));
       dispute.setAttribute("aria-label", t.label("rev.findings.dispute_named", { n }));
       agree.setAttribute("aria-pressed", r.mark === "Agreed" ? "true" : "false");
@@ -177,28 +181,15 @@ function statusText(t: I18n, s: FindingsStatus): Label {
 
 /**
  * The coordinator's cell for a proposal: the status, the number of dropped
- * checks, and the re-run control while a dropped check can be run again
- * (issue 6 M3, I-10). Only this section, which only the call's coordinator
- * gets, builds the control. The control is the `assess.rerun` operation.
+ * checks, and whether the assessment can run again (issue 6 M3, I-10).
+ * ADR-035: a proposal the platform's check flagged waits for the
+ * coordinator before any AI assessment. The submission itself stands.
  */
-export function statusCell(
-  t: I18n,
-  s: FindingsStatus,
-  rerun: (proposal: string, b: HTMLButtonElement) => void,
-  release?: (proposal: string, b: HTMLButtonElement) => void,
-): Child[] {
+export function statusCell(t: I18n, s: FindingsStatus): Child[] {
   const parts: Child[] = [statusText(t, s)];
-  // ADR-035: a proposal the platform's check flagged waits for the
-  // coordinator before any AI assessment. The submission itself stands.
   if (s.integrity === "held") {
     const what = s.reasons.map((r) => t.label(`coord.integrity.reason.${r}`)).join("; ");
     parts.push(" ", h("span", { class: "integrity-held" }, [t.label("coord.integrity.held", { what })]));
-    if (release !== undefined) {
-      const b = buttonEl(`findings-release-${s.proposal}`, "button", t.label("coord.integrity.release"));
-      b.setAttribute("aria-label", t.label("coord.integrity.release_named", { id: s.proposal }));
-      b.addEventListener("click", () => release(s.proposal, b));
-      parts.push(" ", b);
-    }
   } else if (s.integrity === "released") {
     parts.push(" ", t.label("coord.integrity.released"));
   }
@@ -211,15 +202,33 @@ export function statusCell(
       ? t.label("coord.findings.refused_one")
       : t.label("coord.findings.refused_other", { count: String(s.refused) }),
   );
-  if (s.rerun === "available") {
-    const b = buttonEl(`findings-rerun-${s.proposal}`, "button", t.label("coord.findings.rerun"));
-    b.setAttribute("aria-label", t.label("coord.findings.rerun_named", { id: s.proposal }));
-    b.addEventListener("click", () => rerun(s.proposal, b));
-    parts.push(" ", b);
-  } else {
+  if (s.rerun !== "available") {
     parts.push(" ", t.label(s.rerun === "in_flight" ? "coord.findings.rerun_in_flight" : "coord.findings.rerun_used_up"));
   }
   return parts;
+}
+
+/**
+ * The coordinator's actions on a proposal: the release of a held
+ * proposal (ADR-035), and the re-run while a dropped check can be run
+ * again (issue 6 M3, I-10). Only the status section, which only the
+ * call's coordinator gets, offers them. The re-run is the `assess.rerun`
+ * operation.
+ */
+export function statusActions(
+  t: I18n,
+  s: FindingsStatus,
+  rerun: (proposal: string) => Promise<void>,
+  release: (proposal: string) => Promise<void>,
+): MenuAction[] {
+  const out: MenuAction[] = [];
+  if (s.integrity === "held") {
+    out.push({ id: `findings-release-${s.proposal}`, label: t.label("coord.integrity.release_named", { id: s.proposal }), onPress: () => release(s.proposal) });
+  }
+  if (s.refused > 0 && s.rerun === "available") {
+    out.push({ id: `findings-rerun-${s.proposal}`, label: t.label("coord.findings.rerun_named", { id: s.proposal }), onPress: () => rerun(s.proposal) });
+  }
+  return out;
 }
 
 /**
@@ -245,39 +254,35 @@ export async function findingsStatusSection(env: PageEnv, call: string, f?: Fram
     decodeFindingsStatus(v) !== null,
   );
   const rows = answer.ok ? decodeFindingsStatus(answer.data) : null;
-  const rerun = (proposal: string, b: HTMLButtonElement): void => {
+  const rerun = async (proposal: string): Promise<void> => {
     if (f === undefined) {
       return;
     }
-    void guarded(f, () =>
-      whileBusy(b, async () => {
-        f.clearAlert();
-        const done = await writeOp(env, "assess.rerun", { proposal }, {});
-        if (!done.ok) {
-          f.problem(done.problem);
-          return;
-        }
-        f.status(t.label("coord.findings.rerun_started"));
-        await render();
-      }),
-    );
+    await guarded(f, async () => {
+      f.clearAlert();
+      const done = await writeOp(env, "assess.rerun", { proposal }, {});
+      if (!done.ok) {
+        f.problem(done.problem);
+        return;
+      }
+      f.status(t.label("coord.findings.rerun_started"));
+      await render();
+    });
   };
-  const release = (proposal: string, b: HTMLButtonElement): void => {
+  const release = async (proposal: string): Promise<void> => {
     if (f === undefined) {
       return;
     }
-    void guarded(f, () =>
-      whileBusy(b, async () => {
-        f.clearAlert();
-        const done = await writeOp(env, "assess.release_integrity", { proposal }, {});
-        if (!done.ok) {
-          f.problem(done.problem);
-          return;
-        }
-        f.status(t.label("coord.integrity.released_now"));
-        await render();
-      }),
-    );
+    await guarded(f, async () => {
+      f.clearAlert();
+      const done = await writeOp(env, "assess.release_integrity", { proposal }, {});
+      if (!done.ok) {
+        f.problem(done.problem);
+        return;
+      }
+      f.status(t.label("coord.integrity.released_now"));
+      await render();
+    });
   };
   const children: Child[] = [
     h("h2", { id: "findings-status-heading" }, [t.label("coord.findings.heading")]),
@@ -286,29 +291,25 @@ export async function findingsStatusSection(env: PageEnv, call: string, f?: Fram
   ];
   if (rows === null) {
     children.push(h("p", {}, [t.label("coord.findings.unavailable")]));
-  } else if (rows.length === 0) {
-    children.push(h("p", {}, [t.label("coord.findings.none")]));
   } else {
     children.push(
-      h("table", { id: "findings-status-table" }, [
-        h("caption", {}, [t.label("coord.findings.caption")]),
-        h("thead", {}, [
-          h("tr", {}, [
-            h("th", { scope: "col" }, [t.label("coord.findings.col_proposal")]),
-            h("th", { scope: "col" }, [t.label("coord.findings.col_status")]),
-          ]),
-        ]),
-        h(
-          "tbody",
-          {},
-          rows.map((r) =>
-            h("tr", { "data-findings-proposal": r.proposal, "data-findings-status": r.status }, [
-              h("th", { scope: "row" }, [t.label("coord.findings.proposal", { id: r.proposal })]),
-              h("td", {}, statusCell(t, r, rerun, release)),
-            ]),
-          ),
-        ),
-      ]),
+      dataTable<FindingsStatus>({
+        id: "findings-status-table",
+        caption: t.label("coord.findings.caption"),
+        primary: { header: t.label("coord.findings.col_proposal"), cell: (r) => ({ title: t.label("coord.findings.proposal", { id: r.proposal }) }) },
+        columns: [{ header: t.label("coord.findings.col_status"), cell: (r) => statusCell(t, r) }],
+        rows,
+        rowHooks: (r) => ({ data: { "data-findings-proposal": r.proposal, "data-findings-status": r.status } }),
+        actions: {
+          header: t.label("coord.findings.col_actions"),
+          menuLabel: t.label("coord.findings.actions"),
+          menuName: (r) => t.label("coord.findings.actions_for", { id: r.proposal }),
+          of: (r) => statusActions(t, r, rerun, release),
+          onFailure: (e) => f?.failed(e),
+        },
+        missing: t.label("coord.findings.missing"),
+        empty: { icon: "file-text", title: t.label("coord.findings.none_title"), text: t.label("coord.findings.none") },
+      }),
     );
   }
   section.replaceChildren(...children);

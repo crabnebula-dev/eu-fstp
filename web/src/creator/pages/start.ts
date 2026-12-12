@@ -11,19 +11,24 @@
 
 import { h } from "../../core/dom.js";
 import { labelWithHelp } from "../../help/help.js";
-import { busy, frame, go, hush, ready, warn } from "../frame.js";
+import { button } from "../../ui/button.js";
+import { inputEl, selectEl } from "../../ui/form.js";
+import { frame, go, hush, ready, warn } from "../frame.js";
 import { t } from "../i18n.js";
 import { readOpened, readProgrammes, readTemplates, type TemplateRow } from "../model.js";
 import { anyObject, call, report } from "../ops.js";
-import { PATHS, loadDraft, queue } from "./common.js";
+import { PATHS, failed, loadDraft, queue } from "./common.js";
 
 /** Mounts `/app/creator/new`. */
 export function mountNew(): void {
   const { main, alert } = frame({ title: t.label("creator.new.title"), alertId: "creator-error" });
-  const open = h("button", { id: "creator-open", type: "button", class: "fstp-primary" }, [t.label("creator.new.open")]);
-  open.addEventListener(
-    "click",
-    busy(open, async () => {
+  const open = button({
+    kind: "action",
+    id: "creator-open",
+    label: t.label("creator.new.open"),
+    variant: "primary",
+    onFailure: failed(alert),
+    onPress: async () => {
       hush(alert);
       const o = await call("creator.open_draft", [], {}, (v) => readOpened(v) !== null);
       if (report(alert, o) || o.kind !== "done") return;
@@ -31,8 +36,8 @@ export function mountNew(): void {
       if (programme !== null) {
         go(PATHS.start(programme));
       }
-    }),
-  );
+    },
+  });
   main.append(h("p", {}, [t.label("creator.new.intro")]), open);
   ready(main);
 }
@@ -91,130 +96,146 @@ export function mountStart(p: string): void {
       go(afterStart(p));
     });
 
-  const blank = h("button", { type: "button", "data-start": "blank" }, [t.label("creator.start.blank")]);
-  blank.addEventListener("click", busy(blank, () => apply({ kind: "blank" })));
-
-  const templates = h("ul", { id: "creator-templates", "aria-label": t.label("creator.start.templates") });
-  const templateButton = (row: TemplateRow): HTMLElement => {
-    const b = h("button", { type: "button", "data-start": "template", "data-template": row.id }, [
-      t.label("creator.start.template", { name: row.name, version: String(row.version) }),
+  // One choice of cards and one primary, Continue. The choice applies
+  // only on Continue. Clone shows its source under the cards; import
+  // leads to its own upload screen.
+  const cards = h("div", { class: "start-cards", role: "radiogroup", "aria-labelledby": "start-cards-title", id: "creator-templates" });
+  // A card is a radio with a title and a line, which the kit `choice`
+  // does not take, so it stays its own label.
+  const card = (kind: string, title: string, line: string, extra: Readonly<Record<string, string>> = {}): HTMLElement => {
+    const id = `start-${kind}${extra["data-template"] === undefined ? "" : "-" + extra["data-template"]}`;
+    const input = inputEl({ type: "radio", name: "start", id, value: kind });
+    const label = h("label", { class: "start-card", for: id, "data-start": kind, ...extra }, [
+      input, h("span", { class: "start-card__text" }, [h("strong", {}, [title]), h("small", {}, [line])]),
     ]);
-    b.addEventListener("click", busy(b, () => apply({ kind: "template", template: row.id, version: row.version })));
-    return h("li", {}, [b]);
+    input.addEventListener("change", () => choose(kind, extra["data-template"] ?? null));
+    return label;
   };
+  let chosen: { kind: string; template: string | null } | null = null;
+  const versions = new Map<string, number>();
 
   // Clone: the source is another programme of the same tenant (I-19).
-  const cloneBox = h("div", { id: "clone-choice", hidden: true });
-  const clone = h("button", { type: "button", "data-start": "clone", "aria-controls": "clone-choice", "aria-expanded": "false" }, [
-    t.label("creator.start.clone"),
-  ]);
-  clone.addEventListener(
-    "click",
-    busy(clone, async () => {
-      hush(alert);
-      const o = await call("creator.list_programmes", [], undefined, (v) => readProgrammes(v) !== null);
-      if (report(alert, o) || o.kind !== "done") return;
-      const rows = (readProgrammes(o.body) ?? []).filter((r) => r.id !== p);
-      const select = h("select", { id: "clone-source" }, rows.map((r) => h("option", { value: r.id }, [r.name])));
-      const go2 = h("button", { type: "button", id: "clone-apply" }, [t.label("creator.start.clone_apply")]);
-      go2.addEventListener(
-        "click",
-        busy(go2, async () => {
-          const source = select instanceof HTMLSelectElement ? select.value : "";
-          if (source === "") {
-            warn(alert, t.label("creator.start.clone_none"));
-            return;
-          }
-          await apply({ kind: "clone", source });
-        }),
-      );
-      cloneBox.replaceChildren(
-        ...labelWithHelp("clone-source", t.label("creator.start.clone_source"), "help.import.clone_source"),
-        select,
-        go2,
-      );
-      if (rows.length === 0) {
-        cloneBox.replaceChildren(h("p", {}, [t.label("creator.start.clone_none")]));
-      }
-      cloneBox.removeAttribute("hidden");
-      clone.setAttribute("aria-expanded", "true");
-    }),
-  );
+  // The source select keeps its own label, which carries the field help.
+  const cloneBox = h("div", { id: "clone-choice", class: "start-detail", hidden: true });
+  let cloneSource: HTMLSelectElement | null = null;
+  const loadClone = async (): Promise<void> => {
+    const o = await call("creator.list_programmes", [], undefined, (v) => readProgrammes(v) !== null);
+    if (report(alert, o) || o.kind !== "done") return;
+    const rows = (readProgrammes(o.body) ?? []).filter((r) => r.id !== p);
+    const select = selectEl({ id: "clone-source" }, rows.map((r) => h("option", { value: r.id }, [r.name])));
+    cloneSource = rows.length === 0 ? null : select;
+    cloneBox.replaceChildren(...labelWithHelp("clone-source", t.label("creator.start.clone_source"), "help.import.clone_source"), select);
+    if (rows.length === 0) cloneBox.replaceChildren(h("p", {}, [t.label("creator.start.clone_none")]));
+  };
 
   // Import: the document is untrusted data. Its values arrive as
   // proposals that a programme manager resolves one by one (I-65).
-  const importBox = h("div", { id: "import-choice", hidden: true });
-  const file = h("input", { id: "import-file", type: "file", accept: ".md,.txt,text/markdown,text/plain" });
-  const upload = h("button", { id: "import-upload", type: "button" }, [t.label("creator.import.upload")]);
+  const importBox = h("div", { id: "import-choice", class: "start-detail", hidden: true });
+  const file = inputEl({ id: "import-file", type: "file", accept: ".md,.txt,text/markdown,text/plain" });
   importBox.append(
     ...labelWithHelp("import-file", t.label("creator.import.file"), "help.import.file"),
     file,
     h("p", { class: "fstp-hint" }, [t.label("creator.import.hint")]),
-    upload,
-  );
-  const importStart = h("button", { type: "button", "data-start": "import", "aria-controls": "import-choice", "aria-expanded": "false" }, [
-    t.label("creator.start.import"),
-  ]);
-  importStart.addEventListener("click", () => {
-    importBox.removeAttribute("hidden");
-    importStart.setAttribute("aria-expanded", "true");
-    file.focus();
-  });
-  upload.addEventListener(
-    "click",
-    busy(upload, async () => {
-      hush(alert);
-      const chosen = file instanceof HTMLInputElement ? file.files?.item(0) : null;
-      if (chosen === null || chosen === undefined) {
-        warn(alert, t.label("creator.import.no_file"));
-        return;
-      }
-      const name = chosen.name.toLowerCase();
-      const media = name.endsWith(".md") || name.endsWith(".markdown") ? "text/markdown" : "text/plain";
-      if (chosen.size > MAX_DOCUMENT_BYTES) {
-        warn(alert, t.label("creator.import.too_large"));
-        return;
-      }
-      const bytes = await chosen.arrayBuffer();
-      // A file that grew after the size check is refused too.
-      if (bytes.byteLength > MAX_DOCUMENT_BYTES) {
-        warn(alert, t.label("creator.import.too_large"));
-        return;
-      }
-      const text = strictUtf8(bytes);
-      if (text === null) {
-        warn(alert, t.label("creator.import.not_utf8"));
-        return;
-      }
-      const body = { media, text };
-      if (new TextEncoder().encode(JSON.stringify(body)).byteLength > MAX_BODY_BYTES) {
-        warn(alert, t.label("creator.import.too_large"));
-        return;
-      }
-      const o = await call("import.upload", [p], body, anyObject);
-      if (report(alert, o)) return;
-      go(PATHS.imports(p));
-    }),
   );
 
+  const next = button({ kind: "action", id: "creator-start-continue", label: t.label("creator.start.continue"), variant: "primary", onFailure: failed(alert), onPress: () => cont() });
+  const upload = button({ kind: "action", id: "import-upload", label: t.label("creator.import.upload"), variant: "primary", onFailure: failed(alert), onPress: () => send() });
+  const actions = h("div", { class: "question-actions" });
+  // Back and the way back to the cards are the quiet underlined links of
+  // the question pages, which no kit variant draws.
+  const back = h("a", { href: `/app/programmes/${p}/setup/progress`, class: "question-back", id: "creator-start-back" }, [t.label("creator.start.back")]);
+  const toCards = h("button", { type: "button", class: "question-link", id: "import-back" }, [t.label("creator.start.back")]);
+  const intro = h("p", { class: "question-help", id: "start-cards-title" }, [t.label("creator.start.intro")]);
+  /** Shows the cards, or the upload screen of an import. */
+  const screen = (which: "cards" | "upload"): void => {
+    const upl = which === "upload";
+    const title = main.querySelector("h1");
+    if (title !== null) title.textContent = upl ? t.label("creator.start.import") : t.label("creator.start.title");
+    intro.textContent = upl ? t.label("creator.import.intro") : t.label("creator.start.intro");
+    cards.toggleAttribute("hidden", upl);
+    cloneBox.toggleAttribute("hidden", upl || chosen?.kind !== "clone");
+    importBox.toggleAttribute("hidden", !upl);
+    actions.replaceChildren(...(upl ? [upload, toCards] : [next, back]));
+    if (upl) file.focus();
+  };
+  toCards.addEventListener("click", () => screen("cards"));
+  const choose = (kind: string, template: string | null): void => {
+    hush(alert);
+    chosen = { kind, template };
+    cloneBox.toggleAttribute("hidden", kind !== "clone");
+    if (kind === "clone" && cloneBox.childElementCount === 0) void loadClone();
+  };
+  /** Continue: applies the chosen start, or opens the upload screen of an import. */
+  async function cont(): Promise<void> {
+    if (chosen === null) { warn(alert, t.label("creator.start.choose_first")); return; }
+    if (chosen.kind === "import") { screen("upload"); return; }
+    if (chosen.kind === "blank") { await apply({ kind: "blank" }); return; }
+    if (chosen.kind === "template" && chosen.template !== null) {
+      await apply({ kind: "template", template: chosen.template, version: versions.get(chosen.template) ?? 1 });
+      return;
+    }
+    if (chosen.kind === "clone") {
+      const source = cloneSource?.value ?? "";
+      if (source === "") { warn(alert, t.label("creator.start.clone_none")); return; }
+      await apply({ kind: "clone", source });
+    }
+  }
+  /** Upload: checks the chosen document, then sends it. */
+  async function send(): Promise<void> {
+    hush(alert);
+    const chosen = file.files?.item(0) ?? null;
+    if (chosen === null) {
+      warn(alert, t.label("creator.import.no_file"));
+      return;
+    }
+    const name = chosen.name.toLowerCase();
+    const media = name.endsWith(".md") || name.endsWith(".markdown") ? "text/markdown" : "text/plain";
+    if (chosen.size > MAX_DOCUMENT_BYTES) {
+      warn(alert, t.label("creator.import.too_large"));
+      return;
+    }
+    const bytes = await chosen.arrayBuffer();
+    // A file that grew after the size check is refused too.
+    if (bytes.byteLength > MAX_DOCUMENT_BYTES) {
+      warn(alert, t.label("creator.import.too_large"));
+      return;
+    }
+    const text = strictUtf8(bytes);
+    if (text === null) {
+      warn(alert, t.label("creator.import.not_utf8"));
+      return;
+    }
+    const body = { media, text };
+    if (new TextEncoder().encode(JSON.stringify(body)).byteLength > MAX_BODY_BYTES) {
+      warn(alert, t.label("creator.import.too_large"));
+      return;
+    }
+    const o = await call("import.upload", [p], body, anyObject);
+    if (report(alert, o)) return;
+    go(PATHS.imports(p));
+  }
+
+  actions.replaceChildren(next, back);
+  main.classList.add("question-page");
   main.append(
-    h("p", {}, [t.label("creator.start.intro")]),
-    h("h2", {}, [t.label("creator.start.templates")]),
-    templates,
-    h("h2", {}, [t.label("creator.start.other")]),
-    h("div", { class: "fstp-actions" }, [blank, clone, importStart]),
+    intro,
+    cards,
     cloneBox,
     importBox,
+    actions,
   );
 
   void (async () => {
     const o = await call("creator.list_templates", [], undefined, (v) => readTemplates(v) !== null);
     if (report(alert, o) || o.kind !== "done") return;
-    const rows = readTemplates(o.body) ?? [];
-    templates.replaceChildren(...rows.map(templateButton));
-    if (rows.length === 0) {
-      templates.append(h("li", {}, [t.label("creator.start.no_templates")]));
-    }
+    const rows: readonly TemplateRow[] = readTemplates(o.body) ?? [];
+    for (const r of rows) versions.set(r.id, r.version);
+    cards.replaceChildren(
+      ...rows.map((r) => card("template", t.label("creator.start.template", { name: r.name, version: String(r.version) }), t.label("creator.start.template_line"), { "data-template": r.id })),
+      card("blank", t.label("creator.start.blank"), t.label("creator.start.blank_line")),
+      card("clone", t.label("creator.start.clone"), t.label("creator.start.clone_line")),
+      card("import", t.label("creator.start.import"), t.label("creator.start.import_line")),
+    );
     ready(main);
   })();
 }

@@ -18,7 +18,7 @@ import { forget, isToken, kept } from "../auth/anondraft.js";
 import { h } from "../core/dom.js";
 import { navigate } from "../core/router.js";
 import { call } from "./client.js";
-import { APP, frame, run, showAlert, showFailure, t } from "./ui.js";
+import { APP, frame, run, showFailure, t } from "./ui.js";
 import { decodeAccepted, decodeCreated, isId } from "./wire.js";
 
 /** The local storage key of a proposal started for a token not yet claimed. */
@@ -95,7 +95,7 @@ export function mountClaim(id: string): void {
       // stays, empty, and the link is of no further use.
       forget();
       forgetStarted();
-      showAlert(f, t("claim.gone"));
+      f.alerts.show([t("claim.gone")]);
       f.main.append(h("p", {}, [h("a", { href: APP.workspace(proposal) }, [t("claim.open")])]));
       return;
     }

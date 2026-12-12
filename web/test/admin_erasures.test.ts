@@ -29,7 +29,7 @@ test("adr007_p41_erasures_reply_decodes_strictly", () => {
   eq(r?.erasures[0]?.destroyedEpoch, "3", "I-81: the epoch that died");
   eq(r?.erasures[1]?.kind, "display_name", "ADR-007 (lane L33): a replaced display name");
   eq(r?.retentionEnded[0]?.grant, "8", "the grant whose retention ended");
-  eq(dayOf("1794700800000000"), "2026-11-15", "an instant shows as its UTC day");
+  eq(dayOf("1794700800000000"), "15 November 2026", "an instant shows as its UTC day, in words");
   for (const bad of [
     null,
     {},

@@ -68,9 +68,11 @@ pub(crate) const PEOPLE_ROUTE: &str = "/auth/demo-signin/people";
 /// The route that issues a token to switch a demo session to one person.
 pub(crate) const SWITCH_ROUTE: &str = "/auth/demo-signin/switch";
 
+const MAIL_ROUTE: &str = "/auth/demo-signin/mail";
+
 /// Whether `path` is one of the demo sign-in routes on the cell origin.
 pub(crate) fn is_route(path: &str) -> bool {
-    path == ROUTE || path == PEOPLE_ROUTE || path == SWITCH_ROUTE
+    path == ROUTE || path == PEOPLE_ROUTE || path == SWITCH_ROUTE || path == MAIL_ROUTE
 }
 
 /// The longest a demo sign-in token lives, in microseconds of the cell
@@ -115,6 +117,20 @@ fn well_formed(token: &str) -> bool {
 /// Answers the routes of [`is_route`] on a cell started with the flag.
 pub(crate) async fn handle(info: &SiteInfo, inner: &Inner, req: Request) -> Response {
     let path = req.target.path().to_owned();
+    if path == MAIL_ROUTE {
+        if req.method != Method::GET {
+            return Response::new(StatusCode::METHOD_NOT_ALLOWED);
+        }
+        if !is_demo_session(inner, &req).await {
+            return Response::new(StatusCode::NOT_FOUND);
+        }
+        let mut r = Response::new(StatusCode::SEE_OTHER);
+        let _ = r
+            .headers
+            .try_insert("location", format!("{}/demo/open-mail", info.control));
+        let _ = r.headers.try_insert("cache-control", "no-store");
+        return r;
+    }
     if path == PEOPLE_ROUTE {
         return match req.method {
             Method::GET => people(inner, &req).await,

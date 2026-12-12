@@ -17,13 +17,18 @@ const ORIGIN = 'https://a.fstp.test';
 const WEB = resolve(__dirname, '..', '..', 'web');
 const DIST = join(WEB, 'dist');
 
-/** The W3a table entries (`gen/api.ts` on m4/app) for the operations used here. */
+/**
+ * The W3a table entries (`gen/api.ts` on m4/app) for the operations used
+ * here. The call page reads the shell's cached roles (`home/session.ts`),
+ * which imports VALIDATORS: there are none here, so that read gives no roles.
+ */
 const TABLE = `export const OPERATIONS = [
   { name: "proposal.view", method: "GET", path: "/proposals/{proposal}", base: "api" },
   { name: "proposal.record_plan", method: "PUT", path: "/proposals/{proposal}/plan", base: "api" },
   { name: "stage2.view", method: "GET", path: "/proposals/{proposal}/stage2", base: "api" },
   { name: "stage2.revise", method: "POST", path: "/proposals/{proposal}/stage2/revision", base: "api" },
-];`;
+];
+export const VALIDATORS = {};`;
 
 const SHELL =
   '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>x</title></head>' +

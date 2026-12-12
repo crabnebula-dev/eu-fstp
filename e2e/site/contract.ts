@@ -157,7 +157,7 @@ export const SITE = {
 export const TOKENS = {
   light: {
     '--color-surface-0': '#ffffff',
-    '--color-surface-1': '#f7f8fa',
+    '--color-surface-1': '#fafafa',
     '--color-text-1': '#1d2329',
     '--color-text-2': '#3e4751',
     '--color-brand-text': '#1e40af',
@@ -165,8 +165,8 @@ export const TOKENS = {
     '--color-state-error-text': '#b91c1c',
   },
   dark: {
-    '--color-surface-0': '#0f1318',
-    '--color-surface-1': '#161b21',
+    '--color-surface-0': '#09090b',
+    '--color-surface-1': '#111113',
     '--color-text-1': '#e7ecf1',
     '--color-text-2': '#c3cad2',
     '--color-brand-text': '#93c5fd',
@@ -639,7 +639,7 @@ export async function crawl(page: Page, visit: (page: Page) => Promise<void>): P
       .locator(CRAWL_LINKS)
       .evaluateAll((as) =>
         as
-          .filter((a) => a instanceof HTMLAnchorElement && a.getClientRects().length > 0 && a.target === '')
+          .filter((a) => a instanceof HTMLAnchorElement && !a.closest('details:not([open])') && a.getClientRects().length > 0 && a.target === '')
           .map((a) => (a as HTMLAnchorElement).href),
       );
     for (const href of hrefs) {
@@ -650,7 +650,7 @@ export async function crawl(page: Page, visit: (page: Page) => Promise<void>): P
       const marked = await page.locator(CRAWL_LINKS).evaluateAll(
         (as, [want, mark]) => {
           for (const a of as) a.removeAttribute(mark);
-          const next = as.find((a) => a instanceof HTMLAnchorElement && a.href === want && a.getClientRects().length > 0);
+          const next = as.find((a) => a instanceof HTMLAnchorElement && a.href === want && !a.closest('details:not([open])') && a.getClientRects().length > 0);
           next?.setAttribute(mark, '');
           return next !== undefined;
         },
@@ -659,7 +659,7 @@ export async function crawl(page: Page, visit: (page: Page) => Promise<void>): P
       if (!marked) continue;
       const from = page.url();
       await page.locator(`[${CRAWL_NEXT}]`).click();
-      await page.waitForURL((x) => x.pathname === u.pathname);
+      await page.waitForURL((x) => x.pathname === u.pathname || (u.pathname.startsWith('/app/admin/onboarding/') && /^\/app\/admin\/onboarding\/(stages|questions)\//.test(x.pathname)));
       await walk(depth + 1);
       await page.goBack();
       await page.waitForURL((x) => x.href === from);

@@ -17,9 +17,9 @@
 // from the same Lucide release into that folder and its shapes here.
 //
 // Lucide is ISC licensed, Copyright (c) 2026 Lucide Icons and
-// Contributors. The moon icon derives from Feather, MIT licensed,
-// Copyright (c) 2013-present Cole Bemis. The full texts are in
-// `third_party/lucide/1.75.0/LICENSE` and `THIRD_PARTY_NOTICES.md`.
+// Contributors. The full text is in `third_party/lucide/1.75.0/LICENSE`
+// and `THIRD_PARTY_NOTICES.md`. That file also lists the icons derived
+// from Feather, which are MIT licensed. None of them is in this table.
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -46,6 +46,13 @@ const ICONS = {
     ['path', { d: 'M12 16h4' }],
     ['path', { d: 'M8 11h.01' }],
     ['path', { d: 'M8 16h.01' }],
+  ],
+  'door-open': [
+    ['path', { d: 'M10 21H2' }],
+    ['path', { d: 'M10 3H7a2 2 0 00-2 2v16' }],
+    ['path', { d: 'M14 12h.01' }],
+    ['path', { d: 'M19 21V5a2 2 0 00-1.675-1.974l-6.163-1.013A1 1 0 0010 3v18a1 1 0 001.124.992z' }],
+    ['path', { d: 'M22 21h-3' }],
   ],
   eraser: [
     ['path', { d: 'M21 21H8a2 2 0 0 1-1.42-.587l-3.994-3.999a2 2 0 0 1 0-2.828l10-10a2 2 0 0 1 2.829 0l5.999 6a2 2 0 0 1 0 2.828L12.834 21' }],
@@ -94,9 +101,6 @@ const ICONS = {
     ['path', { d: 'M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14' }],
     ['path', { d: 'M8 6v8' }],
   ],
-  moon: [
-    ['path', { d: 'M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401' }],
-  ],
   scale: [
     ['path', { d: 'M12 3v18' }],
     ['path', { d: 'm19 8 3 8a5 5 0 0 1-6 0zV7' }],
@@ -107,17 +111,6 @@ const ICONS = {
   settings: [
     ['path', { d: 'M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915' }],
     ['circle', { cx: '12', cy: '12', r: '3' }],
-  ],
-  sun: [
-    ['circle', { cx: '12', cy: '12', r: '4' }],
-    ['path', { d: 'M12 2v2' }],
-    ['path', { d: 'M12 20v2' }],
-    ['path', { d: 'm4.93 4.93 1.41 1.41' }],
-    ['path', { d: 'm17.66 17.66 1.41 1.41' }],
-    ['path', { d: 'M2 12h2' }],
-    ['path', { d: 'M20 12h2' }],
-    ['path', { d: 'm6.34 17.66-1.41 1.41' }],
-    ['path', { d: 'm19.07 4.93-1.41 1.41' }],
   ],
   user: [
     ['path', { d: 'M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2' }],
@@ -196,6 +189,7 @@ const NAV_ICONS: Readonly<Record<string, IconName>> = {
   profile: 'user',
   mailbox: 'inbox',
   notices: 'bell',
+  signout: 'door-open',
 };
 
 /** The icon of the navigation link `kind`, as a list of zero or one element. */

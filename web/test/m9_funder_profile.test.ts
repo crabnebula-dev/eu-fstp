@@ -6,6 +6,7 @@ import type { ApiClient, ApiOutcome, OperationRef } from "../src/core/api.js";
 import { VALIDATORS } from "../src/gen/api.js";
 import { mountPostGrant } from "../src/grant/routes.js";
 import { decodeFunderProfile } from "../src/operations/profile.js";
+import { callChoices, generateBody, generatorKinds } from "../src/operations/pages.js";
 import type { PageEnv } from "../src/reviewer/kit.js";
 import { readMyRoles, workOf } from "../src/home/model.js";
 import { fakeDocument, freshDom, FakeElement } from "./support/fakedom.js";
@@ -70,8 +71,9 @@ test("r_rp_01_reports_page_shows_the_pinned_funder_profile", async () => {
   await mountPostGrant(env({ "GET /programmes/1/reports": [], "GET /programmes/1/funder-profile": HE }), "/app/programmes/1/reports");
   await settle();
   const text = fakeDocument.body.textContent ?? "";
-  assert(text.includes("funder profile horizon-europe, version 1"), text.slice(0, 900));
+  assert(text.includes("the Horizon Europe FSTP funder profile, version 1") && !text.includes("horizon-europe"), text.slice(0, 900));
   assert(text.includes("acknowledgement, emblem"), "the visibility elements");
+  assert(!/pending|TODO|support/i.test(text), `no placeholder or dead support text: ${text.slice(0, 900)}`);
   const kinds = fakeDocument.body.descendants().filter((e) => e.getAttribute("data-kind") !== null);
   eq(kinds.length, 5, "the five outputs");
 });
@@ -97,8 +99,9 @@ test("r_rp_01_profile_page_is_read_only", async () => {
   assert(mounted, "the page has a route");
   assert(fakeDocument.getElementById("ops-profile-read-only") !== null, "the read-only note");
   assert(fakeDocument.getElementById("ops-profile-pinned") !== null, "the pinned profile");
-  // The sidebar theme toggle is a display preference (ADR-030), not an action on the profile.
-  const actions = fakeDocument.body.descendants().filter((e) => (e.tagName === "BUTTON" && e.getAttribute("data-slot") !== "theme") || e.tagName === "FORM");
+  const main = fakeDocument.body.getElementsByTagName("main")[0];
+  assert(main !== undefined, "the profile has a main landmark");
+  const actions = main.descendants().filter((e) => e.tagName === "BUTTON" || e.tagName === "FORM");
   eq(actions.length, 0, "nothing that changes it");
 });
 
@@ -135,6 +138,66 @@ test("r_rp_01_p57_profile_panel_lists_the_reporting_periods", async () => {
   await mountPostGrant(env({ "GET /programmes/1/funder-profile": HE }), "/app/programmes/1/funder-profile");
   await settle();
   const text = fakeDocument.body.textContent ?? "";
-  assert(text.includes("2027-06-30") && text.includes("2027-08-31"), text.slice(0, 900));
+  assert(text.includes("30 June 2027") && text.includes("31 August 2027") && !text.includes("2027-06-30"), text.slice(0, 900));
   assert(fakeDocument.getElementById("ops-profile-periods") !== null, "the periods table");
+});
+
+function rolesWith(roles: readonly Record<string, unknown>[], calls: readonly Record<string, unknown>[]): ReturnType<typeof readMyRoles> {
+  return readMyRoles({ tenant_admin: false, roles, calls, rounds: [], drafts: [], signatories: [] });
+}
+
+/** R-RP-01, R-NF-04: the calls a report can cover are the caller's calls in the programme, by title, never by number. */
+test("r_rp_01_report_call_choices_are_titled_calls_of_the_programme", () => {
+  const roles = rolesWith(
+    [
+      { role: "programme_manager", programme: "1", calls: ["12", "3"] },
+      { role: "programme_manager", programme: "2", calls: ["5"] },
+      { role: "fstp_coordinator", programme: "1", calls: ["3"] },
+    ],
+    [{ call: "3", title: "Spring call" }, { call: "12", title: "Autumn call" }, { call: "5", title: "Other programme" }],
+  );
+  eq(callChoices(roles, "1"), [{ call: "3", title: "Spring call" }, { call: "12", title: "Autumn call" }], "id order, each once, this programme only");
+  eq(callChoices(null, "1"), [], "no roles, no calls");
+  const untitled = rolesWith([{ role: "programme_manager", programme: "1", calls: ["7"] }], []);
+  eq(callChoices(untitled, "1"), [], "a call with no title is left out");
+});
+
+/** R-RP-01: the generator offers only the profile's outputs that have a call or a period to cover. */
+test("r_rp_01_generator_offers_only_kinds_it_can_cover", () => {
+  const view = decodeFunderProfile(HE);
+  const calls = [{ call: "3", title: "Spring call" }];
+  eq(generatorKinds(view, calls), HE.profile.outputs, "every output with a call and a period");
+  eq(generatorKinds(view, []), ["periodic_reporting_data"], "no call: the periodic data alone");
+  eq(generatorKinds(decodeFunderProfile({ ...HE, reporting_periods: [] }), []), [], "neither: nothing");
+  eq(generatorKinds(decodeFunderProfile({ programme: "1", profile: null, reporting_periods: [] }), calls), [], "no profile: nothing");
+  eq(generatorKinds(null, calls), [], "an unread profile: nothing");
+});
+
+/** R-RP-01: the request names the period for the periodic data and the call for every other kind, and refuses a missing choice. */
+test("r_rp_01_generate_body_names_the_call_or_the_period", () => {
+  eq(generateBody("periodic_reporting_data", "3", "1"), { kind: "periodic_reporting_data", period: "1" }, "the period");
+  eq(generateBody("audit_file", "3", "1"), { kind: "audit_file", call: "3" }, "the call");
+  eq(generateBody("audit_file", "", "1"), null, "no call chosen");
+  eq(generateBody("periodic_reporting_data", "3", "x"), null, "a period that is not an id");
+});
+
+/** R-RP-01, R-NF-04: the generator has selects only, its period in words, and the made reports show kind, cover and state in words. */
+test("r_rp_01_reports_page_generator_has_no_free_text", async () => {
+  prepare("/app/programmes/1/reports");
+  const made = [
+    { report: "41", kind: "audit_file", call: null, programme: "1", document: "cd".repeat(32), template: "horizon-europe/audit_file/1", generated_by_me: true, approved: false },
+  ];
+  await mountPostGrant(env({ "GET /programmes/1/reports": made, "GET /programmes/1/funder-profile": HE }), "/app/programmes/1/reports");
+  await settle();
+  const form = fakeDocument.getElementById("ops-gen-form") as FakeElement | null;
+  assert(form !== null, "the generator");
+  eq(form?.getElementsByTagName("input").length, 0, "no text input");
+  eq(form?.getElementsByTagName("select").length, 3, "kind, call and period selects");
+  const period = fakeDocument.getElementById("ops-gen-period") as FakeElement | null;
+  eq(period?.getElementsByTagName("option").map((o) => o.textContent), ["Period 1, to 30 June 2027"], "the period in words");
+  const row = (fakeDocument.getElementById("ops-reports-table") as FakeElement | null)?.children[0];
+  eq(row?.getAttribute("data-approved"), "false", "the made report");
+  const text = row?.textContent ?? "";
+  assert(text.includes("Audit file") && text.includes("Draft") && text.includes("whole programme"), text);
+  assert(!text.includes("cdcd") && !text.includes("horizon-europe/") && !text.includes("41"), "no hash, template or id");
 });

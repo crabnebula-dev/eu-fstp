@@ -388,6 +388,22 @@ impl CreatorState {
             .map(|(_, v)| v)
     }
 
+    /// The name of the draft of `programme` (creator step 2), as the
+    /// set-up pages show it: the latest save the shell holds, else the
+    /// text of the template the draft started from. A name that is blank,
+    /// not held or kept as stored text reads as `None`, so a page falls
+    /// back to its own wording and never shows a made-up name.
+    #[must_use]
+    pub fn programme_name(&self, programme: ProgrammeId) -> Option<String> {
+        let draft = self.drafts.get(&programme)?;
+        let FieldValue::ProgrammeName(fstp_programme::Narrative::Inline(name)) =
+            crate::draft::field_value(self, programme, draft, FieldId::ProgrammeName)?
+        else {
+            return None;
+        };
+        Some(name.trim().to_owned()).filter(|n| !n.is_empty())
+    }
+
     /// The state before any record.
     pub fn genesis() -> CreatorState {
         CreatorState::default()

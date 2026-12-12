@@ -24,7 +24,7 @@ use crate::{ApiError, Credential, ErrorCode, OpResult, ReadModel, RequestHead};
 pub(super) fn logos<P: Seams>(call: &Call<'_, P>) -> ReadModel {
     let programmes = super::creator_ops::programmes(&call.state)
         .into_iter()
-        .map(|p| (p, crate::creator::programme_name(p)));
+        .map(|p| (p, crate::creator::programme_label(&call.state.creator, p)));
     ReadModel::Logos(LogosView::of(call.state.tenant.state(), programmes))
 }
 
@@ -176,7 +176,10 @@ pub(crate) fn manages(state: &EngineState, account: AccountId, programme: Progra
 pub(super) fn programme_logos<P: Seams>(call: &Call<'_, P>, programme: ProgrammeId) -> ReadModel {
     ReadModel::Logos(LogosView::of(
         call.state.tenant.state(),
-        [(programme, crate::creator::programme_name(programme))],
+        [(
+            programme,
+            crate::creator::programme_label(&call.state.creator, programme),
+        )],
     ))
 }
 

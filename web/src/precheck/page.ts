@@ -19,7 +19,7 @@ import { createI18n, type I18n, type Label } from "../core/i18n.js";
 import { call } from "../applicant/client.js";
 import { loadProposal } from "../applicant/load.js";
 import { draftEditable, teamReadsOffered } from "../applicant/rules.js";
-import { APP, button, clearAlert, frame, run, setStatus, showFailure, statusRegion, type Frame } from "../applicant/ui.js";
+import { APP, frame, run, showFailure, type Frame } from "../applicant/ui.js";
 import { FINDINGS_LABELS } from "../findings/messages.en.js";
 import {
   canRun,
@@ -29,6 +29,8 @@ import {
   type PrecheckScan,
   type PrecheckView,
 } from "../findings/model.js";
+import { button } from "../ui/button.js";
+import { setStatus, statusRegion } from "../ui/feedback.js";
 
 let catalogue: I18n | null = null;
 
@@ -162,11 +164,11 @@ export function scanSection(scan: readonly PrecheckScan[]): HTMLElement {
 }
 
 function render(f: Frame, id: string, slot: HTMLElement, v: PrecheckView, status: HTMLElement): void {
-  const runBtn = button("precheck-run", l("pre.run"));
+  const runBtn = button({ kind: "plain", id: "precheck-run", label: l("pre.run"), variant: "secondary" });
   runBtn.disabled = !canRun(v);
   runBtn.addEventListener("click", () => {
     runBtn.disabled = true;
-    clearAlert(f);
+    f.alerts.clear();
     setStatus(status, "saving", l("pre.running"));
     void (async () => {
       const r = await call("proposal.precheck", { proposal: id }, {}, decodePrecheckView);
@@ -220,7 +222,7 @@ export function mountPrecheck(id: string): void {
       showFailure(f, v.failure);
       return;
     }
-    const status = statusRegion("precheck-status");
+    const status = statusRegion({ id: "precheck-status" });
     const slot = h("div", { id: "precheck" });
     f.main.append(status, slot);
     render(f, id, slot, v.value, status);

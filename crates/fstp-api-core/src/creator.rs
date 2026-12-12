@@ -1096,8 +1096,9 @@ pub enum CreatorModel {
     Invitations(Vec<InvitationRow>),
     /// `import.list`.
     Proposals(Vec<ProposalView>),
-    /// `creator.list_programmes`.
-    Programmes(Vec<ProgrammeId>),
+    /// `creator.list_programmes`: each programme with its name, as
+    /// [`programme_label`] gives it.
+    Programmes(Vec<(ProgrammeId, String)>),
     /// `creator.list_templates`.
     Templates(Vec<(u128, u32, String)>),
     /// `admin.approvals`: the activation requests, then the self-grants
@@ -1133,6 +1134,15 @@ impl CreatorModel {
 
 /// The display name of a programme in the lists: "Programme" and its id.
 /// Interim, pending a read of the draft spec's name (lane m4creator).
+/// The name a page shows for `p`: the saved name of its creator draft
+/// (R-NF-04), or [`programme_name`] when the draft holds none. A page
+/// treats that fallback as no name.
+pub(crate) fn programme_label(creator: &fstp_creator::CreatorState, p: ProgrammeId) -> String {
+    creator
+        .programme_name(p)
+        .unwrap_or_else(|| programme_name(p))
+}
+
 pub(crate) fn programme_name(p: ProgrammeId) -> String {
     format!("Programme {}", p.raw())
 }
@@ -1254,10 +1264,10 @@ impl ToJson for CreatorModel {
             )]),
             CreatorModel::Programmes(ps) => obj(vec![(
                 "programmes",
-                list(ps, |p| {
+                list(ps, |(p, name)| {
                     obj(vec![
                         ("id", dec(p.raw())),
-                        ("name", Value::String(programme_name(*p))),
+                        ("name", Value::String(name.clone())),
                     ])
                 }),
             )]),

@@ -19,7 +19,10 @@ import { frame, hush, ready, warn } from "../frame.js";
 import { t } from "../i18n.js";
 import { canonicalJson, draftValue, proposalOrder, readProposals, type ProposalRow } from "../model.js";
 import { anyObject, call, report } from "../ops.js";
-import { PATHS, link, loadDraft, queue } from "./common.js";
+import { PATHS, failed, link, loadDraft, queue } from "./common.js";
+import { button, buttonGroup } from "../../ui/button.js";
+import { emptyItem, statusRegion } from "../../ui/feedback.js";
+import { inputEl } from "../../ui/form.js";
 
 /** Mounts the import review of programme `p`. */
 export function mount(p: string): void {
@@ -72,7 +75,7 @@ export function mount(p: string): void {
       ]),
       h("blockquote", { "data-role": "evidence" }, row.evidence.length === 0 ? [t.label("creator.imports.no_evidence")] : row.evidence.map((e) => h("p", {}, [e.text]))),
     ]);
-    const state = h("p", { role: "status", class: "fstp-status" });
+    const state = statusRegion();
     const done = (resolution: "confirmed" | "edited" | "dismissed"): void => {
       li.setAttribute("data-resolution", resolution);
       actions.replaceChildren();
@@ -84,23 +87,24 @@ export function mount(p: string): void {
             ? t.label("creator.imports.edited")
             : t.label("creator.imports.dismissed");
     };
-    const actions = h("div", { class: "fstp-actions" });
+    const actions = buttonGroup({ buttons: [] });
     const editBox = h("div", { class: "fstp-edit" });
     if (row.resolution !== null) {
       li.append(state);
       done(row.resolution);
       return li;
     }
-    let ack: HTMLElement | null = null;
+    // The acknowledgement keeps its own label, which carries the field help.
+    let ack: HTMLInputElement | null = null;
     if (flag !== null) {
       const id = `ack.${row.id}`;
-      ack = h("input", { id, type: "checkbox", "data-role": "conflict-ack" });
+      ack = inputEl({ id, type: "checkbox", "data-role": "conflict-ack" });
       li.append(
         h("p", { class: "fstp-note" }, [t.label(flag === "unset" ? "creator.imports.flagged_unset" : "creator.imports.flagged")]),
         h("div", { class: "fstp-check" }, [ack, ...labelWithHelp(id, t.label("creator.imports.conflict_ack"), "help.import.conflict_ack")]),
       );
     }
-    const acknowledged = (): boolean => ack instanceof HTMLInputElement && ack.checked;
+    const acknowledged = (): boolean => ack?.checked === true;
     const needsAck = (): boolean => {
       if (flag !== null && !acknowledged()) {
         warn(alert, t.label("creator.imports.ack_needed"));
@@ -109,40 +113,54 @@ export function mount(p: string): void {
       }
       return false;
     };
-    const confirm = h("button", { type: "button", "data-action": "confirm" }, [t.label("creator.imports.confirm")]);
-    const edit = h("button", { type: "button", "data-action": "edit", "aria-expanded": "false" }, [t.label("creator.imports.edit")]);
-    const dismiss = h("button", { type: "button", "data-action": "dismiss" }, [t.label("creator.imports.dismiss")]);
-    confirm.addEventListener("click", () => {
-      if (needsAck()) return;
-      void resolve(row, { kind: "confirm", value: row.value }, acknowledged()).then((ok) => {
-        if (ok) done("confirmed");
-      });
+    const onFailure = failed(alert);
+    const confirm = button({
+      kind: "action",
+      data: { "data-action": "confirm" },
+      label: t.label("creator.imports.confirm"),
+      variant: "secondary",
+      onFailure,
+      onPress: async () => {
+        if (needsAck()) return;
+        if (await resolve(row, { kind: "confirm", value: row.value }, acknowledged())) done("confirmed");
+      },
     });
-    dismiss.addEventListener("click", () => {
-      void resolve(row, { kind: "dismiss" }, acknowledged()).then((ok) => {
-        if (ok) done("dismissed");
-      });
+    const edit = button({ kind: "plain", data: { "data-action": "edit" }, label: t.label("creator.imports.edit"), variant: "secondary" });
+    edit.setAttribute("aria-expanded", "false");
+    const dismiss = button({
+      kind: "action",
+      data: { "data-action": "dismiss" },
+      label: t.label("creator.imports.dismiss"),
+      variant: "secondary",
+      onFailure,
+      onPress: async () => {
+        if (await resolve(row, { kind: "dismiss" }, acknowledged())) done("dismissed");
+      },
     });
     edit.addEventListener("click", () => {
       if (def === null || editBox.childElementCount > 0) return;
       const editor = fieldEditor(def, row.value, { mark: false, prefix: `q.${row.id}` });
-      const save = h("button", { type: "button", "data-action": "save-edit" }, [t.label("creator.imports.save_edit")]);
-      save.addEventListener("click", () => {
-        clearProblems(editBox);
-        const r = editor.read();
-        if (!r.ok) {
-          warn(alert, t.label("creator.step.problems"));
-          showProblems(r.problems);
-          return;
-        }
-        if (canonicalJson(r.value) === canonicalJson(row.value)) {
-          warn(alert, t.label("creator.imports.edit_same"));
-          return;
-        }
-        if (needsAck()) return;
-        void resolve(row, { kind: "edit", value: r.value }, acknowledged()).then((ok) => {
-          if (ok) done("edited");
-        });
+      const save = button({
+        kind: "action",
+        data: { "data-action": "save-edit" },
+        label: t.label("creator.imports.save_edit"),
+        variant: "secondary",
+        onFailure,
+        onPress: async () => {
+          clearProblems(editBox);
+          const r = editor.read();
+          if (!r.ok) {
+            warn(alert, t.label("creator.step.problems"));
+            showProblems(r.problems);
+            return;
+          }
+          if (canonicalJson(r.value) === canonicalJson(row.value)) {
+            warn(alert, t.label("creator.imports.edit_same"));
+            return;
+          }
+          if (needsAck()) return;
+          if (await resolve(row, { kind: "edit", value: r.value }, acknowledged())) done("edited");
+        },
       });
       editBox.replaceChildren(editor.root, save);
       edit.setAttribute("aria-expanded", "true");
@@ -150,15 +168,19 @@ export function mount(p: string): void {
     });
     // Daniel, 2026-11-15: removing the document drops its open values. It
     // is a draft record, so it voids the report (I-66).
-    const removal = h("button", { type: "button", "data-action": "remove-document" }, [t.label("creator.imports.remove")]);
-    removal.addEventListener("click", () => {
-      void removeDocument(row.document).then((ok) => {
-        if (!ok) return;
+    const removal = button({
+      kind: "action",
+      data: { "data-action": "remove-document" },
+      label: t.label("creator.imports.remove"),
+      variant: "secondary",
+      onFailure,
+      onPress: async () => {
+        if (!(await removeDocument(row.document))) return;
         for (const other of Array.from(list.querySelectorAll(`[data-document="${row.document}"]`))) {
           other.remove();
         }
         list.append(h("li", { role: "status" }, [t.label("creator.imports.removed")]));
-      });
+      },
     });
     li.setAttribute("data-document", row.document);
     actions.append(confirm, edit, dismiss, removal);
@@ -199,7 +221,7 @@ export function mount(p: string): void {
       row.flagged ? "profile" : row.field === "money.p05_recipient_cap" && ceilingUnset ? "unset" : null;
     list.replaceChildren(...rows.map((r) => item(r, flagOf(r))));
     if (rows.length === 0) {
-      list.append(h("li", {}, [t.label("creator.imports.none")]));
+      list.append(emptyItem({ title: t.label("creator.imports.none_title"), text: t.label("creator.imports.none") }));
     }
     ready(main);
   })();

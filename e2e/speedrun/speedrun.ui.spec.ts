@@ -128,7 +128,7 @@ test.describe('payment path by clicking', () => {
     const cell = await chooseGrantScene(browser, 'UNDER_REVIEW');
     const door = await FrontDoor.open(browser, cell);
     await expect(door.page.locator('#demo-bank')).toHaveAttribute('data-verified', 'true');
-    await expect(door.page.locator('#demo-bank')).toContainText(/verified by finance.*P-36 hold of \d+ days ends/);
+    await expect(door.page.locator('#demo-bank')).toContainText(/verified by finance.*payment hold of \d+ days ends/);
     await door.close();
 
     // R1: Home, "Payment requests to review", Operations, the request, the line review.

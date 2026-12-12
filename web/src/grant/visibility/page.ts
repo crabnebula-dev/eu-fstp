@@ -14,8 +14,8 @@
 
 import { h, type Child } from "../../core/dom.js";
 import type { I18n, Label } from "../../core/i18n.js";
-import { checkbox, frame, guarded, idRoute, radio, readOp, textArea, type JudgingPage } from "../../reviewer/kit.js";
-import { GRANT_PATHS, act, actionButton, anyObject, buttonEl, formEl, labels, link, onSubmit, section, textField, type Frame, type PageEnv } from "../kit.js";
+import { frame, guarded, idRoute, readOp, type JudgingPage } from "../../reviewer/kit.js";
+import { GRANT_PATHS, act, anyObject, labels, link, type Frame, type PageEnv } from "../kit.js";
 import {
   LEVELS,
   decodePublicity,
@@ -28,6 +28,9 @@ import {
   type PhaseView,
   type Publicity,
 } from "./model.js";
+import { choice, textArea, formEl, onSubmit, textField } from "../../ui/form.js";
+import { button } from "../../ui/button.js";
+import { card } from "../../ui/layout.js";
 
 function levelName(t: I18n, l: Level): Label {
   return t.label(`grant.visibility.level.${l}`);
@@ -59,14 +62,14 @@ function phaseSection(env: PageEnv, t: I18n, f: Frame, v: Publicity, phase: Phas
   }
   if (!p.open) {
     body.push(h("p", { id: `${id}-closed` }, [t.label(`grant.visibility.${phase}.closed`)]));
-    return section(id, t.label(`grant.visibility.${phase}.heading`), body);
+    return card({ id, titleId: `${id}-heading`, title: t.label(`grant.visibility.${phase}.heading`), body });
   }
   // The levels: a minor-flagged grant takes Hidden only (I-42). A level above the
   // programme maximum stays selectable, and the public pages cap it (I-43).
   const current = p.choice?.level ?? "hidden";
   const radios = LEVELS.map((l) => {
     const name = rank(l) > rank(max) && l !== "hidden" ? t.label("grant.visibility.level_above_max", { level: levelName(t, l) }) : levelName(t, l);
-    const r = radio(`${id}-level-${l}`, `${id}-level`, l, name);
+    const r = choice({ type: "radio", id: `${id}-level-${l}`, name: `${id}-level`, value: l, label: name });
     r.control.checked = l === current;
     if (v.minor && l !== "hidden") {
       r.control.disabled = true;
@@ -75,25 +78,25 @@ function phaseSection(env: PageEnv, t: I18n, f: Frame, v: Publicity, phase: Phas
   });
   const legend = h("legend", {}, [t.label("grant.visibility.level")]);
   const levels = h("fieldset", { id: `${id}-levels` }, [legend, ...radios.map((r) => r.root)]);
-  const title = textField(`${id}-title`, t.label("grant.visibility.title_label"), { value: p.choice?.title ?? "" });
-  const summary = textArea(`${id}-summary`, t.label("grant.visibility.summary_label"));
+  const title = textField({ id: `${id}-title`, label: t.label("grant.visibility.title_label"), autocomplete: "off", extra: { value: p.choice?.title ?? "" } });
+  const summary = textArea({ id: `${id}-summary`, label: t.label("grant.visibility.summary_label"), rows: 4 });
   summary.control.value = p.choice?.summary ?? "";
-  const grantee = textField(`${id}-grantee`, t.label("grant.visibility.grantee_label"), { value: p.choice?.grantee ?? "" });
+  const grantee = textField({ id: `${id}-grantee`, label: t.label("grant.visibility.grantee_label"), autocomplete: "off", extra: { value: p.choice?.grantee ?? "" } });
   const fields: Child[] = [levels, title.root, summary.root, grantee.root];
   const boxes: { readonly id: string; readonly control: HTMLInputElement }[] = [];
   if (phase === "finished" && v.deliverables.length > 0) {
     const items = v.deliverables.map((d) => {
-      const c = checkbox(`${id}-deliverable-${d.id}`, `${id}-deliverables`, t.label("grant.visibility.deliverable", { id: d.id, licence: d.licence }));
+      const c = choice({ type: "checkbox", id: `${id}-deliverable-${d.id}`, name: `${id}-deliverables`, label: t.label("grant.visibility.deliverable", { id: d.id, licence: d.licence }) });
       c.control.checked = p.choice?.deliverables.includes(d.id) ?? false;
       boxes.push({ id: d.id, control: c.control });
       return c.root;
     });
     fields.push(h("fieldset", { id: `${id}-deliverables` }, [h("legend", {}, [t.label("grant.visibility.deliverables")]), ...items]));
   }
-  const save = buttonEl(`${id}-save`, "submit", t.label("grant.visibility.save"));
+  const save = button({ kind: "submit", id: `${id}-save`, label: t.label("grant.visibility.save"), variant: "primary" });
   save.className = "fstp-primary";
   const form = formEl(`${id}-form`, [...fields, save]);
-  onSubmit(f, form, save, async () => {
+  onSubmit(form, save, async () => {
     f.clearAlert();
     const chosen = radios.find((r) => r.control.checked)?.control.value;
     const level: Level = LEVELS.find((l) => l === chosen) ?? "hidden";
@@ -115,11 +118,11 @@ function phaseSection(env: PageEnv, t: I18n, f: Frame, v: Publicity, phase: Phas
     }
     await reload();
     f.status(t.label("grant.visibility.saved"));
-  });
+  }, f.failed);
   body.push(form);
   if (p.choice !== null) {
     body.push(
-      actionButton(`${id}-withdraw`, t.label("grant.visibility.withdraw"), f, async () => {
+      button({ kind: "action", id: `${id}-withdraw`, label: t.label("grant.visibility.withdraw"), variant: "secondary", onPress: async () => {
         f.clearAlert();
         const r = await act(env, "grant.publicity.withdraw", { proposal: v.proposal }, withdrawBody(phase), anyObject);
         if (!r.ok) {
@@ -128,10 +131,10 @@ function phaseSection(env: PageEnv, t: I18n, f: Frame, v: Publicity, phase: Phas
         }
         await reload();
         f.status(t.label("grant.visibility.withdrawn"));
-      }),
+      }, onFailure: f.failed }),
     );
   }
-  return section(id, t.label(`grant.visibility.${phase}.heading`), body);
+  return card({ id, titleId: `${id}-heading`, title: t.label(`grant.visibility.${phase}.heading`), body });
 }
 
 async function mountVisibility(env: PageEnv, params: Readonly<Record<string, string>>): Promise<void> {

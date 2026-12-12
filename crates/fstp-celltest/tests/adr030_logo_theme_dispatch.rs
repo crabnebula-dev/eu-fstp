@@ -221,6 +221,102 @@ fn adr030_theme_is_kept_per_account() {
     );
 }
 
+/// Security on the production HTTP front applies the saved preference at first paint.
+#[test]
+fn adr030_security_serves_the_signed_in_theme_on_the_cell_route() {
+    use fstp_cell::http::{Front, FrontConfig, MemoryLog, pages::Pages};
+    use fstp_cell::routes::memory::MemoryBackend;
+    use fstp_http::{Request, RequestTarget};
+    use std::{path::Path, sync::Arc};
+
+    let cell = cell(false);
+    let signed_in = cell.login(A1, LoginMethod::Passkey);
+    let cookie = format!(
+        "__Host-fstp={}",
+        std::str::from_utf8(&signed_in.cookie).unwrap()
+    );
+    let origin = fstp_web::parse_origin_header(b"https://tenant.fstp.test").unwrap();
+    let assets = fstp_web::AssetSet::from_files("main.js", &[("main.js", b"export {};")]).unwrap();
+    let web = fstp_web::router(
+        Arc::new(fstp_api_core::port::api_core(cell.ports.clone())),
+        fstp_web::WebConfig::new(origin, assets),
+    )
+    .unwrap();
+    let modules =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("auth-theme-{}", std::process::id()));
+    std::fs::create_dir_all(&modules).unwrap();
+    std::fs::write(modules.join("main.js"), b"export {};").unwrap();
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/src/auth");
+    let pages = Pages::load(&modules, &sources).unwrap();
+    std::fs::remove_dir_all(&modules).unwrap();
+    let front = Front::with_web(
+        FrontConfig {
+            cell: [3; 16],
+            host: "tenant.fstp.test".to_owned(),
+            enabled: fstp_auth::EnabledMethods {
+                methods: vec![fstp_auth::Method::Passkey],
+            },
+            limits: Default::default(),
+            organisation: Default::default(),
+            wide_commands: false,
+        },
+        Some(pages),
+        web,
+        Arc::new(MemoryBackend::new()),
+        Arc::new(MemoryLog::default()),
+    )
+    .unwrap();
+    let html = |path: &str, session: Option<&str>| {
+        let mut req = Request::new(fstp_http::Method::GET, RequestTarget::origin(path).unwrap())
+            .try_with_header("host", "tenant.fstp.test")
+            .unwrap()
+            .try_with_header("sec-ch-prefers-color-scheme", "light")
+            .unwrap();
+        if let Some(value) = session {
+            req = req.try_with_header("cookie", value).unwrap();
+        }
+        let response = block_on(front.serve(req));
+        assert_eq!(response.status.as_u16(), 200);
+        assert_eq!(
+            response.headers.get("cache-control").unwrap().as_bytes(),
+            b"no-store"
+        );
+        assert_eq!(
+            response
+                .headers
+                .get("content-security-policy")
+                .unwrap()
+                .as_bytes(),
+            fstp_cell::http::front::CELL_CSP.as_bytes()
+        );
+        String::from_utf8(response.body).unwrap()
+    };
+    let set = |mode: &str| {
+        let op = decode_route(
+            Method::Put,
+            "/me/theme",
+            format!(r#"{{"theme":"{mode}"}}"#).as_bytes(),
+        );
+        assert!(matches!(
+            cell.web(&signed_in, op),
+            Ok(OpResult::Done { .. })
+        ));
+    };
+    set("dark");
+    assert!(html("/auth/account", Some(&cookie)).contains(r#"<html data-theme="dark" "#));
+    for (path, session) in [
+        ("/auth/account", None),
+        ("/auth/account", Some("__Host-fstp=invalid")),
+        ("/auth/login", Some(cookie.as_str())),
+    ] {
+        assert!(!html(path, session).contains("data-theme="));
+    }
+    set("light");
+    assert!(html("/auth/account", Some(&cookie)).contains(r#"<html data-theme="light" "#));
+    set("system");
+    assert!(!html("/auth/account", Some(&cookie)).contains("data-theme="));
+}
+
 /// ADR-030 (lead reading of 2026-11-22): the theme is a personal display
 /// preference, so the setup gate of ADR-021 lets it through before the
 /// organisation is activated.

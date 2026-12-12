@@ -11,6 +11,8 @@ import {
   SIGNATORY_ROLES,
   missingSignatories,
   readActivation,
+  readAdmins,
+  readStep,
   readSignatories,
   type SignatoryRow,
 } from "../src/onboarding/model.js";
@@ -75,6 +77,7 @@ test("r_tn_01_sod14_sod15_missing_roles_are_those_with_no_holder", () => {
 function activation(r: Rng): Record<string, unknown> {
   const id = (): string | null => (r.bool() ? String(r.between(1, 99)) : null);
   return {
+    onboarding_complete: r.bool(),
     state: r.pick(["not_requested", "requested", "active", "unknown"]),
     request: id(),
     requested_by: id(),
@@ -118,4 +121,65 @@ test("r_tn_01_p32_channels_step_sends_no_matrix_or_whatsapp_value", () => {
     assert(typeof label === "string" && label !== "", `onboarding.channels.${k} is in the catalogue`);
   }
   assert(/later/i.test(CATALOGUE.labels["onboarding.channels.coming_later"] ?? ""), "the note says coming later");
+});
+
+/** R-TN-01: the page requires explicit booleans before it offers tenant actions. */
+test("r_tn_01_admin_and_completion_readers_require_wire_booleans", () => {
+  const admin = { account: "41", handle: "synthetic-a1", verified: true };
+  const view = { state: "not_requested", request: null, requested_by: null, approved_by: null };
+  eq(readAdmins({ admins: [admin] }), null, "missing current");
+  eq(readActivation(view), null, "missing completion");
+  for (const value of [null, 0, 1, "true", "false"]) {
+    eq(readAdmins({ admins: [{ ...admin, current: value }] }), null, "invalid current");
+    eq(readActivation({ ...view, onboarding_complete: value }), null, "invalid completion");
+  }
+  for (const value of [true, false]) {
+    eq(readAdmins({ admins: [{ ...admin, current: value }] })?.[0]?.current, value, "current survives decoding");
+    eq(readActivation({ ...view, onboarding_complete: value })?.completed, value, "completion survives decoding");
+  }
+});
+
+/** R-TN-01: DNS setup accepts a cell selector when one is available. */
+test("r_tn_01_domain_step_preserves_the_cell_selector", () => {
+  const domain = { step: "domains_and_email", status: "open", revision: "1" };
+  eq(readStep(domain)?.dkimSelector, null, "older replies have no selector");
+  eq(readStep({ ...domain, dkim_selector: null })?.dkimSelector, null, "selector unavailable");
+  eq(readStep({ ...domain, dkim_selector: "selector1" })?.dkimSelector, "selector1", "cell selector");
+  eq(readStep({ ...domain, dkim_selector: false }), null, "invalid selector");
+});
+
+/** SoD-17: each End button identifies the holder whose binding it deletes. */
+test("r_tn_01_end_signatory_identifies_and_sends_each_holder", async () => {
+  const { asFake, freshDom } = await import("./support/fakedom.js");
+  const { signatorySection } = await import("../src/onboarding/pages/signatories.js");
+  freshDom();
+  const holders: SignatoryRow[] = [
+    { account: "41", role: "financial_signatory", handle: "person-a1" },
+    { account: "43", role: "financial_signatory", handle: "person-a3" },
+  ];
+  const calls: string[] = [];
+  const fetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push(`${init?.method} ${url}`);
+    return Response.json({});
+  };
+  try {
+    let reloaded!: () => void;
+    const names = new Map([["41", "Synthetic Holder One"], ["43", "Synthetic Holder Three"]]);
+    const section = asFake(signatorySection(document.createElement("p"), [], holders, async () => reloaded(), false, names));
+    // R-NF-04: each holder by display name, never by handle or account number.
+    const bare = asFake(signatorySection(document.createElement("p"), [], holders, async () => undefined));
+    assert(!/person-|\b4[13]\b/.test(bare.textContent), `no handle or number without names: ${bare.textContent}`);
+    for (const holder of holders) {
+      const expected = `End the Financial signatory role for ${names.get(holder.account) ?? ""}`;
+      const button = section.getElementsByTagName("button").find((b) => b.textContent === expected);
+      assert(button !== undefined, expected);
+      const reload = new Promise<void>((resolve) => { reloaded = resolve; });
+      button.click();
+      await reload;
+      eq(calls.pop(), `DELETE /api/v1/admin/signatories/financial_signatory/${holder.account}`, "matching account sent");
+    }
+  } finally {
+    globalThis.fetch = fetch;
+  }
 });

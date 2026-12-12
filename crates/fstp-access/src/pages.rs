@@ -201,7 +201,50 @@ pub const PAGES: &[PageRow] = &[
     PageRow::need("/app/connect", PageNeed::Anyone),
     // Onboarding and the tenant admin's screens.
     PageRow::read("/app/admin/approvals", &["admin.approvals"]),
+    // The bare onboarding path opens the summary: the setup steps, or
+    // "Onboarding complete" once the organisation is active.
+    PageRow::read("/app/admin/onboarding", &["tenant.get_activation"]),
     PageRow::read("/app/admin/onboarding/summary", &["tenant.get_activation"]),
+    PageRow::read(
+        "/app/admin/onboarding/stages/{stage}",
+        &["tenant.get_activation"],
+    )
+    .values(&[(
+        "stage",
+        &[
+            "invite",
+            "organisation",
+            "email",
+            "platform",
+            "team",
+            "review",
+        ],
+    )]),
+    PageRow::read(
+        "/app/admin/onboarding/questions/{question}",
+        &["tenant.get_activation"],
+    )
+    .values(&[(
+        "question",
+        &[
+            "verify",
+            "invite",
+            "name",
+            "address",
+            "privacy",
+            "signers",
+            "agreed",
+            "domain",
+            "records",
+            "identity",
+            "provider",
+            "model",
+            "fallbacks",
+            "platform",
+            "financial",
+            "legal",
+        ],
+    )]),
     PageRow::read("/app/admin/onboarding/{step}", &["tenant.get_step"])
         .values(&[("step", ONBOARDING_STEPS)]),
     PageRow::read("/app/admin/settings/{param}", TENANT_ADMIN).values(&[("param", SETTINGS)]),

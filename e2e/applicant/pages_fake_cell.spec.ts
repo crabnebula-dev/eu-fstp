@@ -15,7 +15,11 @@ import { extname, join, resolve } from 'node:path';
 const ORIGIN = 'https://a.fstp.test';
 const DIST = join(resolve(__dirname, '..', '..', 'web'), 'dist');
 
-/** The W3a table entries for the operations these tests use. */
+/**
+ * The W3a table entries for the operations these tests use. The call
+ * page reads the shell's cached roles (`home/session.ts`), which imports
+ * VALIDATORS: there are none here, so that read gives no roles.
+ */
 const TABLE = `export const OPERATIONS = [
   { name: "proposal.view", method: "GET", path: "/proposals/{proposal}", base: "api" },
   { name: "proposal.withdraw", method: "POST", path: "/proposals/{proposal}/withdrawal", base: "api" },
@@ -23,9 +27,11 @@ const TABLE = `export const OPERATIONS = [
   { name: "proposal.add_guardian", method: "POST", path: "/proposals/{proposal}/guardian", base: "api" },
   { name: "proposal.team_invitations", method: "GET", path: "/proposals/{proposal}/team/invitations", base: "api" },
   { name: "proposal.record_plan", method: "PUT", path: "/proposals/{proposal}/plan", base: "api" },
+  { name: "proposal.get_plan", method: "GET", path: "/proposals/{proposal}/plan", base: "api" },
   { name: "stage2.view", method: "GET", path: "/proposals/{proposal}/stage2", base: "api" },
   { name: "negotiation.view", method: "GET", path: "/proposals/{proposal}/negotiation", base: "api" },
-];`;
+];
+export const VALIDATORS = {};`;
 
 const SHELL =
   '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>x</title></head>' +
@@ -79,6 +85,9 @@ function proposalIn(state: string, role: string | null): Reply {
     }
     if (method === 'GET' && path === '/api/v1/proposals/1/stage2') {
       return { questions: [], answers: [] };
+    }
+    if (method === 'GET' && path === '/api/v1/proposals/1/plan') {
+      return { plan: null };
     }
     if (method === 'GET' && path === '/api/v1/proposals/1/negotiation') {
       return { acknowledged: false };
@@ -242,7 +251,7 @@ test('adr006_plan_editor_sends_tasks_and_shows_the_cell_total', async ({ page })
   await page.locator('#plan-description').fill('A synthetic work plan.');
   await page.locator('#plan-save').click();
   await expect(page.locator('#plan-status')).toHaveAttribute('data-status', 'saved');
-  await expect(page.locator('#plan-total')).toHaveText('The platform computed the plan total: 2500.00 EUR.');
+  await expect(page.locator('#plan-total')).toHaveText('The platform computed the plan total: €2,500.');
   const put = sent.filter((s) => s.method === 'PUT');
   expect(put).toHaveLength(1);
   expect(put[0]?.body).toBe(
@@ -295,4 +304,57 @@ test('r_wl_04_footer_holds_every_mandatory_element', async ({ page }) => {
       await expect(footer.locator(id), `${path} ${id}`).not.toBeEmpty();
     }
   }
+});
+
+/** A held plan of two tasks with its work plan text, as `proposal.get_plan` sends it. */
+const HELD_PLAN = {
+  plan: {
+    plan: '77',
+    origin: 'submitted',
+    tasks: [
+      { milestones: [{ amount: '1000.00', start: '2027-03-01', due: '2027-04-30' }, { amount: '500.00', start: '2027-05-01', due: '2027-06-30' }] },
+      { milestones: [{ amount: '250.00', start: '2027-07-01', due: '2027-07-31' }] },
+    ],
+    total: '1750.00',
+    text: 'A synthetic held work plan.',
+  },
+};
+
+/** R-EV-05: the plan editor starts from the plan the cell holds, never empty while a plan is recorded. */
+test('r_ev_05_plan_editor_starts_from_the_recorded_plan', async ({ page }) => {
+  const sent = await fakeCell(page, (m, p) =>
+    m === 'GET' && p === '/api/v1/proposals/1/plan' ? HELD_PLAN : m === 'PUT' ? { accepted: true } : proposalIn('DRAFT', 'lead')(m, p),
+  );
+  await page.goto(`${ORIGIN}/app/proposals/1/plan`);
+  await expect(page.locator('#plan-t1-m1-amount')).toHaveValue('1000.00');
+  await expect(page.locator('#plan-t1-m2-due')).toHaveValue('2027-06-30');
+  await expect(page.locator('#plan-t2-m1-start')).toHaveValue('2027-07-01');
+  await expect(page.locator('#plan-t3-m1-amount')).toHaveCount(0);
+  await expect(page.locator('#plan-description')).toHaveValue('A synthetic held work plan.');
+  await expect(page.locator('#plan-unread')).toHaveCount(0);
+  // Saved unchanged, the same plan goes back to the cell.
+  await page.locator('#plan-save').click();
+  await expect(page.locator('#plan-status')).toHaveAttribute('data-status', 'saved');
+  const put = sent.filter((s) => s.method === 'PUT');
+  expect(JSON.parse(put[0]?.body ?? 'null')).toEqual({
+    description: 'A synthetic held work plan.',
+    tasks: HELD_PLAN.plan.tasks.map((t) => ({ milestones: t.milestones.map((x) => ({ amount: x.amount, due: x.due, start: x.start })) })),
+  });
+});
+
+/** R-EV-05: the Stage 2 revision starts from the current plan, so the lead edits what the answers need. */
+test('r_ev_05_stage2_revision_starts_from_the_current_plan', async ({ page }) => {
+  await fakeCell(page, (m, p) => (m === 'GET' && p === '/api/v1/proposals/1/plan' ? HELD_PLAN : proposalIn('STAGE2', 'lead')(m, p)));
+  await page.goto(`${ORIGIN}/app/proposals/1/stage2`);
+  await expect(page.locator('#stage2-plan-t1-m2-amount')).toHaveValue('500.00');
+  await expect(page.locator('#stage2-plan-t2-m1-due')).toHaveValue('2027-07-31');
+  await expect(page.locator('#stage2-plan-description')).toHaveValue('A synthetic held work plan.');
+});
+
+/** R-EV-05: a plan read that fails leaves the form empty and says so, rather than passing for no plan. */
+test('r_ev_05_plan_editor_says_when_the_recorded_plan_is_unread', async ({ page }) => {
+  await fakeCell(page, (m, p) => (m === 'GET' && p === '/api/v1/proposals/1/plan' ? { unexpected: true } : proposalIn('DRAFT', 'lead')(m, p)));
+  await page.goto(`${ORIGIN}/app/proposals/1/plan`);
+  await expect(page.locator('#plan-unread')).toBeVisible();
+  await expect(page.locator('#plan-t1-m1-amount')).toHaveValue('');
 });

@@ -16,35 +16,13 @@
 // - Q16: a row where the viewer has a conflict shows "recused" only.
 // - ADR-006: amounts are shown as the server's decimal strings.
 
+import { moneyWords } from "../ui/format.js";
 import { h, type Child } from "../core/dom.js";
 import type { I18n, Label } from "../core/i18n.js";
-import {
-  FormErrors,
-  buttonEl,
-  callOp,
-  formEl,
-  frame,
-  guarded,
-  idRoute,
-  pageI18n,
-  proposalName,
-  radio,
-  readOp,
-  selectEl,
-  textArea,
-  textField,
-  whileBusy,
-  writeOp,
-  type Frame,
-  type JudgingPage,
-  type PageEnv,
-  type ShownError,
-  stateChip,
-  callName,
-  titleWithCall,
-} from "../reviewer/kit.js";
+import { callOp, frame, guarded, idRoute, pageI18n, proposalName, readOp, writeOp, type Frame, type JudgingPage, type PageEnv, stateChip, callName, titleWithCall } from "../reviewer/kit.js";
 import { canMoveInTie, moveInTie, readBallot, readCutOffRound, sortByScore, type CutOffRow } from "./forms.js";
 import { COMMITTEE_LABELS } from "./messages.en.js";
+import { emptyState } from "../ui/feedback.js";
 import {
   isOpenedRound,
   isRankingView,
@@ -54,6 +32,9 @@ import {
   type RoundView,
   type Vote,
 } from "./models.js";
+import { formErrors, formEl, choice, inlineField, textArea, textField, type ShownError, onSubmit, selectField } from "../ui/form.js";
+import { button } from "../ui/button.js";
+import { section } from "../ui/layout.js";
 
 function param(params: Readonly<Record<string, string>>, name: string): string {
   return params[name] ?? "";
@@ -85,9 +66,8 @@ function rankingTable(t: I18n, rows: readonly RankingRow[]): HTMLElement {
   const head = [
     t.label("com.col_position"),
     t.label("com.col_proposal"),
-    t.label("com.col_summary"),
     t.label("com.col_effective"),
-    ...columns.map((id) => t.label("com.col_criterion", { id })),
+    t.label("com.col_criteria"),
     t.label("com.col_requested"),
     t.label("com.col_rationale"),
   ];
@@ -103,18 +83,27 @@ function rankingTable(t: I18n, rows: readonly RankingRow[]): HTMLElement {
     const text = (v: string | null): Child => (v === null ? t.label("com.not_written") : v);
     return h("tr", { "data-proposal": r.proposal, "data-recused": "false" }, [
       position,
-      h("td", {}, [proposalName(t, r.proposal)]),
-      h("td", {}, [h("p", { class: "fstp-row-title" }, [text(r.title)]), h("p", {}, [text(r.neutral_summary)])]),
+      // The title, then the proposal's name and its neutral summary in smaller words.
+      h("td", { class: "ranking-proposal" }, [
+        h("p", { class: "fstp-row-title" }, [text(r.title)]),
+        h("p", { class: "muted text-sm" }, [proposalName(t, r.proposal)]),
+        h("p", { class: "muted text-sm" }, [text(r.neutral_summary)]),
+      ]),
       h("td", {}, [r.effective]),
-      ...columns.map((id) => {
-        const c = r.criterion_scores.find((x) => x.criterion === id);
-        return h("td", { "data-criterion": id }, [c === undefined ? t.label("com.not_scored") : c.weighted]);
-      }),
-      h("td", {}, [r.requested]),
+      // One cell holds every weighted criterion score, one line each, so the table fits the column.
+      h(
+        "td",
+        {},
+        columns.map((id) => {
+          const c = r.criterion_scores.find((x) => x.criterion === id);
+          return h("p", { "data-criterion": id }, [t.label("com.criterion_score", { id, score: c === undefined ? t.label("com.not_scored") : c.weighted })]);
+        }),
+      ),
+      h("td", {}, [moneyWords(r.requested) ?? r.requested]),
       h("td", {}, [text(r.rationale)]),
     ]);
   });
-  return h("table", { id: "ranking-table" }, [
+  return h("table", { id: "ranking-table", class: "ui-table status-table" }, [
     h("caption", {}, [t.label("com.ranking.caption")]),
     h("thead", {}, [h("tr", {}, head.map((x) => h("th", { scope: "col" }, [x])))]),
     h("tbody", {}, body),
@@ -138,11 +127,7 @@ function tieItem(
     if (!canMoveInTie(order, index, up)) {
       continue;
     }
-    const b = buttonEl(
-      `tie-${up ? "up" : "down"}-${row.proposal}`,
-      "button",
-      up ? t.label("com.open.move_up", { proposal: name }) : t.label("com.open.move_down", { proposal: name }),
-    );
+    const b = button({ kind: "plain", id: `tie-${up ? "up" : "down"}-${row.proposal}`, label: up ? t.label("com.open.move_up", { proposal: name }) : t.label("com.open.move_down", { proposal: name }), variant: "secondary" });
     b.addEventListener("click", () => move(index, up));
     buttons.push(b);
   }
@@ -183,12 +168,16 @@ function tieOrderSection(
     }
     start = end + 1;
   }
-  return h("section", { id: "round-tie-order", "aria-labelledby": "round-tie-order-heading" }, [
-    h("h3", { id: "round-tie-order-heading" }, [t.label("com.open.tie_order")]),
-    groups.length === 0
-      ? h("p", {}, [t.label("com.open.no_ties")])
-      : h("div", {}, [h("p", {}, [t.label("com.open.tie_order_intro")]), h("ul", {}, groups)]),
-  ]);
+  return section({
+    id: "round-tie-order",
+    level: 3,
+    title: t.label("com.open.tie_order"),
+    body: [
+      groups.length === 0
+        ? h("p", {}, [t.label("com.open.no_ties")])
+        : h("div", {}, [h("p", {}, [t.label("com.open.tie_order_intro")]), h("ul", {}, groups)]),
+    ],
+  });
 }
 
 function openRoundForm(
@@ -199,13 +188,13 @@ function openRoundForm(
   rows: readonly RankedRow[],
   reordered: (order: readonly RankedRow[]) => void,
 ): HTMLFormElement {
-  const nominated = textField("round-nominated", t.label("com.open.nominated"), {
+  const nominated = textField({ id: "round-nominated", label: t.label("com.open.nominated"), autocomplete: "off", extra: {
     inputmode: "numeric",
     spellcheck: "false",
-  });
-  const rationale = textArea("round-rationale", t.label("com.open.rationale"));
-  const tieBreak = textArea("round-tie-break", t.label("com.open.tie_break"));
-  const submit = buttonEl("round-submit", "submit", t.label("com.open.submit"));
+  } });
+  const rationale = textArea({ id: "round-rationale", label: t.label("com.open.rationale"), rows: 4 });
+  const tieBreak = textArea({ id: "round-tie-break", label: t.label("com.open.tie_break"), rows: 4 });
+  const submit = button({ kind: "submit", id: "round-submit", label: t.label("com.open.submit"), variant: "primary" });
   const heading = h("h2", { id: "round-heading" }, [t.label("com.open.heading")]);
   // The order the round is opened with: the ranking top first, with ties
   // in the order the committee sets.
@@ -233,64 +222,59 @@ function openRoundForm(
   renderTies();
   const form = formEl("round-form", [heading, tieSlot, nominated.root, rationale.root, tieBreak.root, submit]);
   form.setAttribute("aria-labelledby", "round-heading");
-  const errors = new FormErrors(form, "round-errors", t);
-  form.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    void guarded(f, () =>
-      whileBusy(submit, async () => {
-        const sent: CutOffRow[] = order.map((r) => ({ proposal: r.proposal, effective: r.effective }));
-        const read = readCutOffRound(sent, {
-          nominated: nominated.control.value,
-          rationale: rationale.control.value,
-          tie_break: tieBreak.control.value,
-        });
-        if (!read.ok) {
-          errors.show(
-            read.errors.map((e): ShownError => {
-              switch (e.field) {
-                case "nominated":
-                  return {
-                    control: nominated.control,
-                    message:
-                      e.reason === "out_of_range"
-                        ? t.label("com.open.err_out_of_range", { count: String(order.length) })
-                        : e.reason === "not_an_integer"
-                          ? t.label("com.open.err_not_an_integer")
-                          : t.label("com.open.err_required"),
-                  };
-                case "rationale":
-                  return { control: rationale.control, message: t.label("com.open.err_rationale") };
-                case "tie_break":
-                  return { control: tieBreak.control, message: t.label("com.open.err_tie_break") };
-                default:
-                  return { control: heading, message: t.label("com.open.err_order") };
-              }
-            }),
-          );
-          return;
-        }
-        errors.clear();
-        f.clearAlert();
-        const answer = await callOp(
-          env,
-          "committee.open_round",
-          { call },
-          {
-            order: read.value.order,
-            nominated: read.value.nominated,
-            rationale: read.value.rationale,
-            tie_breaks: read.value.tie_break,
-          },
-          isOpenedRound,
-        );
-        if (!answer.ok) {
-          f.problem(answer.problem);
-          return;
-        }
-        env.navigate(`/app/cut-off-rounds/${answer.data.round}`);
-      }),
+  const errors = formErrors(form, "round-errors", t.label("kit.errors_title"));
+  onSubmit(form, submit, async () => {
+    const sent: CutOffRow[] = order.map((r) => ({ proposal: r.proposal, effective: r.effective }));
+    const read = readCutOffRound(sent, {
+      nominated: nominated.control.value,
+      rationale: rationale.control.value,
+      tie_break: tieBreak.control.value,
+    });
+    if (!read.ok) {
+      errors.show(
+        read.errors.map((e): ShownError => {
+          switch (e.field) {
+            case "nominated":
+              return {
+                control: nominated.control,
+                message:
+                  e.reason === "out_of_range"
+                    ? t.label("com.open.err_out_of_range", { count: String(order.length) })
+                    : e.reason === "not_an_integer"
+                      ? t.label("com.open.err_not_an_integer")
+                      : t.label("com.open.err_required"),
+              };
+            case "rationale":
+              return { control: rationale.control, message: t.label("com.open.err_rationale") };
+            case "tie_break":
+              return { control: tieBreak.control, message: t.label("com.open.err_tie_break") };
+            default:
+              return { control: heading, message: t.label("com.open.err_order") };
+          }
+        }),
+      );
+      return;
+    }
+    errors.clear();
+    f.clearAlert();
+    const answer = await callOp(
+      env,
+      "committee.open_round",
+      { call },
+      {
+        order: read.value.order,
+        nominated: read.value.nominated,
+        rationale: read.value.rationale,
+        tie_breaks: read.value.tie_break,
+      },
+      isOpenedRound,
     );
-  });
+    if (!answer.ok) {
+      f.problem(answer.problem);
+      return;
+    }
+    env.navigate(`/app/cut-off-rounds/${answer.data.round}`);
+  }, f.failed);
   return form;
 }
 
@@ -309,7 +293,7 @@ async function mountRanking(env: PageEnv, params: Readonly<Record<string, string
     }
     const rows = view.data;
     if (rows.length === 0) {
-      f.show([h("p", {}, [t.label("com.ranking.none")])]);
+      f.show([emptyState({ icon: "list-checks", title: t.label("com.ranking.none_title"), text: t.label("com.ranking.none") })]);
       return;
     }
     const readable = ranked(rows);
@@ -323,11 +307,11 @@ async function mountRanking(env: PageEnv, params: Readonly<Record<string, string
     const parts: Child[] = [
       first === undefined
         ? h("p", {}, [t.label("com.budget_unknown")])
-        : h("p", {}, [t.label("com.budget"), h("span", { id: "remaining-budget" }, [first.remaining_budget])]),
+        : h("p", {}, [t.label("com.budget"), h("span", { id: "remaining-budget" }, [moneyWords(first.remaining_budget) ?? first.remaining_budget])]),
     ];
     if (first?.shortfall !== undefined) {
       // An over-nominated call: the server spells the signed budget as a positive shortfall (ADR-006).
-      parts.push(h("p", {}, [t.label("com.shortfall"), h("span", { id: "budget-shortfall" }, [first.shortfall])]));
+      parts.push(h("p", {}, [t.label("com.shortfall"), h("span", { id: "budget-shortfall" }, [moneyWords(first.shortfall) ?? first.shortfall])]));
     }
     parts.push(tableSlot);
     if (readable.length === rows.length) {
@@ -389,76 +373,65 @@ function roundTable(t: I18n, v: RoundView): HTMLElement {
 function ballotForm(env: PageEnv, t: I18n, f: Frame, round: string, rerender: () => Promise<void>): HTMLFormElement {
   const radios = VOTES.map((x) => ({
     ...x,
-    ...radio(`ballot-${x.choice}`, "vote", x.choice, voteLabel(t, x.vote)),
+    ...choice({ type: "radio", id: `ballot-${x.choice}`, name: "vote", value: x.choice, label: voteLabel(t, x.vote) }),
   }));
   const legend = h("legend", {}, [t.label("com.round.vote_legend")]);
-  const submit = buttonEl("ballot-submit", "submit", t.label("com.round.cast"));
+  const submit = button({ kind: "submit", id: "ballot-submit", label: t.label("com.round.cast"), variant: "primary" });
   const form = formEl("ballot-form", [h("fieldset", {}, [legend, ...radios.map((r) => r.root)]), submit]);
-  const errors = new FormErrors(form, "ballot-errors", t);
-  form.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    void guarded(f, () =>
-      whileBusy(submit, async () => {
-        const read = readBallot({ vote: radios.find((r) => r.control.checked)?.choice ?? null });
-        const first = radios[0];
-        if (!read.ok) {
-          if (first !== undefined) {
-            errors.show([{ control: first.control, message: t.label("com.round.err_vote"), after: legend }]);
-          }
-          return;
-        }
-        const chosen = VOTES.find((x) => x.choice === read.value.vote);
-        if (chosen === undefined) {
-          return;
-        }
-        errors.clear();
-        f.clearAlert();
-        const answer = await writeOp(env, "committee.cast", { round }, { vote: chosen.vote });
-        if (!answer.ok) {
-          f.problem(answer.problem);
-          return;
-        }
-        f.status(t.label("com.round.cast_done"));
-        await rerender();
-      }),
-    );
-  });
+  const errors = formErrors(form, "ballot-errors", t.label("kit.errors_title"));
+  onSubmit(form, submit, async () => {
+    const read = readBallot({ vote: radios.find((r) => r.control.checked)?.choice ?? null });
+    const first = radios[0];
+    if (!read.ok) {
+      if (first !== undefined) {
+        errors.show([{ control: first.control, message: t.label("com.round.err_vote"), after: legend }]);
+      }
+      return;
+    }
+    const chosen = VOTES.find((x) => x.choice === read.value.vote);
+    if (chosen === undefined) {
+      return;
+    }
+    errors.clear();
+    f.clearAlert();
+    const answer = await writeOp(env, "committee.cast", { round }, { vote: chosen.vote });
+    if (!answer.ok) {
+      f.problem(answer.problem);
+      return;
+    }
+    f.status(t.label("com.round.cast_done"));
+    await rerender();
+  }, f.failed);
   return form;
 }
 
 /** The delegation form, separate from the ballot. It offers no recused member (NOTE 8). */
 function delegateForm(env: PageEnv, t: I18n, f: Frame, v: RoundView, rerender: () => Promise<void>): HTMLFormElement {
-  const select = selectEl({ id: "delegate-to", name: "delegate-to" }, [
-    h("option", { value: "" }, [t.label("com.round.choose")]),
-    ...v.delegates.map((d) => h("option", { value: d.account }, [d.label])),
-  ]);
-  const submit = buttonEl("delegate-submit", "submit", t.label("com.round.delegate"));
-  const form = formEl("delegate-form", [
-    h("div", { class: "fstp-field" }, [h("label", { for: "delegate-to" }, [t.label("com.round.delegate_to")]), select]),
-    submit,
-  ]);
-  const errors = new FormErrors(form, "delegate-errors", t);
-  form.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    void guarded(f, () =>
-      whileBusy(submit, async () => {
-        const to = select.value;
-        if (to === "") {
-          errors.show([{ control: select, message: t.label("com.round.err_delegate") }]);
-          return;
-        }
-        errors.clear();
-        f.clearAlert();
-        const answer = await writeOp(env, "committee.delegate", { round: v.round }, { to });
-        if (!answer.ok) {
-          f.problem(answer.problem);
-          return;
-        }
-        f.status(t.label("com.round.delegate_done"));
-        await rerender();
-      }),
-    );
+  const select = selectField({
+    id: "delegate-to",
+    label: t.label("com.round.delegate_to"),
+    options: [h("option", { value: "" }, [t.label("com.round.choose")]), ...v.delegates.map((d) => h("option", { value: d.account }, [d.label]))],
   });
+  const submit = button({ kind: "submit", id: "delegate-submit", label: t.label("com.round.delegate"), variant: "primary" });
+  // One select and its button on one row, both one control high.
+  const form = formEl("delegate-form", [inlineField(select, submit)]);
+  const errors = formErrors(form, "delegate-errors", t.label("kit.errors_title"));
+  onSubmit(form, submit, async () => {
+    const to = select.control.value;
+    if (to === "") {
+      errors.show([{ control: select.control, message: t.label("com.round.err_delegate"), after: select.error }]);
+      return;
+    }
+    errors.clear();
+    f.clearAlert();
+    const answer = await writeOp(env, "committee.delegate", { round: v.round }, { to });
+    if (!answer.ok) {
+      f.problem(answer.problem);
+      return;
+    }
+    f.status(t.label("com.round.delegate_done"));
+    await rerender();
+  }, f.failed);
   return form;
 }
 
@@ -476,7 +449,7 @@ async function mountRound(env: PageEnv, params: Readonly<Record<string, string>>
     const v = view.data;
     const parts: Child[] = [
       roundTable(t, v),
-      h("dl", {}, [
+      h("dl", { class: "facts" }, [
         h("dt", {}, [t.label("com.round.rationale")]),
         h("dd", {}, [v.rationale]),
         h("dt", {}, [t.label("com.round.tie_break")]),
@@ -499,21 +472,16 @@ async function mountRound(env: PageEnv, params: Readonly<Record<string, string>>
       } else {
         parts.push(ballotForm(env, t, f, v.round, render), delegateForm(env, t, f, v, render));
       }
-      const record = buttonEl("record-cutoff", "button", t.label("com.round.record"));
-      record.addEventListener("click", () => {
-        void guarded(f, () =>
-          whileBusy(record, async () => {
-            f.clearAlert();
-            const answer = await writeOp(env, "committee.record_cutoff", { round: v.round }, {});
-            if (!answer.ok) {
-              f.problem(answer.problem);
-              return;
-            }
-            f.status(t.label("com.round.record_done"));
-            await render();
-          }),
-        );
-      });
+      const record = button({ kind: "action", id: "record-cutoff", label: t.label("com.round.record"), variant: "secondary", onFailure: f.failed, onPress: async () => {
+        f.clearAlert();
+        const answer = await writeOp(env, "committee.record_cutoff", { round: v.round }, {});
+        if (!answer.ok) {
+          f.problem(answer.problem);
+          return;
+        }
+        f.status(t.label("com.round.record_done"));
+        await render();
+      } });
       parts.push(record);
     }
     f.show(parts);

@@ -84,8 +84,8 @@ export type Rgb = readonly [number, number, number];
 
 /** The header colours a logo sits on: `--color-surface-1` in light and dark (`web/src/site/tokens.css`). */
 export const HEADER: Readonly<Record<LogoMode, Rgb>> = Object.freeze({
-  light: [0xf8, 0xfa, 0xfc] as const,
-  dark: [0x1e, 0x29, 0x3b] as const,
+  light: [0xfa, 0xfa, 0xfa] as const,
+  dark: [0x11, 0x11, 0x13] as const,
 });
 
 function channel(c: number): number {

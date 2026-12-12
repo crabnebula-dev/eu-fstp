@@ -24,7 +24,7 @@ import { clearProblems, fieldEditor, showProblems, type FieldEditor } from "../c
 import { fieldOf } from "../creator/fields.js";
 import { busy, frame, hush, ready, statusRegion, warn } from "../creator/frame.js";
 import { t } from "../creator/i18n.js";
-import { draftValue, type Draft } from "../creator/model.js";
+import { draftValue, programmeName, type Draft } from "../creator/model.js";
 import { anyObject, call, report } from "../creator/ops.js";
 import { link, loadDraft } from "../creator/pages/common.js";
 import { afterApprovalNote } from "./view.js";
@@ -41,7 +41,6 @@ export function mountKnockOuts(p: string): void {
   const status = statusRegion("knock-outs-status");
   const save = h("button", { id: "knock-outs-save", type: "button", class: "fstp-primary" }, [t.label("studio.knock_outs.save")]);
   main.append(
-    h("p", { id: "knock-outs-programme" }, [t.label("studio.knock_outs.programme", { programme: p })]),
     h("p", {}, [t.label("studio.knock_outs.intro")]),
     h("p", { "data-note": "separation" }, [t.label("studio.knock_outs.separation")]),
     box,
@@ -52,7 +51,10 @@ export function mountKnockOuts(p: string): void {
   let draft: Draft | null = null;
   let editor: FieldEditor | null = null;
 
+  const named = h("p", { id: "knock-outs-programme", class: "programme-line" });
+  main.prepend(named);
   const render = (d: Draft): void => {
+    named.replaceChildren(programmeName(d) ?? t.label("creator.programme.untitled"));
     clearProblems(box);
     editor = fieldEditor(def, draftValue(d, KNOCK_OUTS), { mark: true, prefix: "ko" });
     const note = afterApprovalNote(KNOCK_OUTS, d.status);

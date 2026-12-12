@@ -6,9 +6,12 @@
 import { createPageSignals, createPageTable, type PageEntry } from "../src/core/pages.js";
 import { RouterError } from "../src/core/router.js";
 import { ONBOARDING_STEPS, nextOpenStep, progressOf, type AdminRow, type StepStatus } from "../src/onboarding/model.js";
-import { secondAdminHint, stepNav } from "../src/onboarding/pages/common.js";
+import { adminLabel, secondAdminHint, setupIndex } from "../src/onboarding/pages/common.js";
 import { appPages } from "../src/shell/routes.js";
-import { badge, linkButton, progressBar, stepper, type StepperItem } from "../src/ui/kit.js";
+import { h } from "../src/core/dom.js";
+import { createI18n } from "../src/core/i18n.js";
+import { badge, emptyItem, emptyRow, emptyState } from "../src/ui/feedback.js";
+import { progressBar, stepper, type StepperItem } from "../src/ui/kit.js";
 import { loadSection } from "../src/ui/section.js";
 import { type FakeElement, asFake, freshDom } from "./support/fakedom.js";
 import { assert, eq, test, thrown } from "./support/harness.js";
@@ -112,20 +115,17 @@ test("r_nf_03_stepper_names_each_status_and_links_only_open_steps", () => {
   eq(withAttr(nav, "aria-current").map((a) => a.getAttribute("href")), ["/app/x/two"], "the current step is marked");
 });
 
-/** ADR-014: a step or button link whose path is not a safe URL becomes text, never a link. */
+/** ADR-014: a step whose path is not a safe URL becomes text, never a link. */
 test("adr014_kit_never_links_an_unsafe_path", () => {
   freshDom();
   const nav = asFake(stepper([{ ...ITEMS[0]!, href: "javascript:alert(1)" }], { id: "s", label: "S" }));
   eq(nav.getElementsByTagName("a").length, 0, "no link in the stepper");
-  const b = asFake(linkButton("javascript:alert(1)", "Go", "primary"));
-  eq(b.localName, "span", "the button link is text");
-  eq(asFake(linkButton("/app/next", "Go", "primary", { id: "next" })).getAttribute("href"), "/app/next", "a safe path links");
 });
 
 /** R-NF-03: a badge carries its words; the progress bar clamps its count and labels it with its text. */
 test("r_nf_03_badge_and_progress_carry_their_words", () => {
   freshDom();
-  eq(asFake(badge("validated", "success")).textContent, "validated", "the badge text");
+  eq(asFake(badge({ tone: "success", text: "validated" })).textContent, "validated", "the badge text");
   const p = asFake(progressBar(12, 9, "12 of 9", "pg"));
   const bar = p.getElementsByTagName("progress")[0];
   eq(bar?.getAttribute("value"), "9", "clamped to the maximum");
@@ -134,11 +134,50 @@ test("r_nf_03_badge_and_progress_carry_their_words", () => {
   eq(asFake(progressBar(-3, 0, "none", "z")).getElementsByTagName("progress")[0]?.getAttribute("value"), "0", "never below zero");
 });
 
+/** R-NF-03: an empty list names itself in words: a heading, one sentence, and its icon hidden from assistive technology. */
+test("r_nf_03_empty_state_names_why_a_list_is_empty", () => {
+  freshDom();
+  const e = asFake(emptyState({ icon: "inbox", title: "Nothing waits for you", text: "Work appears here.", attrs: { id: "mailbox-empty" } }));
+  eq(e.getAttribute("id"), "mailbox-empty", "the caller id is kept");
+  eq(e.getAttribute("class"), "ui-empty", "the kit class wins over a caller class");
+  eq(e.getAttribute("data-empty-state"), "", "found by its marker");
+  eq(e.children.map((c) => c.getAttribute("class")), ["ui-icon", "ui-empty__title", "ui-empty__text"], "icon, heading, sentence");
+  eq(e.children[0]?.getAttribute("aria-hidden"), "true", "the icon is decorative");
+  eq(e.textContent, "Nothing waits for youWork appears here.", "the words, in order");
+  const bare = asFake(emptyState({ title: "No notices", text: "Notices appear here." }));
+  eq(bare.children.length, 2, "no icon and no action row when none is given");
+});
+
+/** R-NF-03: an empty state shows at most two actions, primary first, as the caller gave them. */
+test("r_nf_03_empty_state_shows_at_most_two_actions", () => {
+  freshDom();
+  const acts = ["a", "b", "c"].map((n) => h("a", { href: `/app/${n}` }, [n]));
+  const e = asFake(emptyState({ title: "No applications yet", text: "Open a call.", actions: acts }));
+  const row = e.children[2];
+  eq(row?.getAttribute("class"), "ui-empty__actions", "one action row");
+  eq(row?.getElementsByTagName("a").map((a) => a.getAttribute("href")), ["/app/a", "/app/b"], "the first two, in order");
+  eq(asFake(emptyState({ title: "x", text: "y", actions: [] })).children.length, 2, "an empty action list draws no row");
+});
+
+/** R-NF-03: in a list or a table the empty state takes the place of the rows and spans every column. */
+test("r_nf_03_empty_state_replaces_list_items_and_table_rows", () => {
+  freshDom();
+  const li = asFake(emptyItem({ title: "No one invited", text: "Invitations appear here." }));
+  eq(li.localName, "li", "a list item, so the list stays valid");
+  eq(li.children[0]?.getAttribute("data-empty-state"), "", "holding the empty state");
+  const tr = asFake(emptyRow(5, { title: "No team members", text: "People appear here." }));
+  eq(tr.localName, "tr", "a table row");
+  eq(tr.children.map((c) => [c.localName, c.getAttribute("colspan")]), [["td", "5"]], "one cell over every column");
+  eq(asFake(emptyRow(0, { title: "x", text: "y" })).children[0]?.getAttribute("colspan"), "1", "never fewer than one column");
+  eq(asFake(emptyRow(2.7, { title: "x", text: "y" })).children[0]?.getAttribute("colspan"), "2", "a whole number of columns");
+});
+
 // ---------------------------------------------------------------------------
 // Parts that load on their own
 // ---------------------------------------------------------------------------
 
-const WORDS = { failed: "This part did not load.", retry: "Try again" };
+const words = createI18n({ catalogues: [{ locale: "en", labels: { failed: "This part did not load.", retry: "Try again" }, approved: {} }], locale: "en" });
+const WORDS = { failed: words.label("failed"), retry: words.label("retry") };
 
 /** R-NF-03: a part draws its content once its read answers, and is no longer busy. */
 test("r_nf_03_section_draws_its_content_once_loaded", async () => {
@@ -149,7 +188,7 @@ test("r_nf_03_section_draws_its_content_once_loaded", async () => {
     signal,
     words: WORDS,
     load: () => Promise.resolve("synthetic"),
-    render: (v) => [badge(v, "info")],
+    render: (v) => [badge({ tone: "info", text: v })],
   });
   eq(got, "synthetic", "the data");
   eq(box.textContent, "synthetic", "the content");
@@ -177,7 +216,7 @@ test("r_nf_03_section_failure_stays_in_its_part_and_retries", async () => {
       }
       return Promise.resolve("second");
     },
-    render: (v) => [badge(v, "info")],
+    render: (v) => [badge({ tone: "info", text: v })],
   });
   eq(got, null, "the first read failed");
   assert(box.textContent.includes(WORDS.failed) && box.textContent.includes("synthetic reason"), "the failure and its reason show");
@@ -200,7 +239,7 @@ test("r_nf_03_section_treats_a_throwing_read_as_a_failure", async () => {
     signal,
     words: WORDS,
     load: () => Promise.reject(new Error("synthetic")),
-    render: (v) => [badge(v, "info")],
+    render: (v) => [badge({ tone: "info", text: v })],
   });
   eq(got, null, "no data");
   eq(withAttr(box, "data-load-failed", "true").length, 1, "the failure shows");
@@ -225,7 +264,7 @@ test("adr014_section_draws_nothing_after_the_page_is_left", async () => {
     signal: ctl.signal,
     words: WORDS,
     load: () => new Promise<string>((r) => (release = r)),
-    render: (v) => [badge(v, "info")],
+    render: (v) => [badge({ tone: "info", text: v })],
   });
   const loading = box.textContent;
   ctl.abort();
@@ -259,26 +298,29 @@ test("r_tn_01_onboarding_progress_and_next_step", () => {
   eq(nextOpenStep(all), null, "nothing left");
 });
 
-/** R-TN-01: the onboarding stepper keeps the e2e contract: `li[data-step][data-status]`, no link past the first open step, then the summary. */
-test("r_tn_01_onboarding_stepper_keeps_the_step_contract", () => {
+test("r_tn_01_summary_lists_every_step_with_its_state_and_route", () => {
   freshDom();
-  const nav = asFake(stepNav("domains_and_email", statuses("validated", "validated", "validated", "saved")));
-  eq(nav.getAttribute("id"), "onboarding-steps", "the nav id");
-  const lis = withAttr(nav, "data-step");
-  eq(lis.map((l) => l.getAttribute("data-step")), [...ONBOARDING_STEPS], "one li per step in order");
-  eq(lis.map((l) => l.getAttribute("data-status")), ["validated", "validated", "validated", "saved", "locked", "locked", "locked", "locked", "locked"], "statuses");
-  eq(lis.map((l) => l.getElementsByTagName("a").length), [1, 1, 1, 1, 0, 0, 0, 0, 0], "links up to the open step only");
-  const current = withAttr(nav, "aria-current", "page");
-  eq(current.map((a) => a.getAttribute("href")), ["/app/admin/onboarding/domains_and_email"], "the current step");
-  const links = nav.getElementsByTagName("a");
-  eq(links[links.length - 1]?.getAttribute("href"), "/app/admin/onboarding/summary", "the summary comes last");
-  const unread = asFake(stepNav("organisation", null));
-  eq(unread.getElementsByTagName("a").map((a) => a.getAttribute("href")), ["/app/admin/onboarding/summary"], "before the read only the summary links");
-  eq(withAttr(unread, "data-status").length, 0, "and no step has a status");
+  const index = asFake(setupIndex(statuses("validated", "skipped", "open")));
+  const rows = withAttr(index, "data-step");
+  eq(rows.map((row) => row.getAttribute("data-step")), [...ONBOARDING_STEPS], "step order");
+  eq(rows.map((row) => row.getAttribute("data-status")).slice(0, 4), ["validated", "skipped", "open", "locked"], "states");
+  eq(index.getElementsByTagName("a").map((a) => a.getAttribute("href")), ONBOARDING_STEPS.map((s) => "/app/admin/onboarding/" + s), "step routes");
 });
 
-const ADMIN_1: AdminRow = { account: "41", handle: "synthetic-a1", verified: false };
-const ADMIN_2: AdminRow = { account: "42", handle: "synthetic-a2", verified: false };
+const ADMIN_1: AdminRow = { account: "41", handle: "synthetic-a1", verified: false, current: false };
+const ADMIN_2: AdminRow = { account: "42", handle: "synthetic-a2", verified: false, current: false };
+
+/** R-TN-01, R-NF-04: identify the sole admin, name the others by display name, and never show a handle or an account number. */
+test("r_tn_01_account_labels_preserve_identity", () => {
+  eq(adminLabel("41", [ADMIN_1]), "Your account", "one admin on an admin-only route");
+  eq(adminLabel("42", [ADMIN_1, ADMIN_2]), "Administrator 2", "an administrator without a display name");
+  eq(adminLabel("42", [ADMIN_1, ADMIN_2], new Map([["42", "Synthetic Admin Two"]])), "Synthetic Admin Two", "by display name");
+  eq(adminLabel("43", [ADMIN_1], new Map([["43", "Synthetic Signer"]])), "Synthetic Signer", "a holder outside the admin list, by name");
+  eq(adminLabel("43", [ADMIN_1]), "Signatory", "a holder without a display name");
+  for (const label of [adminLabel("42", [ADMIN_1, ADMIN_2]), adminLabel("43", [ADMIN_1])]) {
+    eq(/synthetic-a|\b4[123]\b/.test(label), false, `no handle or number in ${label}`);
+  }
+});
 
 /** SoD-07, R-TN-01: with one tenant admin, a step page points to the summary, which holds the invitation. */
 test("r_tn_01_step_page_points_to_the_second_admin_invitation", () => {

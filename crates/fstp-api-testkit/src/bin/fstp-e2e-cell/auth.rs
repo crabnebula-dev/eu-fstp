@@ -670,7 +670,7 @@ pub(crate) async fn session(inner: &Inner, req: &Request) -> Option<(SessionId, 
 pub(crate) async fn handle(info: &SiteInfo, inner: &Inner, req: Request) -> Response {
     let path = req.target.path().to_owned();
     if req.method == Method::GET && PAGES.contains(&path.as_str()) {
-        return info.auth_assets.page();
+        return info.auth_assets.auth_page(&inner.web, &req).await;
     }
     if req.method != Method::GET && !csrf(info, &req) {
         return refuse(StatusCode::FORBIDDEN, "csrf");

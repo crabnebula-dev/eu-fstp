@@ -270,7 +270,7 @@ async function mountEditor(k: Kept): Promise<void> {
       h('h2', { id: 'draft-next-heading' }, [t('draft.next.heading')]),
       h('p', {}, [t('draft.next.intro')]),
       h('p', {}, [
-        h('a', { href: PATHS.signup, class: 'button primary', id: 'draft-register' }, [t('draft.next.register')]),
+        h('a', { href: PATHS.signup, class: ['button', 'primary'].join(' '), id: 'draft-register' }, [t('draft.next.register')]),
       ]),
       h('p', {}, [h('a', { href: claimPath(d.call), id: 'draft-signin' }, [t('draft.next.signin')])]),
       h('p', {}, [t('draft.ai')]),

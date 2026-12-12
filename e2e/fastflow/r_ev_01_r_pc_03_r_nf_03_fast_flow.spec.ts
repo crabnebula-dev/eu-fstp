@@ -96,7 +96,8 @@ test.describe('fast flow: criteria and the early decision', () => {
     await go(d1.page, '#home-work a[data-work="knock-outs"]', /^\/app\/programmes\/1\/studio\/knock-outs$/);
     await expect(d1.page.locator('main h1')).toHaveText('Knock-out criteria');
     await expect(d1.page.locator('main[data-ready="true"]')).toHaveCount(1);
-    await expect(d1.page.locator('[data-note="separation"]')).toContainText('SoD-01');
+    // SoD-01 in plain words: the drafter and the coordinator are different people.
+    await expect(d1.page.locator('[data-note="separation"]')).toContainText('No person may hold both roles in one programme.');
     await expect(d1.page.locator('[data-note="returns-to-draft"]')).toBeVisible();
     const field = d1.page.locator('[data-field="evaluation.p09_knock_outs"]');
     const texts = field.locator('textarea');

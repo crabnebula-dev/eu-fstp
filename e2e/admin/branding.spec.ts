@@ -2,8 +2,10 @@
  * The tenant admin's branding and terminology screens (M9 lane P2;
  * R-WL-03, R-WL-05, I-70, I-72).
  *
- * The first tenant admin of the `reset` scene signs in from the demo
- * page and reaches both screens by clicking from Home. A colour pair
+ * Tenant admin A2 of the `setup` scene signs in from the demo page and
+ * reaches both screens by clicking from Home. The organisation of that
+ * scene is activated: before activation only onboarding runs (ADR-021),
+ * so the `reset` scene offers no branding. A colour pair
  * below the contrast minimum is listed by name and blocks the save. Once
  * every pair passes, the save completes after the step-up. The
  * terminology screen saves one label and offers no field for fixed
@@ -12,22 +14,24 @@
 
 import { expect, test } from '@playwright/test';
 import { confirmStepUp } from '../playwright.config';
-import { DemoPage, enrolFromLink, expectHome, newPerson, personOf, settle } from '../navigation/support';
+import { DemoPage, enrolFromLink, expectHome, newPerson, settle } from '../navigation/support';
 
 test('r_wl_03_i70_i72_tenant_admin_sets_branding_and_terminology_by_clicking', async ({ browser }) => {
   test.setTimeout(240_000);
   const demo = await DemoPage.open(browser);
   let link = '';
   try {
-    await demo.chooseScene('/demo/reset');
-    link = personOf(await demo.people(), 'a1', 'reset').link;
+    await demo.chooseScene('/demo/setup');
+    const a2 = (await demo.people()).find((x) => x.label === 'Tenant admin A2');
+    expect(a2, 'the setup scene lists Tenant admin A2').toBeDefined();
+    link = a2?.link ?? '';
   } finally {
     await demo.close();
   }
   const p = await newPerson(browser);
   try {
     await enrolFromLink(p, link);
-    await expectHome(p, 'a1 in reset');
+    await expectHome(p, 'A2 in setup');
     const page = p.page;
 
     // From Home to the branding screen, by clicking.
@@ -51,7 +55,7 @@ test('r_wl_03_i70_i72_tenant_admin_sets_branding_and_terminology_by_clicking', a
 
     // Back Home, then to the terminology screen.
     await page.locator('a[data-nav="home"]').first().click();
-    await expectHome(p, 'a1 back home');
+    await expectHome(p, 'A2 back home');
     await page.locator('a[data-work="terminology"]').click();
     await expect(page).toHaveURL(/\/app\/admin\/terminology$/);
     await settle(page);

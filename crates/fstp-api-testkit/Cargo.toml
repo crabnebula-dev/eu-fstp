@@ -61,6 +61,5 @@ fstp-infer = { workspace = true, features = ["http"] }
 fstp-unorm.workspace = true
 fstp-injscan.workspace = true
 
-
 [lints]
 workspace = true

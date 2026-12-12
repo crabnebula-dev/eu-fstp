@@ -4,13 +4,15 @@
 
 export const ADMIN_ERASURE_LABELS: Readonly<Record<string, string>> = {
   "admin.erasures.title": "Erasures",
+  "admin.erasures.programme.unnamed": "an untitled programme",
   "admin.erasures.intro":
     "Texts are erased by destroying their keys. The erasure log keeps each erased text with its cause and its times. It never keeps the text.",
   "admin.erasures.ended.heading": "Grants ready for erasure",
   "admin.erasures.ended.intro":
     "A grant's texts must be kept for the number of years the programme sets, counted from the day its last payment was confirmed. When that time is up, the grant appears here and you can ask for its texts to be erased.",
-  "admin.erasures.ended.none": "No grant is ready for erasure yet.",
-  "admin.erasures.ended.row": "Grant {grant} (programme {programme}): kept from {start} until {end}.",
+  "admin.erasures.ended.none_title": "Nothing to erase",
+  "admin.erasures.ended.none": "Grants whose retention time has ended are listed here.",
+  "admin.erasures.ended.row": "Grant {grant} ({name}): kept from {start} until {end}.",
   "admin.erasures.request.heading": "Request an erasure",
   "admin.erasures.request.intro":
     "Choose a grant whose retention ended and the cause. The request erases every text of the grant and cannot be undone. It needs a fresh confirmation with your passkey.",
@@ -24,7 +26,8 @@ export const ADMIN_ERASURE_LABELS: Readonly<Record<string, string>> = {
   "admin.erasures.cause.cell_erasure": "The organisation's data is being erased",
   "admin.erasures.cause.verification_completed": "An identity check was completed",
   "admin.erasures.log.heading": "Erasure log",
-  "admin.erasures.log.none": "No text has been erased.",
+  "admin.erasures.log.none_title": "Nothing erased yet",
+  "admin.erasures.log.none": "Each erased text is recorded here with its cause and its times.",
   "admin.erasures.log.row": "Text {text} ({kind}), grant {grant}: {cause}. Requested {requested}, completed {completed}.",
   "admin.erasures.log.epoch": "Its key died with key epoch {epoch}.",
   "admin.erasures.kind.text": "a text",
@@ -39,12 +42,22 @@ export const ADMIN_ERASURE_LABELS: Readonly<Record<string, string>> = {
   "admin.erasures.documents.heading": "Documents",
   "admin.erasures.documents.intro":
     "Documents uploaded to programmes. Erasing one destroys its key and then deletes the stored copy. It cannot be undone. Write down why you erase it.",
-  "admin.erasures.documents.none": "No document has been uploaded.",
-  "admin.erasures.documents.row": "Document {document} (programme {programme}, {media})",
-  "admin.erasures.documents.erased": "is erased.",
+  "admin.erasures.documents.none_title": "No documents",
+  "admin.erasures.documents.none": "Uploaded import documents are listed here.",
+  "admin.erasures.documents.caption": "Import documents",
+  "admin.erasures.documents.col.document": "Document",
+  "admin.erasures.documents.col.media": "Type",
+  "admin.erasures.documents.col.status": "Status",
+  "admin.erasures.documents.col.actions": "Actions",
+  "admin.erasures.documents.title": "Document {document}",
+  "admin.erasures.documents.menu_name": "Actions for document {document}",
+  "admin.erasures.documents.form_title": "Erase document {document}",
+  "admin.erasures.documents.erased": "Erased",
+  "admin.erasures.documents.kept": "Kept",
   "admin.erasures.documents.reason": "Reason",
   "admin.erasures.documents.erase": "Erase",
   "admin.erasures.documents.invalid": "Write a reason of at most {max} characters.",
   "admin.erasures.documents.done": "Document {document} is being erased.",
+  "admin.erasures.missing": "Not set",
   "admin.erasures.back": "Back to home",
 };

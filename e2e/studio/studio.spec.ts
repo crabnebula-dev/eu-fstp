@@ -7,10 +7,11 @@
  * - r_pg_01_programme_manager_walks_the_studios_and_sees_the_report: the
  *   demo programme manager M1 signs in with one click and clicks
  *   "Programme editor" on the home page. The page groups the 11 creator
- *   steps under the five plain headings, each with its studio name
- *   (R-PG-01). M1 clicks through every step the report opens, each step
- *   page showing the same grouped navigation, and every locked step says
- *   what it waits for. M1 then opens "Approval and publication" and sees
+ *   steps under the five plain headings, with no studio code name
+ *   (R-PG-01). One line says what the locked steps wait for, and one
+ *   Continue resumes at the step to work on. M1 clicks through every step
+ *   the report opens and comes back with "All steps": a step page shows
+ *   no step list. M1 then opens "Approval and publication" and sees
  *   the gate of the final report (I-66), the I-67 approver rule, the
  *   programme's published calls with their state (R-PC-02) and the
  *   return-to-DRAFT note (R-PC-03).
@@ -27,20 +28,13 @@ import { DOOR, FrontDoor, suiteCell, watchProblems } from '../site/contract';
 
 test.use({ navigationTimeout: 30_000, actionTimeout: 30_000 });
 
-/** The plain headings of the five studios, then their studio names. */
+/** The plain headings of the five studios. */
 const GROUPS = [
   'Funder and identity',
   'Eligibility and scope',
   'Evaluation, money and contract',
   'Support, people and communications',
   'Review and approval',
-];
-const STUDIO_NAMES = [
-  'Studio: Surveying the territory',
-  'Studio: Border rules',
-  'Studio: Instruments',
-  'Studio: Support and crew',
-  'Studio: Charter seal',
 ];
 const STEPS = ['funder', 'identity', 'eligibility', 'funding', 'evaluation', 'money', 'contract', 'support', 'people', 'comms', 'review'];
 
@@ -53,14 +47,15 @@ function stepsNav(page: Page): Locator {
 async function expectGrouping(page: Page, why: string): Promise<void> {
   const nav = stepsNav(page);
   await expect(nav.locator('h2'), `${why}: the plain headings`).toHaveText(GROUPS);
-  await expect(nav.locator('.voyage-label'), `${why}: the studio names`).toHaveText(STUDIO_NAMES);
+  await expect(nav.locator('.voyage-label'), `${why}: no studio code name`).toHaveCount(0);
+  await expect(page.locator('main'), `${why}: no studio code name`).not.toContainText('Studio:');
   const steps = await nav.locator('li[data-step]').evaluateAll((els) => els.map((e) => e.getAttribute('data-step')));
   expect(steps, `${why}: the 11 creator steps in order`).toEqual(STEPS);
 }
 
-/** Clicks "Programme set-up of programme ..." on the home page. */
+/** Clicks "Programme editor", under the programme name, on the home page. */
 async function toStudio(page: Page): Promise<void> {
-  await page.locator('main').getByRole('link', { name: /^Programme editor of programme / }).first().click();
+  await page.locator('main').getByRole('link', { name: /^Programme editor(: .+)?$/ }).first().click();
   await page.waitForURL((u) => /^\/app\/programmes\/\d+\/studio$/.test(u.pathname));
   await settle(page);
   await expect(page.locator('main h1')).toHaveText('Programme editor');
@@ -91,12 +86,17 @@ test.describe('planning studio', () => {
       await expect(page.locator('main[data-ready="true"]')).toHaveCount(1);
       await expectGrouping(page, 'overview');
 
-      // Each locked step holds no link and says what it waits for.
+      // Each locked step holds no link. One line says what they wait for.
       const locked = stepsNav(page).locator('li[data-step][data-locked="true"]');
       for (const li of await locked.all()) {
         await expect(li.locator('a')).toHaveCount(0);
-        await expect(li).toContainText(/Opens (when step \d+ validates|once the validation report can be read)\./);
       }
+      if ((await locked.count()) > 0) {
+        await expect(stepsNav(page).locator('[data-note="locked"]')).toHaveText(
+          /^Later steps are locked until (step \d+, .+, is done|the checks can be read)\.$/,
+        );
+      }
+      await expect(page.locator('#studio-continue'), 'one Continue').toHaveCount(1);
 
       // Walk every open step by clicking it in the step navigation.
       const open = await stepsNav(page)
@@ -104,13 +104,22 @@ test.describe('planning studio', () => {
         .evaluateAll((els) => els.map((e) => e.getAttribute('href') ?? ''));
       expect(open.length, 'step 1 opens at least').toBeGreaterThan(0);
       for (const path of open) {
-        await stepsNav(page).locator(`a[href="${path}"]`).click();
+        const link = stepsNav(page).locator(`a[href="${path}"]`);
+        const name = (await link.locator('.ui-step__name').innerText()).trim();
+        await link.click();
         await page.waitForURL((u) => u.pathname === path);
         await settle(page);
-        await expect(page.locator('main h1')).toHaveText('Programme editor');
+        // One heading, the step's name, under "Step n of 11".
+        await expect(page.locator('main h1')).toHaveText(name);
+        await expect(page.locator('#creator-step-progress')).toContainText(/^Step \d+ of 11( · Part \d+ of \d+)?$/);
         await expect(page.locator('main[data-ready="true"]')).toHaveCount(1);
-        await expectGrouping(page, path);
-        await expect(stepsNav(page).locator('[aria-current="step"]')).toHaveCount(1);
+        await expect(stepsNav(page), `${path}: no step list on a step page`).toHaveCount(0);
+        await expect(page.locator('main'), `${path}: no studio code name`).not.toContainText('Studio:');
+        await page.locator('#creator-overview-link').click();
+        await page.waitForURL((u) => /^\/app\/programmes\/\d+\/studio$/.test(u.pathname));
+        await settle(page);
+        await expect(page.locator('main[data-ready="true"]')).toHaveCount(1);
+        await expectGrouping(page, `back from ${path}`);
       }
 
       // Back to the overview from Home, then the report.
@@ -126,7 +135,13 @@ test.describe('planning studio', () => {
       await expect(page.locator('main h1')).toHaveText('Approval and publication');
       await expect(page.locator('main[data-ready="true"]')).toHaveCount(1);
       const activation = page.locator('#seal-activation');
-      await expect(activation).toContainText('(I-67)');
+      // I-67 in plain words: before activation, a tenant admin outside the
+      // builders approves. An active programme says it is active.
+      if ((await activation.getAttribute('data-status')) === 'active') {
+        await expect(activation).toContainText('The programme is active.');
+      } else {
+        await expect(activation).toContainText('A tenant admin who did not build this draft approves the activation');
+      }
       await expect(activation.locator('select')).toHaveCount(0);
       await expect(page.locator('#seal-call-list li[data-state="PUBLISHED"]').first()).toBeVisible();
       await expect(page.locator('#seal-change [data-note="returns-to-draft"]')).toContainText('DRAFT');

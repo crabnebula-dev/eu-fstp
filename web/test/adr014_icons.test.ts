@@ -59,3 +59,22 @@ test("adr014_icon_is_decorative_svg_built_without_markup", () => {
   }
   eq(sinkUses, [], "no HTML sink");
 });
+
+/** The icons the Lucide licence file names as derived from Feather (MIT). */
+function featherDerived(): string[] {
+  const text = readFileSync(join(SOURCE, "..", "LICENSE"), "utf8");
+  const m = /derived from the Feather project:\s*\n\s*\n([^\n]+)/.exec(text);
+  assert(m !== null, "the licence file holds the list of icons derived from Feather");
+  return (m?.[1] ?? "").split(",").map((s) => s.trim()).filter((s) => s !== "");
+}
+
+/**
+ * ADR-014, THIRD_PARTY_NOTICES.md: every shipped icon is ISC only. No
+ * icon of the table is on the Feather list, so the notices need no MIT
+ * text for Lucide.
+ */
+test("adr014_no_icon_derives_from_feather", () => {
+  const feather = featherDerived();
+  assert(feather.includes("moon") && feather.includes("x"), `the list was read: ${feather.length} names`);
+  eq(ICON_NAMES.filter((n) => feather.includes(n)), [], "no Feather-derived icon in the table");
+});

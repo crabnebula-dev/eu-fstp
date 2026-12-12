@@ -1023,10 +1023,11 @@ export async function expectSignedIn(page: Page, origin: string): Promise<void> 
     // The home page has loaded, so the shell has filled the navigation.
     await expect(page.locator('main [aria-busy="true"]')).toHaveCount(0);
     const account = page.locator('nav a[data-nav="account"]').first();
-    await expect(account).toBeVisible();
+    await expect(account).toBeAttached();
     let focused = false;
     for (let i = 0; i < MAX_TABS_TO_ACCOUNT && !focused; i += 1) {
       await page.keyboard.press('Tab');
+      if (await page.locator('[data-user-menu]:focus').count()) await page.keyboard.press('Enter');
       focused = await page.evaluate(() => document.activeElement?.matches('nav a[data-nav="account"]') === true);
     }
     expect(focused, `R-NF-03: the Account link is reachable by Tab within ${MAX_TABS_TO_ACCOUNT} presses`).toBe(true);

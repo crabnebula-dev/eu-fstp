@@ -26,6 +26,7 @@ import type { PageEnv } from "../src/reviewer/kit.js";
 import { appPatterns } from "../src/shell/routes.js";
 import { assert, eq, test } from "./support/harness.js";
 import { FakeElement, fakeDocument, freshDom } from "./support/fakedom.js";
+import { setProgrammeNames } from "../src/home/titles.js";
 
 const TEAM = {
   actions: ["grant", "end", "reinstate", "invite"],
@@ -195,7 +196,7 @@ test("i86_sa11_team_and_member_pages_are_gated_and_routed", () => {
   eq(op("me.set_display_name")?.path, "/me/display-name", "me.set_display_name path");
   eq(TEAM_LABELS["team.title"], "Team", "the plain name Team");
   eq(TEAM_LABELS["team.members_title"], "Members", "the plain name Members");
-  eq(TEAM_LABELS["team.no_name"], "no name set", "no name set");
+  eq(TEAM_LABELS["team.missing"], "Not set", "a missing name or email reads as not set");
 });
 
 const ADMIN_ROLES = { tenant_admin: true, roles: [], calls: [], rounds: [], drafts: [], signatories: [] };
@@ -253,7 +254,7 @@ interface Sent {
   readonly body: unknown;
 }
 
-function env(replies: Readonly<Record<string, unknown>>, sent: Sent[]): PageEnv {
+function env(replies: Readonly<Record<string, unknown>>, sent: Sent[], refusedRule = "actor"): PageEnv {
   const api: ApiClient = {
     async call(op: OperationRef, params, body, validate): Promise<ApiOutcome> {
       let path = op.path;
@@ -263,7 +264,7 @@ function env(replies: Readonly<Record<string, unknown>>, sent: Sent[]): PageEnv 
       sent.push({ path: `${op.method} ${path}`, body });
       const r = replies[`${op.method} ${path}`];
       if (r === undefined) {
-        return { kind: "refused", code: "refused", rule: "actor" };
+        return { kind: "refused", code: "refused", rule: refusedRule };
       }
       return validate(r) ? { kind: "done", body: r } : { kind: "failed", reason: "invalid_response" };
     },
@@ -300,7 +301,7 @@ function page(name: string): (env: PageEnv, params: Readonly<Record<string, stri
   return (e, params) => p.mount(e, params);
 }
 
-/** SA-11: the team page shows each row with its name or "no name set", its email, role, status and dates, and ends a role through `roles.end`. */
+/** SA-11: the team page shows each row with its name or a dash read as "Not set", its email, role, status and dates, and ends a role through `roles.end`. */
 test("i78_sa11_team_page_lists_rows_and_ends_a_role", async () => {
   prepare();
   const sent: Sent[] = [];
@@ -312,16 +313,22 @@ test("i78_sa11_team_page_lists_rows_and_ends_a_role", async () => {
     "Team",
     "Synthetic Programme Lead",
     "manager@example.invalid",
-    "no name set",
+    "Not set",
     "Programme manager",
-    "Suspended (I-06)",
+    "Suspended",
     "Invited",
-    "from 2026-11-15",
+    "from 15 November 2026",
     "Invite a person",
   ]) {
     assert(shown.includes(s), `${s} is not shown: ${shown.slice(0, 900)}`);
   }
-  byId("reinstate-binding-12");
+  // A reinstatement needs a reason, so its row action opens a form under the table.
+  const form = byId("reinstate-form-binding-12");
+  assert(form.hasAttribute("hidden"), "the reason form waits under the table");
+  byId("reinstate-binding-12").click();
+  await tick();
+  assert(!form.hasAttribute("hidden"), "the reinstate action opens its reason form");
+  byId("reason-binding-12");
   byId("grant-invitation-6");
   byId("end-binding-11").click();
   await tick();
@@ -329,6 +336,33 @@ test("i78_sa11_team_page_lists_rows_and_ends_a_role", async () => {
     sent.some((s) => s.path === "POST /programmes/3/roles/11/end"),
     `no end was sent: ${JSON.stringify(sent.map((s) => s.path))}`,
   );
+});
+
+function openDecisionReference(container: FakeElement, rule: string): void {
+  const button = container.descendants().find((node) => node.getAttribute("aria-label") === "Decision reference");
+  assert(button !== undefined, "the reference has a named control");
+  const help = byId(button.getAttribute("aria-controls") ?? "");
+  assert(container.contains(help), "the rule belongs to this row or alert");
+  assert(help.hasAttribute("hidden"), "the reference starts collapsed");
+  button.click();
+  eq(button.getAttribute("aria-expanded"), "true", "opened");
+  assert(!help.hasAttribute("hidden"), "the rule is visible");
+  eq(help.textContent, `Reference: ${rule}`, "the rule that the server supplied");
+}
+
+test("r_cf_03_sa11_voided_binding_and_refused_action_show_their_own_rules", async () => {
+  prepare();
+  const ended = { ...TEAM.rows[1], binding: "13", status: "ended", rule: "I-04" };
+  const roster = { ...TEAM, rows: [...TEAM.rows, ended] };
+  await page("admin.team")(env({ "GET /programmes/3/team": roster }, [], "SoD-07"), { programme: "3" });
+  const row = byId("team-rows").descendants().find((node) => node.getAttribute("data-key") === "binding-13");
+  assert(row !== undefined && row.textContent.includes("Ended"), "the voided role is ended");
+  openDecisionReference(row, "I-04");
+  byId("end-binding-11").click();
+  await tick();
+  const alert = fakeDocument.body.descendants().find((node) => node.getAttribute("role") === "alert");
+  assert(alert !== undefined && alert.textContent.includes("The requirements for this action have not been met."), "plain refusal");
+  openDecisionReference(alert, "SoD-07");
 });
 
 /** SA-11: the manager's team page offers no grant, end or reinstate, only the invitation. */
@@ -347,17 +381,19 @@ test("i78_sa11_team_page_for_the_manager_offers_the_invitation_only", async () =
 test("i86_sa11_member_page_lists_accounts_and_their_roles", async () => {
   prepare();
   const sent: Sent[] = [];
+  // R-NF-04: the shell's `me.roles` read names the programmes.
+  setProgrammeNames(new Map([["3", "Synthetic Calls"]]));
   await page("admin.members")(env({ "GET /admin/members": MEMBERS }, sent), {});
   await tick();
   const shown = text();
   for (const s of [
     "Members",
     "Synthetic Programme Lead",
-    "no name set",
-    "Programme manager in programme 3",
+    "Not set",
+    "Programme manager in Synthetic Calls",
     "Financial signatory for the whole organisation",
     "Tenant admin",
-    "Team of programme 3",
+    "Team of Synthetic Calls",
   ]) {
     assert(shown.includes(s), `${s} is not shown: ${shown.slice(0, 900)}`);
   }
@@ -367,10 +403,11 @@ test("i86_sa11_member_page_lists_accounts_and_their_roles", async () => {
 /** SA-09: a refused read shows no rows and no control. */
 test("i86_sa11_refused_team_read_shows_no_rows", async () => {
   prepare();
-  await page("admin.team")(env({}, []), { programme: "3" });
+  await page("admin.team")(env({}, [], "R-AC-01"), { programme: "3" });
   await tick();
   assert(!text().includes("manager@example.invalid"), text().slice(0, 300));
   eq(fakeDocument.getElementById("team-rows"), null, "no table");
+  assert(!text().includes("R-AC-01"), "the page read reveals no rule");
 });
 
 /**

@@ -7,13 +7,19 @@
 // - A copy and a save are high-risk, so the cell asks for a step-up, and a
 //   cancelled step-up changes nothing. Each save records a new version.
 
+import { helpToggle } from "../../ui/help.js";
 import { h, type Child } from "../../core/dom.js";
 import type { I18n } from "../../core/i18n.js";
 import type { RouteDef } from "../../core/router.js";
-import { act, anyObject, buttonEl, formEl, link, onSubmit, section, textArea, textField } from "../../grant/kit.js";
-import { frame, pageI18n, readOp, selectEl, type Frame, type JudgingPage, type PageEnv } from "../../reviewer/kit.js";
+import { act, anyObject, link } from "../../grant/kit.js";
+import { frame, pageI18n, readOp, type Frame, type JudgingPage, type PageEnv } from "../../reviewer/kit.js";
 import { ADMIN_PROFILE_LABELS } from "./messages.en.js";
 import { copyBody, decodeProfiles, latestTenant, saveBody, type ProfileRow } from "./model.js";
+import { badge, emptyState } from "../../ui/feedback.js";
+import { dataTable } from "../../ui/list.js";
+import { button } from "../../ui/button.js";
+import { formEl, onSubmit, textArea, textField, selectField } from "../../ui/form.js";
+import { card } from "../../ui/layout.js";
 
 /** The path of the page. */
 export const ADMIN_PROFILE_PATHS = Object.freeze({
@@ -28,47 +34,43 @@ function labels(env: PageEnv): I18n {
 const isReply = (v: unknown): v is readonly ProfileRow[] => decodeProfiles(v) !== null;
 
 function table(t: I18n, rows: readonly ProfileRow[]): HTMLElement {
-  return h("table", { id: "profiles-table" }, [
-    h("caption", {}, [t.label("admin.profiles.list.caption")]),
-    h("thead", {}, [
-      h("tr", {}, [
-        h("th", { scope: "col" }, [t.label("admin.profiles.col.id")]),
-        h("th", { scope: "col" }, [t.label("admin.profiles.col.version")]),
-        h("th", { scope: "col" }, [t.label("admin.profiles.col.owner")]),
-        h("th", { scope: "col" }, [t.label("admin.profiles.col.source")]),
-      ]),
-    ]),
-    h(
-      "tbody",
-      {},
-      rows.map((r) =>
-        h("tr", { "data-profile": r.id, "data-version": r.version, "data-owner": r.owner }, [
-          h("th", { scope: "row" }, [r.id]),
-          h("td", {}, [r.version]),
-          h("td", {}, [t.label(`admin.profiles.owner.${r.owner}`)]),
-          h("td", {}, [r.source === null ? t.label("admin.profiles.source.none") : t.label("admin.profiles.source.row", r.source)]),
-        ]),
-      ),
-    ),
-  ]);
+  return dataTable<ProfileRow>({
+    id: "profiles-table",
+    caption: t.label("admin.profiles.list.caption"),
+    primary: { header: t.label("admin.profiles.col.id"), cell: (r) => ({ title: r.id }) },
+    columns: [
+      { header: t.label("admin.profiles.col.version"), cell: (r) => [r.version] },
+      {
+        header: t.label("admin.profiles.col.owner"),
+        kind: "badges",
+        cell: (r) => [badge({ tone: r.owner === "tenant" ? "info" : "neutral", text: t.label(`admin.profiles.owner.${r.owner}`) })],
+      },
+      { header: t.label("admin.profiles.col.source"), cell: (r) => [r.source === null ? t.label("admin.profiles.source.none") : t.label("admin.profiles.source.row", r.source)] },
+    ],
+    rows,
+    rowHooks: (r) => ({ data: { "data-profile": r.id, "data-version": r.version, "data-owner": r.owner } }),
+    missing: t.label("admin.profiles.missing"),
+    empty: { icon: "file-text", title: t.label("admin.profiles.list.none_title"), text: t.label("admin.profiles.list.none") },
+  });
 }
 
 function copyForm(env: PageEnv, t: I18n, f: Frame, rows: readonly ProfileRow[], reload: () => Promise<void>): HTMLElement {
-  const from = selectEl(
-    { id: "profile-copy-from", name: "profile-copy-from" },
-    rows.map((r, i) => h("option", { value: String(i) }, [`${r.id} ${r.version}`])),
-  );
-  const id = textField("profile-copy-id", t.label("admin.profiles.copy.id"));
-  const submit = buttonEl("profile-copy-submit", "submit", t.label("admin.profiles.copy.submit"));
+  const from = selectField({
+    id: "profile-copy-from",
+    label: t.label("admin.profiles.copy.from"),
+    options: rows.map((r, i) => h("option", { value: String(i) }, [`${r.id} ${r.version}`])),
+  });
+  const id = textField({ id: "profile-copy-id", label: t.label("admin.profiles.copy.id"), autocomplete: "off" });
+  const submit = button({ kind: "submit", id: "profile-copy-submit", label: t.label("admin.profiles.copy.submit"), variant: "primary" });
   submit.disabled = rows.length === 0;
   const form = formEl("profile-copy-form", [
-    h("div", { class: "fstp-field" }, [h("label", { for: "profile-copy-from" }, [t.label("admin.profiles.copy.from")]), from]),
+    from.root,
     id.root,
     submit,
   ]);
-  onSubmit(f, form, submit, async () => {
+  onSubmit(form, submit, async () => {
     f.clearAlert();
-    const source = rows[Number(from.value)];
+    const source = rows[Number(from.control.value)];
     const body = source === undefined ? null : copyBody(id.control.value.trim(), source);
     if (body === null) {
       f.alert(t.label("admin.profiles.copy.invalid"));
@@ -81,34 +83,33 @@ function copyForm(env: PageEnv, t: I18n, f: Frame, rows: readonly ProfileRow[], 
     }
     await reload();
     f.status(t.label("admin.profiles.copy.done", { id: body["id"] ?? "" }));
-  });
+  }, f.failed);
   return form;
 }
 
 function editForm(env: PageEnv, t: I18n, f: Frame, rows: readonly ProfileRow[], reload: () => Promise<void>): Child[] {
   const mine = latestTenant(rows);
   if (mine.length === 0) {
-    return [h("p", { id: "profile-edit-none" }, [t.label("admin.profiles.edit.none")])];
+    return [emptyState({ icon: "file-text", title: t.label("admin.profiles.edit.none_title"), text: t.label("admin.profiles.edit.none"), attrs: { id: "profile-edit-none" } })];
   }
-  const which = selectEl(
-    { id: "profile-edit-which", name: "profile-edit-which" },
-    mine.map((r, i) => h("option", { value: String(i) }, [`${r.id} ${r.version}`])),
-  );
-  const text = textArea("profile-edit-text", t.label("admin.profiles.edit.text"));
-  text.control.rows = 16;
-  text.control.value = mine[0]?.text ?? "";
-  which.addEventListener("change", () => {
-    text.control.value = mine[Number(which.value)]?.text ?? "";
+  const which = selectField({
+    id: "profile-edit-which",
+    label: t.label("admin.profiles.edit.which"),
+    options: mine.map((r, i) => h("option", { value: String(i) }, [`${r.id} ${r.version}`])),
   });
-  const submit = buttonEl("profile-edit-submit", "submit", t.label("admin.profiles.edit.submit"));
+  const text = textArea({ id: "profile-edit-text", label: t.label("admin.profiles.edit.text"), rows: 16, value: mine[0]?.text ?? "" });
+  which.control.addEventListener("change", () => {
+    text.control.value = mine[Number(which.control.value)]?.text ?? "";
+  });
+  const submit = button({ kind: "submit", id: "profile-edit-submit", label: t.label("admin.profiles.edit.submit"), variant: "primary" });
   const form = formEl("profile-edit-form", [
-    h("div", { class: "fstp-field" }, [h("label", { for: "profile-edit-which" }, [t.label("admin.profiles.edit.which")]), which]),
+    which.root,
     text.root,
     submit,
   ]);
-  onSubmit(f, form, submit, async () => {
+  onSubmit(form, submit, async () => {
     f.clearAlert();
-    const target = mine[Number(which.value)];
+    const target = mine[Number(which.control.value)];
     const body = target === undefined ? null : saveBody(target.id, text.control.value);
     if (body === null || target === undefined) {
       f.alert(t.label("admin.profiles.edit.invalid"));
@@ -121,7 +122,7 @@ function editForm(env: PageEnv, t: I18n, f: Frame, rows: readonly ProfileRow[], 
     }
     await reload();
     f.status(t.label("admin.profiles.edit.done", { id: target.id }));
-  });
+  }, f.failed);
   return [form];
 }
 
@@ -136,11 +137,13 @@ async function mountProfiles(env: PageEnv): Promise<void> {
       f.show([h("p", {}, [link(ADMIN_PROFILE_PATHS.home, t.label("admin.profiles.back"))])]);
       return;
     }
+    const help = helpToggle("profile-version", t.label("admin.profiles.version_term"), t.label("admin.profiles.version_help"));
     f.show([
       h("p", {}, [t.label("admin.profiles.intro")]),
-      section("profiles-list", t.label("admin.profiles.list.heading"), [table(t, rows)]),
-      section("profiles-copy", t.label("admin.profiles.copy.heading"), [copyForm(env, t, f, rows, load)]),
-      section("profiles-edit", t.label("admin.profiles.edit.heading"), editForm(env, t, f, rows, load)),
+      h("p", {}, [t.label("admin.profiles.version_term"), " ", help.button]), help.region,
+      card({ id: "profiles-list", titleId: "profiles-list-heading", title: t.label("admin.profiles.list.heading"), body: [table(t, rows)] }),
+      card({ id: "profiles-copy", titleId: "profiles-copy-heading", title: t.label("admin.profiles.copy.heading"), body: [copyForm(env, t, f, rows, load)] }),
+      card({ id: "profiles-edit", titleId: "profiles-edit-heading", title: t.label("admin.profiles.edit.heading"), body: editForm(env, t, f, rows, load) }),
     ]);
   };
   await load();

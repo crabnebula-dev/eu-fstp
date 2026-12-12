@@ -10,31 +10,7 @@
 //   logo path grammar. The top bar shows them as decorative images
 //   beside the visible name, so no tenant text reaches the page here.
 
-/** The theme choices, in the order the switch shows them. */
-export const THEMES = ["system", "light", "dark"] as const;
-
-/** One theme choice. */
-export type Theme = (typeof THEMES)[number];
-
-/** Whether `s` names a theme choice. */
-export function isTheme(s: string): s is Theme {
-  return (THEMES as readonly string[]).includes(s);
-}
-
-/** The `data-theme` value of a choice, or null for System. */
-export function themeAttribute(t: Theme): "light" | "dark" | null {
-  return t === "system" ? null : t;
-}
-
-/** The choice a `data-theme` value stands for. Anything else is System. */
-export function themeOf(attribute: string | null): Theme {
-  return attribute === "light" || attribute === "dark" ? attribute : "system";
-}
-
-/** The body of `me.set_theme`. */
-export function themeBody(t: Theme): { readonly theme: Theme } {
-  return { theme: t };
-}
+export { THEMES, applyTheme, currentTheme, deviceIsDark, effectiveTheme, isTheme, themeAttribute, themeBody, themeOf, toggledTheme, type Theme } from "../auth/theme.js";
 
 /** A logo path of the server's grammar: `/brand/`, 64 hex digits, `.png` or `.webp`. */
 const LOGO_PATH = /^\/brand\/[0-9a-f]{64}\.(png|webp)$/;
@@ -53,39 +29,4 @@ export function shellLogos(doc: Pick<Document, "querySelector">): { readonly lig
   const light = read("fstp-logo-light");
   const dark = read("fstp-logo-dark");
   return { light, dark: dark === light ? null : dark };
-}
-
-/** The choice on show now. */
-export function currentTheme(): Theme {
-  return themeOf(document.documentElement.getAttribute("data-theme"));
-}
-
-/** Shows `t` at once. */
-export function applyTheme(t: Theme): void {
-  const a = themeAttribute(t);
-  if (a === null) {
-    document.documentElement.removeAttribute("data-theme");
-  } else {
-    document.documentElement.setAttribute("data-theme", a);
-  }
-}
-
-/** Whether the device asks for a dark page (`prefers-color-scheme: dark`). */
-export function deviceIsDark(): boolean {
-  const mm = (globalThis as { readonly matchMedia?: unknown }).matchMedia;
-  if (typeof mm !== "function") {
-    return false;
-  }
-  const q: unknown = (mm as (query: string) => unknown).call(globalThis, "(prefers-color-scheme: dark)");
-  return typeof q === "object" && q !== null && (q as { readonly matches?: unknown }).matches === true;
-}
-
-/** The theme on screen: the saved choice, or the device's when the choice is System. */
-export function effectiveTheme(choice: Theme, deviceDark: boolean): "light" | "dark" {
-  return choice === "system" ? (deviceDark ? "dark" : "light") : choice;
-}
-
-/** The explicit choice a click on the sun/moon toggle makes: the opposite of what shows. */
-export function toggledTheme(choice: Theme, deviceDark: boolean): "light" | "dark" {
-  return effectiveTheme(choice, deviceDark) === "dark" ? "light" : "dark";
 }

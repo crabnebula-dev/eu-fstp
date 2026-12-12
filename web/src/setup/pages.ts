@@ -21,13 +21,19 @@
 // home page shows the way here only once the organisation is active.
 
 import { h } from "../core/dom.js";
+import { progressBar, stepper } from "../ui/kit.js";
+import { button, buttonGroup } from "../ui/button.js";
+import { badge, banner, statusRegion } from "../ui/feedback.js";
+import { choice, inputEl } from "../ui/form.js";
+import { section } from "../ui/layout.js";
+import { linkRows } from "../ui/list.js";
 import { clearProblems, fieldEditor, showProblems, type FieldEditor, type Problem } from "../creator/editor.js";
-import { fieldsOf, type FieldDef } from "../creator/fields.js";
-import { busy, frame, go, hush, ready, statusRegion, warn } from "../creator/frame.js";
+import { fieldOf, fieldsOf, type FieldDef } from "../creator/fields.js";
+import { busy, frame, go, hush, ready, warn } from "../creator/frame.js";
 import { labelOr, t as ct } from "../creator/i18n.js";
-import { canonicalJson, draftValue, readOpened, readProgrammes, readReport, stepOfResult, type Draft, type Report } from "../creator/model.js";
+import { canonicalJson, draftValue, programmeName, readOpened, readProgrammes, readReport, stepOfResult, type Draft, type Report, type ReportResult } from "../creator/model.js";
 import { anyObject, call, report } from "../creator/ops.js";
-import { PATHS, checkText, loadDraft, loadReport, queue } from "../creator/pages/common.js";
+import { checkText, link, loadDraft, loadReport, queue, PATHS } from "../creator/pages/common.js";
 import { offerOverride } from "../creator/pages/approvals.js";
 import { reviewParts } from "../creator/pages/review.js";
 import { STUDIO_PATHS } from "../studio/view.js";
@@ -35,12 +41,13 @@ import { readWaitingCalls } from "../studio/model.js";
 import { record } from "../creator/model.js";
 import { plausibleEmail, readInvitations, type InvitationRow } from "../people/model.js";
 import { roleLabel } from "../people/i18n.js";
-import { attachHelp, labelWithHelp } from "../help/help.js";
+import { attachHelp, labelWithInlineHelp } from "../help/help.js";
 import { t } from "./i18n.js";
 import {
   ROLE_GROUPS,
   SETUP_PATHS,
   STAGES,
+  afterSubStep,
   datesProblem,
   endMicros,
   managers,
@@ -51,23 +58,26 @@ import {
   sodLines,
   stageStates,
   startMicros,
+  subStepIndex,
+  subStepOfResult,
+  subStepPath,
+  subStepsOf,
   todayOf,
   type DraftStageId,
+  type SubStep,
   type StageState,
 } from "./model.js";
 import {
   approverNotice,
   approverOverrideSlot,
-  link,
   milestoneList,
   milestoneStrip,
   numberedName,
+  reviewRows,
   stageBar,
-  stageKicker,
   stageName,
   statusTable,
   sodItems,
-  summaryBody,
   summaryPanel,
   teamTables,
   wizardLayout,
@@ -77,6 +87,21 @@ import {
 async function loadTeam(p: string): Promise<InvitationRow[] | null> {
   const o = await call("creator.invitations", [p], undefined, (v) => readInvitations(v) !== null);
   return o.kind === "done" ? readInvitations(o.body) : null;
+}
+
+/**
+ * The report a save just read, handed to the part or stage it moves to.
+ * Each report read counts against the per-account limit on identity
+ * questions, so a move reads it once, not twice. Taken once, and only
+ * for the same programme and draft revision.
+ */
+let handoff: { readonly p: string; readonly revision: string; readonly report: Report } | null = null;
+
+/** The handed-off report of `p` at `revision`, once, or null. */
+function takeHandoff(p: string, revision: string): Report | null {
+  const h0 = handoff;
+  handoff = null;
+  return h0 !== null && h0.p === p && h0.revision === revision ? h0.report : null;
 }
 
 /** The report of `p`, or null, with no alert: a draft whose report is not ready leaves later stages locked. */
@@ -90,9 +115,17 @@ function statesOf(d: Draft | null, r: Report | null): readonly StageState[] {
   return stageStates(r, d !== null, d !== null && (d.activationRequested || d.status === "active"));
 }
 
-/** A labelled control in the token sheet's `.field` form, with its help (SA-13). */
+/** Shows that a press of an action button failed before the cell answered. */
+function failedPress(alert: HTMLElement): () => void {
+  return () => warn(alert, ct.label("outcome.network"));
+}
+
+/**
+ * A labelled control in the token sheet's `.field` form, with its help
+ * (SA-13). The kit field has no place for the help, so this stays here.
+ */
 function field(id: string, label: string, control: HTMLElement, hint: string | null, help: string): HTMLElement {
-  const parts: HTMLElement[] = labelWithHelp(id, label, help);
+  const parts: HTMLElement[] = labelWithInlineHelp(control, label, help);
   if (hint !== null) {
     parts.push(h("span", { class: "hint", id: `${id}-hint` }, [hint]));
     control.setAttribute("aria-describedby", `${id}-hint`);
@@ -102,8 +135,8 @@ function field(id: string, label: string, control: HTMLElement, hint: string | n
 
 /** The role date controls: start, required, and an optional end. */
 function dateControls(prefix: string): { readonly root: HTMLElement; readonly start: HTMLInputElement; readonly end: HTMLInputElement } {
-  const start = h("input", { id: `${prefix}-start`, type: "date", required: true, value: todayOf(Date.now()) }) as HTMLInputElement;
-  const end = h("input", { id: `${prefix}-end`, type: "date" }) as HTMLInputElement;
+  const start = inputEl({ id: `${prefix}-start`, type: "date", required: true, value: todayOf(Date.now()) });
+  const end = inputEl({ id: `${prefix}-end`, type: "date" });
   const root = h("div", { class: "row-2" }, [
     field(`${prefix}-start`, t.label("setup.dates.start"), start, t.label("setup.dates.start_hint"), "help.wizard.role_start"),
     field(`${prefix}-end`, t.label("setup.dates.end"), end, t.label("setup.dates.end_hint"), "help.wizard.role_end"),
@@ -131,95 +164,145 @@ function datesBody(alert: HTMLElement, start: HTMLInputElement, end: HTMLInputEl
 // Stage 1, Start
 // ---------------------------------------------------------------------------
 
-/** Mounts `/app/setup/new`: a tenant admin opens the draft and invites its programme manager. */
+/** The screens of `/app/setup/new`, one question each, then the confirmation. */
+const START_SCREENS = ["name", "profile", "manager", "dates", "confirm"] as const;
+type StartScreen = (typeof START_SCREENS)[number];
+
+/**
+ * Mounts `/app/setup/new`: a tenant admin opens the draft and invites its
+ * programme manager, one question per screen. Nothing is sent until the
+ * last screen: the answers live in this page only, and the draft opens
+ * with `creator.open_draft`, then `creator.invite`, as before.
+ */
 export function mountStart(): void {
   const { main, alert } = frame({ title: t.label("setup.title.new"), alertId: "setup-error" });
-  const states = statesOf(null, null);
-  const name = h("input", { id: "setup-name", type: "text", autocomplete: "off", required: true }) as HTMLInputElement;
-  const email = h("input", { id: "setup-pm-email", type: "email", autocomplete: "off", spellcheck: "false", required: true }) as HTMLInputElement;
+  main.classList.add("question-page");
+  const title = main.getElementsByTagName("h1")[0];
+  const name = inputEl({ id: "setup-name", type: "text", autocomplete: "off", required: true });
+  const email = inputEl({ id: "setup-pm-email", type: "email", autocomplete: "off", spellcheck: "false", required: true });
   const dates = dateControls("setup-pm");
-  const submit = h("button", { id: "setup-open", type: "button", class: "fstp-primary" }, [t.label("setup.start.submit")]);
-  const status = statusRegion("setup-start-status");
-  const existing = h("ul", { id: "setup-existing" });
-
-  submit.addEventListener(
-    "click",
-    busy(submit, async () => {
-      hush(alert);
-      const programmeName = name.value.trim();
-      if (programmeName === "") {
-        warn(alert, t.label("setup.start.name_invalid"));
-        name.setAttribute("aria-invalid", "true");
-        name.focus();
-        return;
+  const submit = button({
+    kind: "action",
+    id: "setup-open",
+    label: t.label("setup.start.submit"),
+    variant: "primary",
+    onFailure: failedPress(alert),
+    onPress: async () => {
+      for (const screen of START_SCREENS) {
+        if (!valid(screen)) { if (shown !== screen) show(screen); valid(screen); return; }
       }
-      name.removeAttribute("aria-invalid");
-      const address = email.value.trim();
-      if (!plausibleEmail(address)) {
-        warn(alert, t.label("setup.email.invalid"));
-        email.setAttribute("aria-invalid", "true");
-        email.focus();
-        return;
-      }
-      email.removeAttribute("aria-invalid");
       const d = datesBody(alert, dates.start, dates.end);
       if (d === null) return;
-      const o = await call("creator.open_draft", [], { name: programmeName }, (v) => readOpened(v) !== null);
+      const o = await call("creator.open_draft", [], { name: name.value.trim() }, (v) => readOpened(v) !== null);
       if (report(alert, o) || o.kind !== "done") return;
       const p = readOpened(o.body);
       if (p === null) return;
-      status.textContent = t.label("setup.start.opened", { programme: p });
-      const invite = await call("creator.invite", [p], { email: address, role: "programme_manager", start: d.start, end: d.end }, anyObject);
+      status.textContent = t.label("setup.start.opened");
+      const invite = await call("creator.invite", [p], { email: email.value.trim(), role: "programme_manager", start: d.start, end: d.end }, anyObject);
       if (report(alert, invite)) {
-        warn(alert, t.label("setup.start.invite_failed", { programme: p }));
+        warn(alert, t.label("setup.start.invite_failed"));
         return;
       }
       go(SETUP_PATHS.progress(p));
-    }),
-  );
+    },
+  });
+  const status = statusRegion({ id: "setup-start-status" });
+  const existing = h("ul", { id: "setup-existing", class: "question-facts" });
+  const body = h("div", { class: "question-body", id: "setup-body" });
+  let shown: StartScreen = "name";
+  main.append(body);
 
-  const stage = h("section", { id: "setup-stage", "aria-labelledby": "setup-stage-title", "data-stage": "start" }, [
-    h("p", { class: "card-kicker" }, [stageKicker("start")]),
-    h("h2", { id: "setup-stage-title" }, [stageName("start")]),
-    field("setup-name", t.label("setup.start.name"), name, t.label("setup.start.name_hint"), "help.wizard.programme_name"),
-    h("div", { class: "field" }, [
-      h("p", {}, [h("strong", {}, [t.label("setup.summary.profile")]), " ", t.label("setup.summary.profile_value")]),
-      h("p", { class: "hint" }, [t.label("setup.start.profile_hint")]),
-    ]),
-    h("section", { class: "step-block", "aria-labelledby": "setup-pm-title" }, [
-      h("h3", { id: "setup-pm-title" }, [t.label("setup.start.pm.title")]),
-      h("p", {}, [t.label("setup.start.pm.intro")]),
-      field("setup-pm-email", t.label("setup.email"), email, t.label("setup.email.hint"), "help.wizard.manager_email"),
-      h("p", { class: "callout callout--warning" }, [t.label("setup.start.pm.self")]),
-      dates.root,
-    ]),
-    approverNotice(),
-    h("h3", {}, [t.label("setup.start.next.title")]),
-    h("ol", {}, [1, 2, 3].map((n) => h("li", {}, [t.label(`setup.start.next.${n}`)]))),
-    h("p", { class: "stepup-note" }, [t.label("setup.stepup_note")]),
-    h("div", { class: "btn-row" }, [submit]),
-    status,
-    h("p", { class: "text-sm muted" }, [t.label("setup.saved_note")]),
-  ]);
+  /** Checks the answer of `screen`; shows why not in `alert`. */
+  const valid = (screen: StartScreen): boolean => {
+    hush(alert);
+    if (screen === "name") {
+      const ok = name.value.trim() !== "";
+      name.toggleAttribute("aria-invalid", !ok);
+      if (!ok) { warn(alert, t.label("setup.start.name_invalid")); name.focus(); }
+      return ok;
+    }
+    if (screen === "manager") {
+      const ok = plausibleEmail(email.value.trim());
+      email.toggleAttribute("aria-invalid", !ok);
+      if (!ok) { warn(alert, t.label("setup.email.invalid")); email.focus(); }
+      return ok;
+    }
+    if (screen === "dates") return datesBody(alert, dates.start, dates.end) !== null;
+    return true;
+  };
 
-  main.append(
-    h("p", { id: "setup-active", class: "callout callout--success" }, [t.label("setup.start.active")]),
-    h("p", {}, [t.label("setup.start.intro")]),
-    stageBar(null, states, "start"),
-    wizardLayout(stage, summaryPanel(states, { programme: null, draft: null, team: null }, "start")),
-    h("section", { id: "setup-existing-section", "aria-labelledby": "setup-existing-title" }, [
-      h("h2", { id: "setup-existing-title" }, [t.label("setup.start.existing.title")]),
-      existing,
-    ]),
-  );
+  /** One row of the confirmation: the words, the answer and a way back to its screen. */
+  const answer = (label: string, value: string, screen: StartScreen): HTMLElement => {
+    const change = button({ kind: "plain", label: t.label("setup.start.change"), variant: "ghost", data: { "data-change": screen } });
+    change.addEventListener("click", () => show(screen));
+    return h("div", {}, [h("dt", {}, [label]), h("dd", {}, [h("span", {}, [value]), change])]);
+  };
 
+  const show = (screen: StartScreen): void => {
+    shown = screen;
+    hush(alert);
+    const n = START_SCREENS.indexOf(screen) + 1;
+    if (title !== undefined) title.textContent = t.label(`setup.start.q.${screen}`);
+    document.title = t.label(`setup.start.q.${screen}`);
+    const progress = progressBar(n, START_SCREENS.length,
+      t.label("setup.start.of", { n: String(n), total: String(START_SCREENS.length) }), "setup-progress-bar");
+    main.querySelector("#setup-progress-bar")?.remove();
+    main.prepend(progress);
+    const before = START_SCREENS[n - 2];
+    const back = before === undefined
+      ? button({ kind: "link", href: "/app/", id: "setup-back", label: t.label("setup.start.back"), variant: "ghost" })
+      : button({ kind: "plain", id: "setup-back", label: t.label("setup.start.back"), variant: "ghost" });
+    if (before !== undefined) back.addEventListener("click", () => show(before));
+    const next = button({ kind: "plain", id: "setup-continue", label: t.label("setup.start.continue"), variant: "primary" });
+    const after = START_SCREENS[n];
+    next.addEventListener("click", () => { if (valid(screen) && after !== undefined) show(after); });
+    const help = (key: string): HTMLElement => h("p", { class: "question-help" }, [t.label(key)]);
+    let content: HTMLElement[];
+    let primary: HTMLElement = next;
+    let focus: HTMLElement | null = null;
+    if (screen === "name") {
+      content = [help("setup.start.name_hint"), field("setup-name", t.label("setup.start.name"), name, null, "help.wizard.programme_name")];
+      focus = name;
+    } else if (screen === "profile") {
+      content = [help("setup.start.ready_intro"), h("dl", { class: "review-saved", id: "setup-facts" }, [
+        h("div", {}, [h("dt", {}, [t.label("setup.summary.profile")]), h("dd", {}, [t.label("setup.summary.profile_value")])]),
+      ]), h("p", { class: "question-note" }, [t.label("setup.start.profile_hint")])];
+    } else if (screen === "manager") {
+      content = [help("setup.start.pm.intro"), field("setup-pm-email", t.label("setup.email"), email, t.label("setup.email.hint"), "help.wizard.manager_email"),
+        h("p", { class: "question-note" }, [t.label("setup.start.pm.self")])];
+      focus = email;
+    } else if (screen === "dates") {
+      content = [help("setup.start.dates_intro"), dates.root];
+      focus = dates.start;
+    } else {
+      const end = dates.end.value === "" ? t.label("setup.dates.from", { start: dates.start.value }) : t.label("setup.dates.range", { start: dates.start.value, end: dates.end.value });
+      content = [help("setup.start.confirm_intro"), h("dl", { class: "review-saved", id: "setup-answers" }, [
+        answer(t.label("setup.start.name"), name.value.trim(), "name"),
+        answer(t.label("setup.start.pm.title"), email.value.trim(), "manager"),
+        answer(t.label("setup.start.role_dates"), end, "dates"),
+      ]), h("p", { class: "question-note" }, [t.label("setup.start.next.short")]),
+      h("p", { class: "question-note" }, [t.label("setup.approver.body")]),
+      h("p", { class: "stepup-note question-note" }, [t.label("setup.stepup_note")])];
+      primary = submit;
+    }
+    const aside = screen === "name" && existing.childElementCount > 0
+      ? [h("div", { class: "question-aside" }, [
+        section({ id: "setup-existing-section", titleId: "setup-existing-title", title: t.label("setup.start.existing.title"), body: [existing] }),
+      ])]
+      : [];
+    body.replaceChildren(...content, h("div", { class: "question-actions" }, [primary, back]), status, ...aside);
+    (focus ?? title)?.focus();
+  };
+
+  title?.setAttribute("tabindex", "-1");
+  show("name");
   void (async () => {
     const o = await call("creator.list_programmes", [], undefined, (v) => readProgrammes(v) !== null);
     const rows = o.kind === "done" ? (readProgrammes(o.body) ?? []) : [];
     existing.replaceChildren(
-      ...rows.map((r) => h("li", { "data-programme": r.id }, [link(SETUP_PATHS.progress(r.id), t.label("setup.start.existing.link", { name: r.name }))])),
+      ...rows.map((r) => h("li", { "data-programme": r.id }, [link(SETUP_PATHS.progress(r.id), t.label("setup.start.existing.link", { name: programmeName(null, r.name) ?? ct.label("creator.programme.untitled") }))])),
     );
-    if (rows.length === 0) existing.append(h("li", {}, [t.label("setup.start.existing.none")]));
+    if (shown === "name" && rows.length > 0) show("name");
     ready(main);
   })();
 }
@@ -245,7 +328,11 @@ function pendingValue(f: FieldDef, text: string): unknown {
   }
 }
 
-/** The page frame of a stage of programme `p`: heading, stage bar and the layout. */
+/**
+ * The page frame of a stage of programme `p`: heading, stage bar and the
+ * layout. The review page has no summary panel: its own list of the
+ * stages takes that place.
+ */
 function stageFrame(p: string, id: DraftStageId): {
   readonly main: HTMLElement;
   readonly alert: HTMLElement;
@@ -256,12 +343,12 @@ function stageFrame(p: string, id: DraftStageId): {
   document.title = t.label("setup.document_title", { stage: numberedName(id) });
   let bar = stageBar(p, statesOf(null, null), id);
   const stage = h("section", { id: "setup-stage", "aria-labelledby": "setup-stage-title", "data-stage": id }, [
-    h("p", { class: "card-kicker" }, [stageKicker(id)]),
     h("h2", { id: "setup-stage-title" }, [stageName(id)]),
     h("p", {}, [t.label(`setup.intro.${id}`)]),
   ]);
-  let summary = summaryPanel(statesOf(null, null), { programme: p, draft: null, team: null }, id);
-  const layout = wizardLayout(stage, summary);
+  const aside = id !== "review";
+  let summary = aside ? summaryPanel(statesOf(null, null), { programme: p, draft: null, team: null }, id) : h("div", { hidden: true });
+  const layout = aside ? wizardLayout(stage, summary) : h("div", { class: "wizard wizard--single" }, [stage]);
   main.append(bar, layout);
   return {
     main,
@@ -272,6 +359,7 @@ function stageFrame(p: string, id: DraftStageId): {
       const freshBar = stageBar(p, states, id);
       bar.replaceWith(freshBar);
       bar = freshBar;
+      if (!aside) return;
       const freshSummary = summaryPanel(states, { programme: p, draft: d, team }, id);
       summary.replaceWith(freshSummary);
       summary = freshSummary;
@@ -279,7 +367,51 @@ function stageFrame(p: string, id: DraftStageId): {
   };
 }
 
-/** Mounts stage `id` of programme `p`, for the stages that hold creator fields. */
+/** The sub-step the page address names in its `part`, or null. */
+function wantedPart(): string | null {
+  return new URLSearchParams(location.search).get("part");
+}
+
+/**
+ * The sub-step navigation of a stage, the kit stepper on one line: the
+ * sub-steps before the current one link back, and every one does once the
+ * stage is done.
+ */
+function subStepBar(p: string, id: DraftStageId, subs: readonly SubStep[], at: number, stageDone: boolean): HTMLElement {
+  const items = subs.map((x, i) => {
+    const current = i === at;
+    const open = !current && (i < at || stageDone);
+    return {
+      key: x.id,
+      name: t.label(`setup.sub.${x.id}`),
+      status: current ? t.label("setup.sub.current") : i < at || stageDone ? t.label("setup.stage.done") : t.label("setup.stage.upcoming"),
+      state: i < at || (stageDone && !current) ? ("done" as const) : current ? ("todo" as const) : ("locked" as const),
+      href: open ? subStepPath(p, id, subs, i) : null,
+      current,
+      attrs: { "data-part": x.id, ...(current ? { "aria-current": "step" } : {}) },
+    };
+  });
+  const sub = subs[at];
+  return stepper(items, {
+    id: "setup-parts",
+    label: t.label("setup.sub.nav", { stage: stageName(id) }),
+    layout: "bar",
+    compact: {
+      done: at + 1,
+      total: subs.length,
+      text: t.label("setup.sub.of", { n: String(at + 1), total: String(subs.length), name: sub === undefined ? "" : t.label(`setup.sub.${sub.id}`) }),
+    },
+  });
+}
+
+/**
+ * Mounts stage `id` of programme `p`, for the stages that hold creator
+ * fields. A long stage shows one sub-step at a time (`subStepsOf`), named
+ * by `?part=` in its address. Each "Save and continue" saves the fields of
+ * its sub-step with `creator.save_fields`, which takes any subset of the
+ * draft's fields, then opens the next sub-step. The last one moves to the
+ * next stage once the report validates the stage, as before.
+ */
 export function mountStage(p: string, id: DraftStageId): void {
   if (id === "review") {
     mountReview(p);
@@ -287,13 +419,18 @@ export function mountStage(p: string, id: DraftStageId): void {
   }
   const s = STAGES.find((x) => x.id === id);
   if (s === undefined) return;
+  const subs = subStepsOf(s);
+  const at = subStepIndex(subs, wantedPart());
+  const sub = subs[at] ?? { id: "all", fields: [] };
+  const split = subs.length > 1;
   const f = stageFrame(p, id);
   const { main, alert, stage } = f;
   const write = queue();
-  const fieldsBox = h("div", { id: "setup-fields" });
+  const fieldsBox = h("div", { id: "setup-fields", "data-part": sub.id });
   const checks = h("ul", { id: "setup-checks", "aria-labelledby": "setup-checks-title" });
-  const status = statusRegion("setup-stage-status");
+  const status = statusRegion({ id: "setup-stage-status" });
   const locked = h("div", {});
+  const partsBox = h("div", {});
   let draft: Draft | null = null;
   let team: InvitationRow[] | null = null;
   let shown: Shown[] = [];
@@ -301,21 +438,26 @@ export function mountStage(p: string, id: DraftStageId): void {
   const render = (d: Draft): void => {
     clearProblems(fieldsBox);
     shown = [];
+    const editorOf = (def: FieldDef): HTMLElement => {
+      const pendingText = Object.hasOwn(d.pendingNarratives, def.key) ? d.pendingNarratives[def.key] : undefined;
+      const value = pendingText === undefined ? draftValue(d, def.key) : pendingValue(def, pendingText);
+      // Values no list offers, such as the AI model, show as facts in words.
+      const editor = fieldEditor(def, value, { mark: true, prefix: `f.${def.key}`, facts: pendingText === undefined });
+      const item: Shown = { key: def.key, editor, pending: pendingText !== undefined };
+      if (item.pending) addAccept(item);
+      shown.push(item);
+      return editor.root;
+    };
+    if (split) {
+      // One sub-step: its fields, under the stepper that names it.
+      const defs = sub.fields.map((k) => fieldOf(k)).filter((x): x is FieldDef => x !== null);
+      fieldsBox.replaceChildren(section({ titleId: `setup-part-${sub.id}`, level: 3, title: t.label(`setup.sub.${sub.id}`), body: defs.map(editorOf), data: { "data-part": sub.id } }));
+      return;
+    }
     const blocks = s.steps.map((step) => {
-      const editors = fieldsOf(step).map((def) => {
-        const pendingText = Object.hasOwn(d.pendingNarratives, def.key) ? d.pendingNarratives[def.key] : undefined;
-        const value = pendingText === undefined ? draftValue(d, def.key) : pendingValue(def, pendingText);
-        const editor = fieldEditor(def, value, { mark: true, prefix: `f.${def.key}` });
-        const item: Shown = { key: def.key, editor, pending: pendingText !== undefined };
-        if (item.pending) addAccept(item);
-        shown.push(item);
-        return editor.root;
-      });
       const title = labelOr(`creator.step.${step}`, () => ct.label("creator.step.unnamed"));
-      return h("section", { class: "step-block", "data-step": step, "aria-labelledby": `setup-step-${step}` }, [
-        h("h3", { id: `setup-step-${step}` }, [title]),
-        ...editors,
-      ]);
+      // One plain section per creator step: no box inside the page.
+      return section({ titleId: `setup-step-${step}`, level: 3, title, body: fieldsOf(step).map(editorOf), data: { "data-step": step } });
     });
     fieldsBox.replaceChildren(...blocks);
   };
@@ -323,7 +465,7 @@ export function mountStage(p: string, id: DraftStageId): void {
   /** The template note and the accept button of a pending narrative (TH-49). */
   const addAccept = (item: Shown): void => {
     const note = h("p", { class: "fstp-note" }, [t.label("setup.narrative.pending")]);
-    const accept = h("button", { type: "button", "data-action": "accept-narrative" }, [t.label("setup.narrative.accept")]);
+    const accept = button({ kind: "plain", label: t.label("setup.narrative.accept"), variant: "secondary", data: { "data-action": "accept-narrative" } });
     accept.addEventListener("click", () => {
       accept.remove();
       void write(async () => {
@@ -359,9 +501,16 @@ export function mountStage(p: string, id: DraftStageId): void {
     return { fields, problems };
   };
 
-  /** Shows the checks of this stage's steps, and whether it validates. */
+  /** The report results on this stage's steps. */
+  const stageResults = (r: Report | null): ReportResult[] => (r === null ? [] : r.results.filter((x) => s.steps.some((st) => st === stepOfResult(x))));
+
+  /**
+   * Shows the checks of this sub-step, or of the whole stage on its last
+   * sub-step, and returns whether the stage validates.
+   */
   const showChecks = (r: Report | null): boolean => {
-    const mine = r === null ? [] : r.results.filter((x) => s.steps.some((st) => st === stepOfResult(x)));
+    const last = at >= subs.length - 1;
+    const mine = stageResults(r).filter((x) => last || subStepOfResult(subs, x) === at);
     checks.replaceChildren(
       ...mine.map((x) =>
         h("li", { "data-check": x.check, "data-severity": x.severity }, [
@@ -378,10 +527,13 @@ export function mountStage(p: string, id: DraftStageId): void {
 
   const prev = previousStage(id);
   const next = nextStage(id);
-  const save = h("button", { id: "setup-continue", type: "button", class: "fstp-primary" }, [t.label("setup.continue")]);
-  save.addEventListener(
-    "click",
-    busy(save, () =>
+  const save = button({
+    kind: "action",
+    id: "setup-continue",
+    label: t.label("setup.continue"),
+    variant: "primary",
+    onFailure: failedPress(alert),
+    onPress: () =>
       write(async () => {
         const d = draft;
         if (d === null) return;
@@ -411,33 +563,47 @@ export function mountStage(p: string, id: DraftStageId): void {
         }
         const r = await loadReport(p, alert);
         f.show(draft, r, team);
-        if (showChecks(r) && next !== null && next !== "start") {
+        const done = showChecks(r);
+        const after = afterSubStep(subs, at, stageResults(r), done);
+        const moving = (): void => {
+          handoff = r !== null && draft !== null ? { p, revision: draft.revision, report: r } : null;
+        };
+        if (after.kind === "sub") {
           status.setAttribute("data-state", "saved");
+          moving();
+          go(subStepPath(p, id, subs, after.sub));
+          return;
+        }
+        if (after.kind === "stage" && next !== null && next !== "start") {
+          status.setAttribute("data-state", "saved");
+          moving();
           go(SETUP_PATHS.stage(p, next));
           return;
         }
         status.setAttribute("data-state", "failures");
-        status.textContent = t.label("setup.stage_failures");
+        status.textContent = t.label(at >= subs.length - 1 ? "setup.stage_failures" : "setup.part_failures");
       }),
-    ),
-  );
+  });
 
-  const actions = h("div", { class: "btn-row" }, [
-    ...(prev !== null && prev !== "start" ? [link(SETUP_PATHS.stage(p, prev), t.label("setup.back", { stage: stageName(prev) }), { class: "btn btn--ghost" })] : []),
-    save,
-  ]);
-  stage.append(locked);
-  if (id === "programme") {
-    stage.append(
-      h("p", {}, [link(`${PATHS.start(p)}?then=setup`, ct.label("studio.overview.start_link"), { id: "setup-start-link" })]),
-      h("p", {}, [link(STUDIO_PATHS.overview(p), t.label("setup.editor_link"), { id: "setup-editor-link" })]),
-    );
-  }
-  stage.append(fieldsBox);
+  // Back goes to the sub-step before, or to the stage before.
+  const back =
+    at > 0
+      ? [button({ kind: "link", href: subStepPath(p, id, subs, at - 1), label: t.label("setup.back", { stage: t.label(`setup.sub.${subs[at - 1]?.id ?? "all"}`) }), variant: "ghost" })]
+      : prev !== null && prev !== "start"
+        ? [button({ kind: "link", href: SETUP_PATHS.stage(p, prev), label: t.label("setup.back", { stage: stageName(prev) }), variant: "ghost" })]
+        : [];
+  const actions = buttonGroup({ buttons: [...back, save] });
+  // One quiet way to every field at once, under the stage heading.
+  stage.append(
+    h("p", { class: "text-sm setup-editor-link" }, [link(STUDIO_PATHS.overview(p), t.label("setup.editor_link"), { id: "setup-editor-link" })]),
+    partsBox,
+    locked,
+    fieldsBox,
+  );
   const teamBox = h("div", {});
   if (id === "team") stage.append(teamBox);
   stage.append(
-    h("h3", { id: "setup-checks-title" }, [t.label("setup.checks.title")]),
+    h("h3", { id: "setup-checks-title" }, [t.label(split && at < subs.length - 1 ? "setup.checks.part_title" : "setup.checks.title")]),
     checks,
     actions,
     status,
@@ -449,12 +615,15 @@ export function mountStage(p: string, id: DraftStageId): void {
     if (d === null) return;
     draft = d;
     render(d);
-    const r = await quietReport(p);
+    const r = takeHandoff(p, d.revision) ?? (await quietReport(p));
     team = await loadTeam(p);
     f.show(d, r, team);
     showChecks(r);
     const st = statesOf(d, r).find((x) => x.id === id);
-    locked.replaceChildren(...(st?.condition === "locked" ? [h("p", { class: "callout", role: "status", "data-note": "locked" }, [t.label("setup.locked")])] : []));
+    if (split) partsBox.replaceChildren(subStepBar(p, id, subs, at, st?.condition === "done"));
+    locked.replaceChildren(
+      ...(st?.condition === "locked" ? [banner({ tone: "neutral", live: "polite", data: { "data-note": "locked" }, body: [t.label("setup.locked")] })] : []),
+    );
     if (id === "team") {
       teamBox.replaceWith(
         teamSection(p, alert, team ?? [], r, async () => {
@@ -485,26 +654,28 @@ function teamSection(
   reload: () => Promise<readonly InvitationRow[]>,
 ): HTMLElement {
   let team: readonly InvitationRow[] = initial;
-  const email = h("input", { id: "setup-team-email", type: "email", autocomplete: "off", spellcheck: "false", required: true }) as HTMLInputElement;
+  const email = inputEl({ id: "setup-team-email", type: "email", autocomplete: "off", spellcheck: "false", required: true });
   const radios: HTMLInputElement[] = [];
   const groups = ROLE_GROUPS.map((g) =>
     h("fieldset", { "data-group": g.group }, [
       h("legend", {}, [t.label(`setup.team.group.${g.group}`)]),
       ...g.roles.map((role) => {
-        const radio = h("input", { type: "radio", id: `setup-role-${role}`, name: "setup-role", value: role, "data-group": g.group }) as HTMLInputElement;
-        radios.push(radio);
-        return h("div", { class: "choice" }, [radio, h("label", { for: `setup-role-${role}` }, [roleLabel(role)])]);
+        const radio = choice({ type: "radio", id: `setup-role-${role}`, name: "setup-role", value: role, label: roleLabel(role), data: { "data-group": g.group } });
+        radios.push(radio.control);
+        return radio.root;
       }),
     ]),
   );
   const first = radios[0];
   if (first !== undefined) first.checked = true;
-  const organisation = h("input", { id: "setup-team-organisation", type: "text", inputmode: "numeric", autocomplete: "off" }) as HTMLInputElement;
+  const organisation = inputEl({ id: "setup-team-organisation", type: "text", inputmode: "numeric", autocomplete: "off" });
   const dates = dateControls("setup-team");
   const checkList = h("ul", { class: "check-list", id: "setup-sod" });
-  const add = h("button", { id: "setup-team-add", type: "button", class: "btn btn--secondary", "aria-describedby": "setup-team-add-why" }, [t.label("setup.team.add")]);
+  // A plain button with `busy`: `live` turns `disabled` on and off while
+  // an invitation runs, which `whileBusy` would undo when it ends.
+  const add = button({ kind: "plain", id: "setup-team-add", label: t.label("setup.team.add"), variant: "secondary", describedBy: "setup-team-add-why" });
   const why = h("p", { id: "setup-team-add-why", class: "text-sm muted" }, [t.label("setup.team.add_hint")]);
-  const added = statusRegion("setup-team-status");
+  const added = statusRegion({ id: "setup-team-status" });
   const tables = h("div", {});
   const hints = h("div", {});
   const count = h("p", { id: "setup-team-count" });
@@ -521,7 +692,7 @@ function teamSection(
       why.textContent = t.label("setup.team.add_hint");
     } else {
       add.setAttribute("disabled", "");
-      why.textContent = t.label("setup.team.refused_reason", { rule: refused.rule });
+      why.textContent = t.label("setup.team.refused_reason");
     }
   };
 
@@ -531,10 +702,10 @@ function teamSection(
     tables.replaceChildren(teamTables(team));
     const notes: HTMLElement[] = [];
     if (r !== null && r.results.some((x) => x.check === "RosterShort")) {
-      notes.push(h("p", { class: "callout callout--warning", "data-hint": "roster-short" }, [t.label("setup.team.roster_short")]));
+      notes.push(banner({ tone: "warning", data: { "data-hint": "roster-short" }, body: [t.label("setup.team.roster_short")] }));
     }
     if (managers(team) < 2) {
-      notes.push(h("p", { class: "callout callout--warning", "data-hint": "call-approval" }, [t.label("setup.team.call_approval")]));
+      notes.push(banner({ tone: "warning", data: { "data-hint": "call-approval" }, body: [t.label("setup.team.call_approval")] }));
     }
     hints.replaceChildren(...notes);
     live();
@@ -581,30 +752,35 @@ function teamSection(
   const roleSet = h("fieldset", {}, [roleLegend, h("span", { class: "hint" }, [t.label("setup.team.role_hint")]), h("div", { class: "role-groups" }, groups)]);
   attachHelp(roleLegend, "setup-team-role", "help.wizard.role");
   return h("div", { id: "setup-team" }, [
-    h("p", { class: "callout callout--info" }, [t.label("setup.team.scope")]),
-    h("section", { class: "step-block", "aria-labelledby": "setup-add-title" }, [
-      h("h3", { id: "setup-add-title" }, [t.label("setup.team.add.title")]),
-      h("fieldset", {}, [h("legend", {}, [t.label("setup.team.person")]), field("setup-team-email", t.label("setup.email"), email, t.label("setup.email.hint"), "help.wizard.team_email")]),
-      roleSet,
-      field("setup-team-organisation", t.label("setup.team.organisation"), organisation, t.label("setup.team.organisation_hint"), "help.wizard.organisation"),
-      dates.root,
-      h("section", { class: "checks", "aria-labelledby": "setup-sod-title", "aria-live": "polite" }, [
-        h("h4", { id: "setup-sod-title" }, [t.label("setup.sod.title")]),
-        h("p", { class: "text-sm" }, [t.label("setup.sod.for")]),
-        checkList,
-      ]),
-      h("div", { class: "btn-row" }, [add]),
-      why,
-      added,
-      h("p", { class: "text-sm" }, [t.label("setup.sod.identity_note")]),
-    ]),
-    h("section", { id: "setup-team-so-far", "aria-labelledby": "setup-team-title" }, [
-      h("h3", { id: "setup-team-title" }, [t.label("setup.team.so_far")]),
-      count,
-      tables,
-      hints,
-      approverNotice(),
-    ]),
+    banner({ tone: "info", body: [t.label("setup.team.scope")] }),
+    section({
+      titleId: "setup-add-title",
+      level: 3,
+      title: t.label("setup.team.add.title"),
+      body: [
+        h("fieldset", {}, [h("legend", {}, [t.label("setup.team.person")]), field("setup-team-email", t.label("setup.email"), email, t.label("setup.email.hint"), "help.wizard.team_email")]),
+        roleSet,
+        field("setup-team-organisation", t.label("setup.team.organisation"), organisation, t.label("setup.team.organisation_hint"), "help.wizard.organisation"),
+        dates.root,
+        // The kit section has no live region, so the live checks stay a hand-built section.
+        h("section", { class: "checks", "aria-labelledby": "setup-sod-title", "aria-live": "polite" }, [
+          h("h4", { id: "setup-sod-title" }, [t.label("setup.sod.title")]),
+          h("p", { class: "text-sm" }, [t.label("setup.sod.for")]),
+          checkList,
+        ]),
+        buttonGroup({ buttons: [add] }),
+        why,
+        added,
+        h("p", { class: "text-sm" }, [t.label("setup.sod.identity_note")]),
+      ],
+    }),
+    section({
+      id: "setup-team-so-far",
+      titleId: "setup-team-title",
+      level: 3,
+      title: t.label("setup.team.so_far"),
+      body: [count, tables, hints, approverNotice()],
+    }),
   ]);
 }
 
@@ -628,12 +804,13 @@ function mountReview(p: string): void {
     onReport: (r) => f.show(draft, r, team),
   });
   const cards = h("div", { id: "setup-review-cards" });
+  const programmeTitle = h("h3", { id: "setup-review-rows-title" }, [t.label("setup.review.programme")]);
   let notice = approverNotice();
   stage.append(
     h("h3", { id: "report-title" }, [t.label("setup.review.report")]),
     parts.summary,
     parts.list,
-    h("h3", {}, [t.label("setup.review.programme")]),
+    programmeTitle,
     cards,
     h("h3", {}, [t.label("setup.review.previews")]),
     // Each preview folds, so the review stays one screen of decisions.
@@ -647,13 +824,15 @@ function mountReview(p: string): void {
     h("ol", {}, [1, 2, 3, 4].map((n) => h("li", {}, [t.label(`setup.review.next.${n}`)]))),
     notice,
     overrideSlot,
-    h("p", { class: "callout callout--warning" }, [t.label("setup.review.changes")]),
+    banner({ tone: "warning", body: [t.label("setup.review.changes")] }),
     h("p", { class: "text-sm" }, [t.label("setup.review.only_manager")]),
     h("p", { class: "stepup-note" }, [t.label("setup.stepup_note")]),
-    h("div", { class: "btn-row" }, [
-      link(SETUP_PATHS.stage(p, "communications"), t.label("setup.back", { stage: stageName("communications") }), { class: "btn btn--ghost" }),
-      parts.request,
-    ]),
+    buttonGroup({
+      buttons: [
+        button({ kind: "link", href: SETUP_PATHS.stage(p, "communications"), label: t.label("setup.back", { stage: stageName("communications") }), variant: "ghost" }),
+        parts.request,
+      ],
+    }),
     parts.status,
     h("p", {}, [link(SETUP_PATHS.progress(p), t.label("setup.review.progress_link"), { id: "setup-progress-link" })]),
   );
@@ -670,25 +849,9 @@ function mountReview(p: string): void {
     notice = counted;
     // ADR-022: a tenant admin who built the programme may approve it as an override.
     await offerOverride(overrideSlot, p, alert, () => go(SETUP_PATHS.progress(p)));
-    cards.replaceChildren(...reviewCards(p, statesOf(d, r), d, team));
+    cards.replaceChildren(reviewRows(statesOf(d, r), { programme: p, draft: d, team }));
     if (d !== null && r !== null) ready(main);
   });
-}
-
-/** One card per stage with its key values and a Change link, like a booking's review. */
-function reviewCards(p: string, states: readonly StageState[], d: Draft | null, team: readonly InvitationRow[] | null): HTMLElement[] {
-  const out: HTMLElement[] = [];
-  for (const s of states) {
-    if (s.id === "review" || s.id === "start") continue;
-    out.push(
-      h("section", { class: "card", "data-review-card": s.id, "aria-labelledby": `review-card-${s.id}` }, [
-        h("h4", { id: `review-card-${s.id}` }, [numberedName(s.id)]),
-        summaryBody(s, { programme: p, draft: d, team }),
-        h("p", {}, [link(SETUP_PATHS.stage(p, s.id as DraftStageId), t.label("setup.summary.change_named", { stage: stageName(s.id) }))]),
-      ]),
-    );
-  }
-  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -713,7 +876,7 @@ function callStates(v: unknown): ("DRAFT" | "APPROVED" | "PUBLISHED")[] | null {
 export function mountProgress(p: string): void {
   const { main, alert } = frame({ title: t.label("setup.title.progress"), alertId: "setup-error" });
   const overrideSlot = approverOverrideSlot();
-  const head = h("p", { id: "setup-progress-status" });
+  const head = h("p", { id: "setup-progress-status", class: "programme-line" });
   const body = h("div", {});
   main.append(head, body);
 
@@ -732,45 +895,56 @@ export function mountProgress(p: string): void {
     }
     const status = d.status === "active" ? "active" : d.activationRequested ? "requested" : "draft";
     head.setAttribute("data-status", status);
-    head.textContent = t.label("setup.progress.status", { programme: p, status: t.label(`setup.progress.status.${status}`) });
+    head.replaceChildren(
+      h("span", { class: "programme-line__name" }, [programmeName(d) ?? ct.label("creator.programme.untitled")]),
+      status === "active"
+        ? badge({ tone: "success", text: t.label("setup.progress.status.active"), data: { "data-condition": "valid" } })
+        : badge({ tone: "neutral", text: t.label(`setup.progress.status.${status}`), data: { "data-condition": "unknown" } }),
+    );
     const clean = r !== null && r.results.every((x) => x.severity === "warning" && x.acknowledged);
     const ms = milestones({ drafted: true, clean, team, requested: d.activationRequested, active: d.status === "active", calls });
     const current = ms.find((m) => m.condition === "current");
     const parts: HTMLElement[] = [milestoneStrip(ms)];
     if (current !== undefined) {
       parts.push(
-        h("p", { id: "setup-next", class: "callout callout--info", "data-milestone": current.id }, [
-          h("strong", {}, [t.label("setup.progress.next_title")]),
-          " ",
-          t.label(`setup.milestone.next.${current.id}`),
-        ]),
+        banner({
+          id: "setup-next",
+          tone: "info",
+          data: { "data-milestone": current.id },
+          body: [h("strong", {}, [t.label("setup.progress.next_title")]), " ", t.label(`setup.milestone.next.${current.id}`)],
+        }),
       );
     }
     parts.push(
-      h("ul", { class: "card-list" }, [
-        h("li", {}, [link(SETUP_PATHS.stage(p, "programme"), t.label("setup.progress.wizard_link"), { id: "setup-wizard-link" })]),
-        h("li", {}, [link(PATHS.people(p), t.label("setup.progress.people_link"), { id: "setup-people-link" })]),
+      linkRows([
+        { href: SETUP_PATHS.stage(p, "programme"), text: t.label("setup.progress.wizard_link"), attrs: { id: "setup-wizard-link" } },
+        { href: PATHS.people(p), text: t.label("setup.progress.people_link"), attrs: { id: "setup-people-link" } },
         // ADR-030: the programme's logo page for its programme managers, and
         // the branding page for tenant admins. Each link shows only to a
         // viewer the page gate admits (SA-09).
-        h("li", {}, [link(`/app/programmes/${p}/logo`, t.label("setup.progress.logo_link"), { id: "setup-logo-link" })]),
-        h("li", {}, [link("/app/admin/branding", t.label("setup.progress.branding_link"), { id: "setup-branding-link" })]),
+        { href: `/app/programmes/${p}/logo`, text: t.label("setup.progress.logo_link"), attrs: { id: "setup-logo-link" } },
+        { href: "/app/admin/branding", text: t.label("setup.progress.branding_link"), attrs: { id: "setup-branding-link" } },
       ]),
     );
     if (calls === null) parts.push(h("p", { class: "text-sm muted" }, [t.label("setup.progress.calls_unread")]));
     parts.push(
-      h("section", { "aria-labelledby": "setup-milestones-title" }, [h("h2", { id: "setup-milestones-title" }, [t.label("setup.progress.milestones")]), milestoneList(ms)]),
+      section({ titleId: "setup-milestones-title", title: t.label("setup.progress.milestones"), body: [milestoneList(ms)] }),
       approverNotice(d.approvers),
       overrideSlot,
-      h("section", { "aria-labelledby": "setup-team-status-title" }, [
-        h("h2", { id: "setup-team-status-title" }, [t.label("setup.progress.team")]),
-        h("p", {}, [t.label("setup.progress.team_intro")]),
-        team === null ? h("p", {}, [t.label("setup.progress.team_unread")]) : statusTable(team, d.status === "active"),
-        h("div", { class: "btn-row" }, [
-          h("button", { id: "setup-remind", type: "button", class: "btn btn--secondary", disabled: true, "aria-describedby": "setup-remind-why" }, [t.label("setup.progress.remind")]),
-        ]),
-        h("p", { id: "setup-remind-why", class: "text-sm muted" }, [t.label("setup.progress.remind_why")]),
-      ]),
+      section({
+        titleId: "setup-team-status-title",
+        title: t.label("setup.progress.team"),
+        body: [
+          h("p", {}, [t.label("setup.progress.team_intro")]),
+          team === null ? h("p", {}, [t.label("setup.progress.team_unread")]) : statusTable(team, d.status === "active"),
+          buttonGroup({
+            buttons: [
+              button({ kind: "plain", id: "setup-remind", label: t.label("setup.progress.remind"), variant: "secondary", disabled: true, describedBy: "setup-remind-why" }),
+            ],
+          }),
+          h("p", { id: "setup-remind-why", class: "text-sm muted" }, [t.label("setup.progress.remind_why")]),
+        ],
+      }),
     );
     body.replaceWith(h("div", { id: "setup-progress" }, parts));
     // ADR-022: a tenant admin who built the programme may approve it as an override.

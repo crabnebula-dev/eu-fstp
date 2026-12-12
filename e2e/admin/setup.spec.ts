@@ -8,7 +8,7 @@
  * A2 holds no Drafting binding and built nothing.
  *
  * - r_pg_02_sa12_tenant_admin_starts_a_draft_and_saves_a_field: A2 clicks
- *   "Programme editor of programme N" on the home page, finds the other
+ *   "Programme editor" under the programme name on the home page, finds the other
  *   set-up pages linked there, opens the starting point page, applies the
  *   shipped SuperSAFE template and saves a field of step 1. No step
  *   refuses A2 as an actor.
@@ -58,7 +58,7 @@ test.describe('a tenant admin sets a programme up', () => {
     const page = a2.page;
     try {
       // Home, then the Programme editor of the draft.
-      await page.locator('main').getByRole('link', { name: /^Programme editor of programme \d+$/ }).first().click();
+      await page.locator('main').getByRole('link', { name: /^Programme editor(: .+)?$/ }).first().click();
       await page.waitForURL((u) => /^\/app\/programmes\/\d+\/studio$/.test(u.pathname));
       await settle(page);
       await expect(page.locator('#studio-status')).toHaveAttribute('data-status', 'draft');
@@ -72,6 +72,7 @@ test.describe('a tenant admin sets a programme up', () => {
       await page.waitForURL((u) => /^\/app\/programmes\/\d+\/creator\/start$/.test(u.pathname));
       await settle(page);
       await page.locator('[data-start="template"][data-template="1"]').click();
+      await page.locator('#creator-start-continue').click();
       await page.waitForURL((u) => /^\/app\/programmes\/\d+\/creator\/funder$/.test(u.pathname));
       await settle(page);
       await expect(page.locator('#creator-error')).toBeHidden();

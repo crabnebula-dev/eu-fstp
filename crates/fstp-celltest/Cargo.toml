@@ -92,6 +92,10 @@ fstp-access.workspace = true
 # Lane L7: the brand tokens of the `tenant.branding.*` cells of
 # `tests/t_authz_matrix_pg_sample.rs`.
 fstp-brand.workspace = true
+# ADR-030: the tenant admin records and the web router of the logo and theme dispatch test
+# (`tests/adr030_logo_theme_dispatch.rs`).
+fstp-tenant.workspace = true
+fstp-web.workspace = true
 
 [lints]
 workspace = true

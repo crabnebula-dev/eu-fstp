@@ -108,7 +108,7 @@ impl TenantSettings {
 /// Daniel supplies the approved wording. Until then it says so, and no
 /// legal text is made up here.
 pub const PLATFORM_DATA_PROTECTION_SUMMARY: &str =
-    "TODO(legal): the platform data protection summary awaits approved wording from Daniel.";
+    "TODO(legal): the platform data protection summary awaits approved wording.";
 
 /// The platform default of the Guide's privacy statement address,
 /// `{{funder.privacy_statement_url}}`. TODO(legal): Daniel supplies the
@@ -1010,6 +1010,11 @@ impl TenantState {
     /// Whether `a` is a tenant admin now.
     pub fn is_admin(&self, a: AccountId) -> bool {
         self.admins.contains(&a)
+    }
+
+    /// Whether at least one issued administrator invitation has not been accepted.
+    pub fn has_open_admin_invitation(&self) -> bool {
+        self.invitations.values().any(|invite| !invite.taken)
     }
 
     /// Whether `invitation` was issued.

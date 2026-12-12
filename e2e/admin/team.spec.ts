@@ -7,7 +7,7 @@
  * programme, and tenant admins A1 and A2 of an active organisation.
  *
  * - i86_sa11_programme_manager_clicks_from_home_to_the_team_page: M1
- *   clicks "Team of programme N" on the home page and sees its own role.
+ *   clicks "Team" under the programme name on the home page and sees its own role.
  * - i86_sa11_tenant_admin_reaches_team_and_members_and_sets_a_display_name:
  *   A2 clicks from home to the team page, then to the member page, sets a
  *   display name on the account page, and finds it on the member page.
@@ -19,7 +19,7 @@
 
 import { expect, type Browser, type Page } from '@playwright/test';
 import { test } from '../playwright.config';
-import { HOME, settle } from '../navigation/support';
+import { HOME, openAccountMenu, settle } from '../navigation/support';
 import { DOOR, FrontDoor, suiteCell } from '../site/contract';
 
 test.use({ navigationTimeout: 30_000, actionTimeout: 30_000 });
@@ -48,7 +48,7 @@ async function signIn(browser: Browser, who: RegExp): Promise<{ page: Page; clos
 
 /** Clicks the first home link to a team page and waits for the page. */
 async function homeToTeam(page: Page): Promise<void> {
-  await page.locator('main').getByRole('link', { name: /^Team of programme \d+$/ }).first().click();
+  await page.locator('main').getByRole('link', { name: /^Team(: .+)?$/ }).first().click();
   await page.waitForURL((u) => /^\/app\/programmes\/\d+\/team$/.test(u.pathname));
   await settle(page);
   await expect(page.locator('h1')).toHaveText('Team');
@@ -93,7 +93,8 @@ test.describe('team and member pages', () => {
       await expect(page.locator('#members-rows')).toBeVisible();
 
       // The account page: set a display name.
-      await page.locator('a[data-nav="account"]').first().click();
+      await openAccountMenu(page);
+      await page.locator('a[data-nav="account"]:visible').first().click();
       await page.waitForURL((u) => u.pathname === '/auth/account');
       await expect(page.locator('#display-name-section')).toBeVisible();
       await page.locator('#display-name').fill('Synthetic Admin A2');

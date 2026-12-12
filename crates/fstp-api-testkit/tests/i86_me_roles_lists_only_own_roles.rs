@@ -111,11 +111,12 @@ fn i86_me_roles_lists_exactly_the_callers_own_bindings() {
     );
 }
 
-/// I-86: the reply carries no email and no name. It holds the six
-/// members of its shape: ids of programmes, proposals, calls and rounds,
-/// role names, the published call titles, the caller's drafted
-/// programmes, the caller's signatory roles (NOTE 5) and the tenant
-/// admin flag.
+/// I-86: the reply carries no email and no person's name. It holds the
+/// seven members of its shape: ids of programmes, proposals, calls and
+/// rounds, role names, the published call titles, the caller's drafted
+/// programmes, the saved names of the caller's own programmes, the
+/// caller's signatory roles (NOTE 5) and the tenant admin flag. A
+/// programme it names is one of the caller's roles or drafts.
 #[test]
 fn i86_me_roles_names_no_account_and_no_email() {
     let c = cell();
@@ -132,6 +133,7 @@ fn i86_me_roles_names_no_account_and_no_email() {
             [
                 "calls",
                 "drafts",
+                "programmes",
                 "roles",
                 "rounds",
                 "signatories",
@@ -141,6 +143,18 @@ fn i86_me_roles_names_no_account_and_no_email() {
             .collect(),
             "{s}"
         );
+        let own: BTreeSet<&str> = members(&v, "roles")
+            .into_iter()
+            .filter_map(|r| text(r, "programme"))
+            .chain(members(&v, "drafts").into_iter().filter_map(Value::as_str))
+            .collect();
+        for p in members(&v, "programmes") {
+            let id = text(p, "programme").unwrap_or_else(|| panic!("a programme with no id: {s}"));
+            assert!(
+                own.contains(id),
+                "{who:?} sees programme {id} it holds no role in: {s}"
+            );
+        }
     }
 }
 

@@ -7,10 +7,13 @@
 
 import { h } from "../../core/dom.js";
 import { type I18n, createI18n } from "../../core/i18n.js";
-import { act, anyObject, buttonEl, formEl, onSubmit, section, textField } from "../../grant/kit.js";
+import { act, anyObject } from "../../grant/kit.js";
 import type { Frame, PageEnv } from "../../reviewer/kit.js";
 import { FUNDING_PATH, type FundingCard, decodeFunding } from "../../shell/funding.js";
 import { ADMIN_BRANDING_LABELS } from "./messages.en.js";
+import { button } from "../../ui/button.js";
+import { formEl, onSubmit, textField } from "../../ui/form.js";
+import { card } from "../../ui/layout.js";
 
 /** The longest default, in bytes, as `fstp_brand::funding::MAX_DEFAULT_BYTES`. */
 export const MAX_DEFAULT_BYTES = 200;
@@ -34,8 +37,8 @@ export function fundingDefaultsBody(name: string, contact: string): { name: stri
 
 /** The "Funding card" section of the branding page. */
 export function fundingSection(env: PageEnv, t: I18n, f: Frame): HTMLElement {
-  const name = textField("funding-name", t.label("admin.branding.funding.name"), { maxlength: "200" });
-  const contact = textField("funding-contact", t.label("admin.branding.funding.contact"), { maxlength: "200" });
+  const name = textField({ id: "funding-name", label: t.label("admin.branding.funding.name"), autocomplete: "off", extra: { maxlength: "200" } });
+  const contact = textField({ id: "funding-contact", label: t.label("admin.branding.funding.contact"), autocomplete: "off", extra: { maxlength: "200" } });
   const hintList = h("ul", { id: "funding-ack-hints", class: "hint" }, []);
   hintList.hidden = true;
   void (async () => {
@@ -55,10 +58,10 @@ export function fundingSection(env: PageEnv, t: I18n, f: Frame): HTMLElement {
       // No defaults shown: the admin types them.
     }
   })();
-  const save = buttonEl("funding-save", "submit", t.label("admin.branding.funding.save"));
+  const save = button({ kind: "submit", id: "funding-save", label: t.label("admin.branding.funding.save"), variant: "primary" });
   save.className = "fstp-primary";
   const form = formEl("funding-form", [name.root, contact.root, save]);
-  onSubmit(f, form, save, async () => {
+  onSubmit(form, save, async () => {
     const body = fundingDefaultsBody(name.control.value, contact.control.value);
     if (body === null) {
       f.alert(t.label("admin.branding.funding.invalid"));
@@ -70,13 +73,13 @@ export function fundingSection(env: PageEnv, t: I18n, f: Frame): HTMLElement {
       return;
     }
     f.status(t.label("admin.branding.funding.saved"));
-  });
-  return section("funding-defaults", t.label("admin.branding.funding.heading"), [
+  }, f.failed);
+  return card({ id: "funding-defaults", titleId: "funding-defaults-heading", title: t.label("admin.branding.funding.heading"), body: [
     h("p", {}, [t.label("admin.branding.funding.intro")]),
     h("p", {}, [t.label("admin.branding.funding.role")]),
     hintList,
     form,
-  ]);
+  ] });
 }
 
 /** The English labels of this section, for callers without a page. */

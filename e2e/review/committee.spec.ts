@@ -38,8 +38,11 @@ import {
   type Seeded,
 } from './support';
 
-/** An ADR-006 EUR amount as text: no grouping, two decimals. */
-const AMOUNT = /(^|[^0-9.,])(0|[1-9][0-9]*)\.[0-9]{2}([^0-9]|$)/;
+/**
+ * An ADR-006 EUR amount in words (R-NF-04): the euro sign, then the
+ * amount grouped in thousands, with cents only when there are any.
+ */
+const AMOUNT = /^€(0|[1-9][0-9]{0,2}(,[0-9]{3})*)(\.[0-9]{2})?$/;
 
 /** Opens a cut-off round from the ranking page and returns its id. */
 async function openRound(

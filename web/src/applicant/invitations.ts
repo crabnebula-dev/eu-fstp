@@ -12,20 +12,11 @@
 
 import { h } from "../core/dom.js";
 import { call } from "./client.js";
-import {
-  APP,
-  type Frame,
-  button,
-  clearAlert,
-  frame,
-  instantTime,
-  run,
-  setStatus,
-  showFailure,
-  statusRegion,
-  t,
-} from "./ui.js";
+import { APP, type Frame, frame, instantTime, run, showFailure, t } from "./ui.js";
 import { type Instant, decodeAccepted, instantOfMicros, isId } from "./wire.js";
+import { emptyItem } from "../ui/feedback.js";
+import { button } from "../ui/button.js";
+import { setStatus, statusRegion } from "../ui/feedback.js";
 
 /** The role an invitation offers. */
 export type InvitedRole = "team_member" | "guardian";
@@ -137,11 +128,11 @@ export async function teamInvitationCount(): Promise<number | null> {
 
 /** One invitation with its two answers. */
 function invitationItem(f: Frame, i: OwnInvitation, reload: () => void): HTMLElement {
-  const status = statusRegion(`invitation-${i.invitation}-status`);
-  const accept = button(`invitation-${i.invitation}-accept`, t("invitations.accept"));
-  const decline = button(`invitation-${i.invitation}-decline`, t("invitations.decline"));
+  const status = statusRegion({ id: `invitation-${i.invitation}-status` });
+  const accept = button({ kind: "plain", id: `invitation-${i.invitation}-accept`, label: t("invitations.accept"), variant: "secondary" });
+  const decline = button({ kind: "plain", id: `invitation-${i.invitation}-decline`, label: t("invitations.decline"), variant: "secondary" });
   const answer = (op: "me.accept_team_invitation" | "me.decline_team_invitation"): void => {
-    clearAlert(f);
+    f.alerts.clear();
     accept.disabled = true;
     decline.disabled = true;
     setStatus(status, "saving", "");
@@ -187,7 +178,7 @@ export function mountTeamInvitations(): void {
         return;
       }
       if (r.value.length === 0) {
-        list.replaceChildren(h("li", {}, [t("invitations.none")]));
+        list.replaceChildren(emptyItem({ icon: "users", title: t("invitations.none_title"), text: t("invitations.none") }));
         return;
       }
       list.replaceChildren(...r.value.map((i) => invitationItem(f, i, load)));

@@ -121,7 +121,8 @@ test.describe('R-NF-03 reactive pages', () => {
     await page.locator(AUI.plan.due).fill(PLAN_DAYS.due);
     await page.locator(AUI.plan.save).click();
     await expect(page.locator(AUI.plan.status)).toHaveAttribute('data-status', 'saved');
-    await expect(page.locator('main'), 'the saved amount and the total show as server text').toContainText('1500.50');
+    // R-NF-04: the saved total reads in euros, grouped in thousands.
+    await expect(page.locator('main'), 'the saved total shows in euros').toContainText('€1,500.50');
     await doc.expectSame('the plan save');
 
     await clickTo(page, page.locator('aside nav a[data-nav="proposals"]').first(), /^\/app\/proposals$/, 'sidebar to my applications');

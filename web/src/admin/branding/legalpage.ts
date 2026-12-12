@@ -9,77 +9,24 @@
 
 import { h } from "../../core/dom.js";
 import type { I18n } from "../../core/i18n.js";
-import { act, anyObject, buttonEl, formEl, onSubmit, section, textField } from "../../grant/kit.js";
+import { act, anyObject } from "../../grant/kit.js";
 import type { Frame, PageEnv } from "../../reviewer/kit.js";
 
-/** The longest value, in bytes, as `fstp_brand::legal::MAX_LEGAL_BYTES`. */
-export const MAX_LEGAL_BYTES = 300;
-
-/** The path of the set legal details, as JSON (ADR-037). */
-export const LEGAL_DETAILS_PATH = "/legal/details";
-
-/** The field keys, in form order, as `fstp_brand::legal::LegalField::KEYS`. */
-export const LEGAL_KEYS: readonly string[] = Object.freeze([
-  "legal_name",
-  "address",
-  "registered_address",
-  "privacy_contact",
-  "dpo_name",
-  "dpo_contact",
-  "supervisory_authority",
-  "accessibility_contact",
-  "accessibility_response_time",
-  "company_number",
-  "vat_number",
-  "transparency_register",
-]);
-
-/** Whether `s` may be a set value: 1 to 300 bytes, no control character, no angle bracket (I-68). `s` is trimmed. */
-export function plainLegalValue(s: string): boolean {
-  return s !== "" && new TextEncoder().encode(s).length <= MAX_LEGAL_BYTES && !/[\u0000-\u001f\u007f-\u009f<>]/.test(s);
-}
-
-/**
- * The request body of `tenant.set_legal_details`: every key, each value
- * trimmed, an empty string for an empty field. Null names the first key
- * whose value is not plain text.
- */
-export function legalDetailsBody(values: Readonly<Record<string, string>>): { body: Record<string, string> | null; bad: string | null } {
-  const body: Record<string, string> = {};
-  for (const k of LEGAL_KEYS) {
-    const v = (values[k] ?? "").trim();
-    if (v !== "" && !plainLegalValue(v)) {
-      return { body: null, bad: k };
-    }
-    body[k] = v;
-  }
-  return { body, bad: null };
-}
-
-/** Reads the set legal details, or an empty record when they cannot be read. */
-export function decodeLegalDetails(x: unknown): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (typeof x !== "object" || x === null || Array.isArray(x)) {
-    return out;
-  }
-  for (const k of LEGAL_KEYS) {
-    const v = (x as Record<string, unknown>)[k];
-    if (typeof v === "string") {
-      out[k] = v;
-    }
-  }
-  return out;
-}
+import { MAX_LEGAL_BYTES, LEGAL_KEYS, LEGAL_DETAILS_PATH, legalDetailsBody, decodeLegalDetails } from "./legaldetails.js";
+import { button } from "../../ui/button.js";
+import { formEl, onSubmit, textField } from "../../ui/form.js";
+import { card } from "../../ui/layout.js";
+export { MAX_LEGAL_BYTES, LEGAL_KEYS, LEGAL_DETAILS_PATH, plainLegalValue, legalDetailsBody, decodeLegalDetails } from "./legaldetails.js";
 
 /** The "Legal details" section of the branding page. */
 export function legalSection(env: PageEnv, t: I18n, f: Frame): HTMLElement {
   const fields = LEGAL_KEYS.map((k) => {
     const id = `legal-${k.replaceAll("_", "-")}`;
     const hintId = `${id}-hint`;
-    const field = textField(id, t.label(`admin.branding.legal.${k}`), {
+    const field = textField({ id, label: t.label(`admin.branding.legal.${k}`), autocomplete: "off", extra: {
       maxlength: String(MAX_LEGAL_BYTES),
       "aria-describedby": hintId,
-    });
+    } });
     field.root.append(h("span", { id: hintId, class: "fstp-hint" }, [t.label(`admin.branding.legal.${k}.hint`)]));
     return { key: k, field };
   });
@@ -97,10 +44,10 @@ export function legalSection(env: PageEnv, t: I18n, f: Frame): HTMLElement {
       // No values shown: the admin types them.
     }
   })();
-  const save = buttonEl("legal-save", "submit", t.label("admin.branding.legal.save"));
+  const save = button({ kind: "submit", id: "legal-save", label: t.label("admin.branding.legal.save"), variant: "primary" });
   save.className = "fstp-primary";
   const form = formEl("legal-form", [...fields.map((x) => x.field.root), save]);
-  onSubmit(f, form, save, async () => {
+  onSubmit(form, save, async () => {
     const values: Record<string, string> = {};
     for (const { key, field } of fields) {
       values[key] = field.control.value;
@@ -116,10 +63,10 @@ export function legalSection(env: PageEnv, t: I18n, f: Frame): HTMLElement {
       return;
     }
     f.status(t.label("admin.branding.legal.saved"));
-  });
-  return section("legal-details", t.label("admin.branding.legal.heading"), [
+  }, f.failed);
+  return card({ id: "legal-details", titleId: "legal-details-heading", title: t.label("admin.branding.legal.heading"), body: [
     h("p", {}, [t.label("admin.branding.legal.intro")]),
     h("p", {}, [t.label("admin.branding.legal.empty")]),
     form,
-  ]);
+  ] });
 }

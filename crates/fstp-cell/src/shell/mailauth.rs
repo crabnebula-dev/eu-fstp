@@ -86,6 +86,40 @@ pub fn dkim_ok(records: &[Vec<u8>]) -> bool {
     records.iter().any(|r| dkim_record(r))
 }
 
+/// Marker for an SPF candidate, including a mistyped version.
+pub(super) fn spf_candidate(record: &[u8]) -> bool {
+    record
+        .trim_ascii_start()
+        .get(..5)
+        .is_some_and(|v| v.eq_ignore_ascii_case(b"v=spf"))
+}
+
+/// Recognises a DMARC version tag even if misplaced or mistyped.
+pub(super) fn dmarc_candidate(record: &[u8]) -> bool {
+    has_version(record, b"DMARC")
+        || tags(record).iter().any(|(name, value)| {
+            name == "p" && matches!(value.as_str(), "none" | "quarantine" | "reject")
+        })
+}
+
+/// DKIM allows a public key without a version tag and a revoked empty key.
+pub(super) fn dkim_candidate(record: &[u8]) -> bool {
+    has_version(record, b"DKIM")
+        || tags(record)
+            .iter()
+            .any(|(name, _)| name == "p" || name == "k")
+}
+
+fn has_version(record: &[u8], prefix: &[u8]) -> bool {
+    tags(record).iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("v")
+            && value
+                .as_bytes()
+                .get(..prefix.len())
+                .is_some_and(|v| v.eq_ignore_ascii_case(prefix))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -5,6 +5,7 @@ import { APP, frame, instantTime, run, showFailure, t } from "../applicant/ui.js
 import { decodeOpenCalls } from "../applicant/wire.js";
 import { h } from "../core/dom.js";
 import { isSetupRefusal } from "../core/setup.js";
+import { resourceList } from "../ui/list.js";
 
 /** Mounts the open-call list. */
 export function mountCallList(): void {
@@ -20,19 +21,20 @@ export function mountCallList(): void {
       showFailure(f, r.failure);
       return;
     }
-    f.main.append(h("p", {}, [t("calls.list.intro")]));
-    if (r.value.length === 0) {
-      f.main.append(h("p", {}, [t("calls.list.empty")]), h("ul", { id: "calls-list", class: "fstp-list" }));
-      return;
-    }
-    const items = r.value.map((c) => {
-      const title = c.title === "" ? t("calls.untitled", { id: c.call }) : c.title;
-      const kids = [h("a", { href: APP.call(c.call) }, [title])];
-      if (c.deadline !== null && c.zone !== "") {
-        kids.push(h("p", { class: "fstp-meta" }, [instantTime(c.deadline, c.zone), " ", t("call.zone", { zone: c.zone })]));
-      }
-      return h("li", {}, kids);
-    });
-    f.main.append(h("ul", { id: "calls-list", class: "fstp-list" }, items));
+    if (r.value.length > 0) f.main.append(h("p", {}, [t("calls.list.intro")]));
+    // One row per call: its title as the link, its deadline under it.
+    f.main.append(
+      resourceList({
+        id: "calls-list",
+        label: t("calls.list.title"),
+        items: r.value,
+        item: (c) => ({
+          title: c.title === "" ? t("calls.untitled", { id: c.call }) : c.title,
+          href: APP.call(c.call),
+          meta: c.deadline !== null && c.zone !== "" ? [instantTime(c.deadline, c.zone), " ", t("call.zone", { zone: c.zone })] : [],
+        }),
+        empty: { icon: "megaphone", title: t("calls.list.empty_title"), text: t("calls.list.empty") },
+      }),
+    );
   });
 }

@@ -129,7 +129,7 @@ Written by lane L18 before its code. Daniel decided on 2026-11-21: "Build onboar
 5. Host: stop the vault, run `fstp-vault verify-first-admin <account> <file>` for each admin, start the vault. The checklist shows both account numbers.
 6. Web: one admin grants Financial and Legal signatory to the other (SoD-07 bars a grant to oneself).
 7. Web: save each onboarding step. Domains and email and Channels pass only once DNS and the relay are right.
-8. Web: complete onboarding, request activation, and the other admin approves it (SoD-18).
+8. Web: record onboarding completion. When the cell confirms it, one admin requests activation and a different admin approves it (SoD-18). The summary shows an active organisation with unrecorded completion as two separate facts.
 
 Step 3 is new: before lane L18 no host or web step added the second admin. Steps 5 and 7 need the operator's host work.
 

@@ -1,13 +1,12 @@
 // What the onboarding pages share: their paths, the step statuses and
 // the step navigation `#onboarding-steps`.
 
-import { type Child, h, safeUrl } from "../../core/dom.js";
+import { h, safeUrl } from "../../core/dom.js";
 import type { Label } from "../../core/i18n.js";
-import { call, report } from "../../creator/ops.js";
+import { call, report, type Outcome } from "../../creator/ops.js";
 import { labelOr, t } from "../i18n.js";
 import {
   ONBOARDING_STEPS,
-  openableSteps,
   progressOf,
   readStep,
   type AdminRow,
@@ -15,7 +14,9 @@ import {
   type StepStatus,
   type StepView,
 } from "../model.js";
-import { callout, linkButton, progressBar, stepper, type StepState, type StepperItem } from "../../ui/kit.js";
+import { progressBar } from "../../ui/kit.js";
+import { badge } from "../../ui/feedback.js";
+import { button } from "../../ui/button.js";
 import type { SectionWords } from "../../ui/section.js";
 
 /** The page paths of onboarding (e2e contract `APP`, interim beyond the step pages). */
@@ -57,42 +58,61 @@ export function link(path: string, text: Label, attrs: Readonly<Record<string, s
   return href === null ? h("span", attrs, [text]) : h("a", { ...attrs, href }, [text]);
 }
 
-/**
- * The pointer to the second admin's invitation on a step page, while the
- * organisation has fewer than two tenant admins (SoD-07). The summary
- * holds the invitation form whatever state the steps are in, while the
- * Administrators step opens only after every earlier step validates. So
- * every step page points there, except an open Administrators step,
- * which holds a form of its own. `admins` null (a read that failed)
- * shows nothing: the pointer is a help, and the summary still shows
- * the form.
- */
+/** Link to the invitation when the step already lists administrators and has no invitation form. */
 export function secondAdminHint(admins: readonly AdminRow[] | null, ownForm: boolean): HTMLElement | null {
   if (admins === null || admins.length >= 2 || ownForm) return null;
-  return callout(
-    "info",
-    [
-      h("p", { class: "ui-callout__title" }, [t.label("onboarding.second_admin.title")]),
-      h("p", {}, [t.label("onboarding.second_admin.text")]),
-      linkButton(PATHS.summary, t.label("onboarding.second_admin.go"), "secondary", { id: "onboarding-second-admin-go" }),
-    ],
-    { id: "onboarding-second-admin" },
-  );
+  return h("p", { id: "onboarding-second-admin" }, [
+    t.label("onboarding.second_admin.text"), " ",
+    link(PATHS.summary, t.label("onboarding.second_admin.go"), { id: "onboarding-second-admin-go" }),
+  ]);
 }
 
-/** Every step as the server answers it, or null when a read failed, shown in `alert`. */
-export async function loadSteps(alert: HTMLElement): Promise<Map<OnboardingStep, StepView> | null> {
+/** Announce a sent invitation to the page and its host shell. */
+export function showInvitation(status: HTMLElement, email: string): void {
+  status.textContent = t.label("onboarding.admin.invited", { email });
+  status.dispatchEvent(new CustomEvent("fstp-invitation-sent", { bubbles: true, detail: email }));
+}
+
+/** The only administrator on an admin-only page is the signed-in person. */
+export function adminLabel(account: string, admins: readonly AdminRow[], names: ReadonlyMap<string, string> = new Map()): Label {
+  const admin = admins.find((a) => a.account === account);
+  if (admin !== undefined && (admin.current || admins.length === 1)) return t.label("onboarding.admin.your_account");
+  // R-NF-04: a display name where the page read one, never the
+  // pseudonymous handle or the account number.
+  const name = names.get(account);
+  if (name !== undefined) return t.label("onboarding.person.name", { name });
+  if (admin !== undefined) return t.label("onboarding.admin.number", { n: String(admins.indexOf(admin) + 1) });
+  return t.label("onboarding.signatory.holder");
+}
+
+/** The identity check returned for an administrator. */
+export function verificationLabel(admin: AdminRow): Label {
+  return t.label(admin.verified ? "onboarding.admin.verified" : "onboarding.admin.unverified");
+}
+
+/** A decoded onboarding read or its original failure, ready to display in each consuming section. */
+export type Read<T> = { value: T } | { error: Exclude<Outcome, { kind: "done" }> };
+
+export async function readSteps(): Promise<Read<Map<OnboardingStep, StepView>>> {
   const outcomes = await Promise.all(
     ONBOARDING_STEPS.map((s) => call("tenant.get_step", [s], undefined, (v) => readStep(v)?.step === s)),
   );
   const out = new Map<OnboardingStep, StepView>();
   for (const o of outcomes) {
-    if (report(alert, o) || o.kind !== "done") return null;
+    if (o.kind !== "done") return { error: o };
     const v = readStep(o.body);
-    if (v === null) return null;
+    if (v === null) return { error: { kind: "failed", reason: "invalid_response" } };
     out.set(v.step, v);
   }
-  return out;
+  return { value: out };
+}
+
+/** Every step as the server answers it, or null with the reason in the alert. */
+export async function loadSteps(alert: HTMLElement): Promise<Map<OnboardingStep, StepView> | null> {
+  const result = await readSteps();
+  if ("value" in result) return result.value;
+  report(alert, result.error);
+  return null;
 }
 
 /** The status of each step, by name. */
@@ -102,63 +122,22 @@ export function statusesOf(steps: ReadonlyMap<OnboardingStep, StepView>): Record
   return out;
 }
 
-/** How a step's status shows in the stepper. */
-export function stepState(s: StepStatus | undefined): StepState {
-  switch (s) {
-    case "validated":
-    case "skipped":
-      return "done";
-    case "saved":
-      return "attention";
-    case "open":
-      return "todo";
-    case "locked":
-    case "unavailable":
-    case undefined:
-      return "locked";
-  }
-}
-
-/**
- * The step navigation, a stepper: one `li[data-step][data-status]` per
- * step, in the order of the spec table, then the summary. A step that
- * cannot be opened yet holds no link. Before the statuses are read
- * (`statuses` null) no step is a link and none has `data-status`.
- */
-export function stepNav(current: string, statuses: Readonly<Record<string, StepStatus>> | null): HTMLElement {
-  const open = new Set<string>(statuses === null ? [] : openableSteps(statuses));
-  const items = ONBOARDING_STEPS.map((s): StepperItem => {
-    const status = statuses === null ? undefined : statuses[s];
-    return {
-      key: s,
-      name: stepName(s),
-      status: statusText(status),
-      state: stepState(status),
-      href: open.has(s) ? PATHS.step(s) : null,
-      current: s === current,
-      attrs: status === undefined ? {} : { "data-status": status },
-    };
+/** Every step links to its form or the explanation of its prerequisite. */
+export function setupIndex(statuses: Readonly<Record<string, StepStatus>>): HTMLElement {
+  const rows = ONBOARDING_STEPS.map((step) => {
+    const status = statuses[step];
+    const done = status === "validated" || status === "skipped";
+    const tone = done ? "success" : status === "open" ? "info" : status === "saved" ? "warning" : "neutral";
+    const link = h("a", { href: PATHS.step(step) }, [
+      h("span", {}, [stepName(step)]), badge({ tone, text: statusText(status) }),
+    ]);
+    return h("li", { "data-step": step, "data-status": status ?? "unknown" }, [link]);
   });
-  // The summary is the last stop: a step-like row with its own mark and
-  // a line that says what happens there, so it never reads as loose text.
-  const summaryAttrs: Record<string, string> = { class: "ui-step__body", href: PATHS.summary };
-  if (current === "summary") summaryAttrs["aria-current"] = "page";
-  const href = safeUrl(PATHS.summary);
-  const body: Child[] = [
-    h("span", { class: ["ui-step__mark", "ui-step__mark--summary"].join(" "), "aria-hidden": "true" }, ["≡"]),
-    h("span", { class: "ui-step__text" }, [
-      h("span", { class: "ui-step__name" }, [t.label("onboarding.summary.title")]),
-      h("span", { class: "fstp-visually-hidden" }, [": "]),
-      h("span", { class: "ui-step__status" }, [t.label("onboarding.summary.step_hint")]),
-    ]),
-  ];
-  if (href === null) delete summaryAttrs["href"];
-  else summaryAttrs["href"] = href;
-  const liClass = ["ui-step", "ui-stepper__extra", ...(current === "summary" ? ["ui-step--current"] : [])].join(" ");
-  const summary = h("li", { class: liClass }, [
-    h(href === null ? "span" : "a", summaryAttrs, body),
+  return h("section", { class: ["setup-index", "portal-card"].join(" ") }, [
+    h("h2", { id: "setup-index-title" }, [t.label("onboarding.nav")]),
+    progressBox(statuses),
+    h("nav", { id: "onboarding-steps", "aria-labelledby": "setup-index-title" }, [h("ol", {}, rows)]),
   ]);
-  return stepper(items, { id: "onboarding-steps", label: t.label("onboarding.nav"), extra: [summary] });
 }
 
 /** The progress bar of onboarding, or a placeholder before the statuses are read. */
@@ -171,4 +150,27 @@ export function progressBox(statuses: Readonly<Record<string, StepStatus>> | nul
 /** The words of a part of a page that loads on its own (`ui/section.ts`). */
 export function sectionWords(): SectionWords {
   return { failed: t.label("onboarding.section.failed"), retry: t.label("onboarding.section.retry") };
+}
+
+/**
+ * A read that failed, as one calm line with Try again in place of the
+ * content. The page alert stays for refusals of what the person did, so a
+ * failed read never shows a red banner and a failed card at once. The
+ * H-07 limit on identity checks says when to try again.
+ */
+export function failedRead(container: HTMLElement, error: Outcome, retry: () => Promise<void>): void {
+  const line = h("p", { class: "read-failed__text" });
+  if (error.kind === "refused" && error.rule === "H-07") line.textContent = t.label("onboarding.read.limited");
+  else report(line, error);
+  const again = button({
+    kind: "action",
+    label: t.label("onboarding.section.retry"),
+    variant: "secondary",
+    data: { "data-retry": "true" },
+    onPress: retry,
+    onFailure: () => {
+      line.textContent = t.label("onboarding.section.failed");
+    },
+  });
+  container.replaceChildren(h("div", { class: "read-failed", role: "status", "data-load-failed": "true" }, [line, again]));
 }

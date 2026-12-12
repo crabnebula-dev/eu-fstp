@@ -11,8 +11,9 @@
 
 import { h, type Child } from "../../core/dom.js";
 import type { I18n, Label } from "../../core/i18n.js";
-import { act, anyObject, buttonEl, section } from "../../grant/kit.js";
+import { act, anyObject } from "../../grant/kit.js";
 import { readOp, type Frame, type PageEnv } from "../../reviewer/kit.js";
+import { emptyState } from "../../ui/feedback.js";
 import {
   HEADER,
   type LogoMode,
@@ -29,6 +30,8 @@ import {
   sniff,
   toBase64,
 } from "./logos.js";
+import { button } from "../../ui/button.js";
+import { card } from "../../ui/layout.js";
 
 const MODES: readonly LogoMode[] = ["light", "dark"];
 
@@ -46,7 +49,7 @@ interface Chosen {
 /** The logo in force, on the light and the dark header, with the cell's contrast advice for the slot's `mode`. */
 function current(t: I18n, logo: StoredLogo | null, mode: LogoMode): Child[] {
   if (logo === null) {
-    return [h("p", { class: "logo-none" }, [t.label("admin.branding.logos.none")])];
+    return [emptyState({ title: t.label("admin.branding.logos.none_title"), text: t.label("admin.branding.logos.none"), attrs: { "data-logo-none": "" } })];
   }
   const out: Child[] = [
     h(
@@ -155,7 +158,7 @@ function slot(
   const id = `logo-${programme ?? "tenant"}-${mode}`;
   const input = h("input", { type: "file", id, accept: "image/png,image/webp" });
   const preview = h("div", { class: "logo-chosen", "aria-live": "polite" });
-  const save = buttonEl(`${id}-save`, "button", t.label("admin.branding.logos.save"));
+  const save = button({ kind: "plain", id: `${id}-save`, label: t.label("admin.branding.logos.save"), variant: "secondary" });
   save.className = "fstp-primary";
   save.disabled = true;
   let chosen: Chosen | null = null;
@@ -222,7 +225,7 @@ function slot(
     save,
   ];
   if (logo !== null) {
-    const remove = buttonEl(`${id}-remove`, "button", t.label("admin.branding.logos.remove"));
+    const remove = button({ kind: "plain", id: `${id}-remove`, label: t.label("admin.branding.logos.remove"), variant: "secondary" });
     remove.addEventListener("click", () => {
       remove.disabled = true;
       void send(null, t.label("admin.branding.logos.removed")).finally(() => {
@@ -295,5 +298,5 @@ export function logosSection(env: PageEnv, t: I18n, f: Frame, programme: string 
     holder.replaceChildren(...body(env, t, f, v, refresh, programme === null));
   };
   refresh().catch(unavailable);
-  return section("branding-logos", t.label("admin.branding.logos.heading"), [holder]);
+  return card({ id: "branding-logos", titleId: "branding-logos-heading", title: t.label("admin.branding.logos.heading"), body: [holder] });
 }

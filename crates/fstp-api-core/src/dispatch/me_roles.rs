@@ -17,12 +17,14 @@
 //! - the programmes of the caller's programme manager bindings that hold
 //!   a creator draft, so the home page links the creator and people pages
 //!   only where they can load (both read the draft);
+//! - the saved name of each programme named there, so a page shows a
+//!   programme by its name and never by its number (R-NF-04);
 //! - whether the caller is a tenant admin of the attested admin set;
 //! - the tenant-wide signatory roles the caller holds, Financial first
 //!   (NOTE 5; design section 15.0, "Roles lane questions", 2026-11-06).
 //!
-//! The reply names the caller's own bindings only. It holds no name, no
-//! email, no identity attribute and nothing about any other account
+//! The reply names the caller's own bindings only. It holds no person's
+//! name, no email, no identity attribute and nothing about any other account
 //! (I-86, I-17). The registry gives it no tool, so it is web only.
 
 use std::collections::BTreeSet;
@@ -57,6 +59,15 @@ pub struct CallItem {
     pub title: Option<String>,
 }
 
+/// The saved name of one programme of the reply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgrammeItem {
+    /// The programme.
+    pub programme: ProgrammeId,
+    /// Its saved name (creator step 2).
+    pub name: String,
+}
+
 /// One open cut-off round of a call where the caller sits on the committee.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoundItem {
@@ -82,6 +93,9 @@ pub struct MyRoles {
     /// the tenant that holds one: SA-12 (Daniel, 2026-11-15 night) lets the
     /// admin take every set-up act, so the home page links each.
     pub drafts: Vec<ProgrammeId>,
+    /// The saved name of each programme `roles` or `drafts` names, by
+    /// programme. A programme with no saved name is left out.
+    pub programmes: Vec<ProgrammeItem>,
     /// The tenant-wide signatory roles the caller holds, Financial first
     /// (NOTE 5). They bind no programme, so `roles` never names them.
     pub signatories: Vec<Role>,
@@ -133,6 +147,14 @@ impl ToJson for MyRoles {
             "drafts",
             Value::Array(self.drafts.iter().map(|p| dec(p.raw())).collect()),
         );
+        let mut programmes = Array::new();
+        for p in &self.programmes {
+            let mut po = Object::new();
+            let _ = po.insert("programme", dec(p.programme.raw()));
+            let _ = po.insert("name", Value::from(p.name.as_str()));
+            programmes.push(Value::Object(po));
+        }
+        let _ = o.insert("programmes", Value::Array(programmes));
         let _ = o.insert(
             "signatories",
             Value::Array(
@@ -248,6 +270,20 @@ pub(super) async fn read<P: Seams>(call: &Call<'_, P>, account: AccountId) -> My
         );
     }
     let drafts: Vec<ProgrammeId> = drafts.into_iter().collect();
+    let named: BTreeSet<ProgrammeId> = roles
+        .iter()
+        .map(|r| r.programme)
+        .chain(drafts.iter().copied())
+        .collect();
+    let programmes: Vec<ProgrammeItem> = named
+        .into_iter()
+        .filter_map(|p| {
+            state
+                .creator
+                .programme_name(p)
+                .map(|name| ProgrammeItem { programme: p, name })
+        })
+        .collect();
     // NOTE 5: the signatory roles live in the tenant fold, not the
     // roster. Before the ledger holds the tenant part, nobody holds one.
     let signatories: Vec<Role> = match state.tenant.state() {
@@ -264,6 +300,7 @@ pub(super) async fn read<P: Seams>(call: &Call<'_, P>, account: AccountId) -> My
         calls,
         rounds,
         drafts,
+        programmes,
         signatories,
     }
 }

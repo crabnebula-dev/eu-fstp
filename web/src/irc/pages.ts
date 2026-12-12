@@ -13,45 +13,23 @@
 // - I-17: no identity attribute of the applicant reaches these pages.
 
 import { h, type Child } from "../core/dom.js";
-import type { I18n, Label } from "../core/i18n.js";
-import {
-  FormErrors,
-  buttonEl,
-  declarationBody,
-  declarationForm,
-  declarationViewSection,
-  flaggedPassages,
-  formEl,
-  frame,
-  guarded,
-  idRoute,
-  isAssignmentSummary,
-  isDeclarationView,
-  laterDeclarationSection,
-  list,
-  ownAssignment,
-  pageI18n,
-  paragraphs,
-  proposalName,
-  radio,
-  readOp,
-  textArea,
-  whileBusy,
-  writeOp,
-  type AssignmentSummary,
-  type Frame,
-  type JudgingPage,
-  type PageEnv,
-} from "../reviewer/kit.js";
+import type { I18n } from "../core/i18n.js";
+import { declarationBody, declarationForm, declarationViewSection, flaggedPassages, frame, guarded, idRoute, isAssignmentSummary, isDeclarationView, laterDeclarationSection, list, ownAssignment, pageI18n, paragraphs, proposalName, readOp, writeOp, type AssignmentSummary, type Frame, type JudgingPage, type PageEnv, type Problem } from "../reviewer/kit.js";
 import { readVerdict } from "./forms.js";
 import { IRC_LABELS } from "./messages.en.js";
 import { isIrcCase, type IrcCase } from "./models.js";
+import { type BadgeProps, emptyState } from "../ui/feedback.js";
+import { resourceList } from "../ui/list.js";
+import { formErrors, formEl, choice, textArea, onSubmit } from "../ui/form.js";
+import { button } from "../ui/button.js";
+import { section } from "../ui/layout.js";
 
-function statusOf(t: I18n, s: AssignmentSummary): Label {
+/** The state of a case as a word badge. */
+function statusOf(t: I18n, s: AssignmentSummary): BadgeProps {
   if (s.awaiting_declaration) {
-    return t.label("irc.list.awaiting");
+    return { tone: "warning", text: t.label("irc.list.awaiting") };
   }
-  return s.active ? t.label("irc.list.active") : t.label("irc.list.inactive");
+  return s.active ? { tone: "success", text: t.label("irc.list.active") } : { tone: "neutral", text: t.label("irc.list.inactive") };
 }
 
 async function mountMyCases(env: PageEnv): Promise<void> {
@@ -66,50 +44,42 @@ async function mountMyCases(env: PageEnv): Promise<void> {
     }
     const rows = mine.data.filter((s) => s.kind === "irc");
     if (rows.length === 0) {
-      f.show([h("p", {}, [t.label("irc.list.none")])]);
+      f.show([emptyState({ icon: "scale", title: t.label("irc.list.none_title"), text: t.label("irc.list.none") })]);
       return;
     }
+    // One row per case: the proposal's name links to the case, with its state as a word badge.
     f.show([
-      h("table", { id: "irc-cases-table" }, [
-        h("caption", {}, [t.label("irc.list.caption")]),
-        h("thead", {}, [
-          h(
-            "tr",
-            {},
-            ["irc.list.col_proposal", "irc.list.col_status", "irc.list.col_case"].map((id) =>
-              h("th", { scope: "col" }, [t.label(id)]),
-            ),
-          ),
-        ]),
-        h(
-          "tbody",
-          {},
-          rows.map((s) =>
-            h("tr", { "data-assignment": s.assignment }, [
-              h("th", { scope: "row" }, [proposalName(t, s.proposal)]),
-              h("td", {}, [statusOf(t, s)]),
-              h("td", {}, [
-                h("a", { href: `/app/irc-assignments/${s.assignment}` }, [t.label("irc.list.open", { id: s.proposal })]),
-              ]),
-            ]),
-          ),
-        ),
-      ]),
+      h("p", { class: "muted" }, [t.label("irc.list.caption")]),
+      resourceList<AssignmentSummary>({
+        id: "irc-cases-list",
+        label: t.label("irc.list.caption"),
+        items: rows,
+        item: (s) => ({
+          title: proposalName(t, s.proposal),
+          href: `/app/irc-assignments/${s.assignment}`,
+          badge: statusOf(t, s),
+          data: { "data-assignment": s.assignment },
+        }),
+        empty: { icon: "scale", title: t.label("irc.list.none_title"), text: t.label("irc.list.none") },
+      }),
     ]);
   });
 }
 
 function caseSection(t: I18n, c: IrcCase): HTMLElement {
-  return h("section", { id: "irc-case", "aria-labelledby": "irc-case-heading" }, [
-    h("h2", { id: "irc-case-heading" }, [t.label("irc.case.heading")]),
-    h("p", { id: "irc-outcome", "data-outcome": c.outcome }, [t.label(`irc.case.outcome.${c.outcome}`)]),
-    ...flaggedPassages(t, [
-      { part: "title", text: c.title, flags: c.title_flags },
-      { part: "text", text: c.text, flags: c.text_flags },
-    ]),
-    h("h3", {}, [c.title]),
-    ...paragraphs(c.text),
-  ]);
+  return section({
+    id: "irc-case",
+    title: t.label("irc.case.heading"),
+    body: [
+      h("p", { id: "irc-outcome", "data-outcome": c.outcome }, [t.label(`irc.case.outcome.${c.outcome}`)]),
+      ...flaggedPassages(t, [
+        { part: "title", text: c.title, flags: c.title_flags },
+        { part: "text", text: c.text, flags: c.text_flags },
+      ]),
+      h("h3", {}, [c.title]),
+      ...paragraphs(c.text),
+    ],
+  });
 }
 
 function verdictForm(
@@ -119,46 +89,41 @@ function verdictForm(
   assignment: string,
   rerender: () => Promise<void>,
 ): HTMLFormElement {
-  const validate = radio("verdict-validate", "verdict", "validate", t.label("irc.verdict.validate"));
-  const concern = radio("verdict-concern", "verdict", "concern", t.label("irc.verdict.concern"));
-  const text = textArea("concern-text", t.label("irc.verdict.concern_text"));
+  const validate = choice({ type: "radio", id: "verdict-validate", name: "verdict", value: "validate", label: t.label("irc.verdict.validate") });
+  const concern = choice({ type: "radio", id: "verdict-concern", name: "verdict", value: "concern", label: t.label("irc.verdict.concern") });
+  const text = textArea({ id: "concern-text", label: t.label("irc.verdict.concern_text"), rows: 4 });
   const legend = h("legend", {}, [t.label("irc.verdict.legend")]);
-  const submit = buttonEl("verdict-submit", "submit", t.label("irc.verdict.submit"));
+  const submit = button({ kind: "submit", id: "verdict-submit", label: t.label("irc.verdict.submit"), variant: "primary" });
   const form = formEl("verdict-form", [h("fieldset", {}, [legend, validate.root, concern.root]), text.root, submit]);
-  const errors = new FormErrors(form, "verdict-errors", t);
-  form.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    void guarded(f, () =>
-      whileBusy(submit, async () => {
-        const read = readVerdict({
-          verdict: validate.control.checked ? "validate" : concern.control.checked ? "concern" : null,
-          concern: text.control.value,
-        });
-        if (!read.ok) {
-          errors.show(
-            read.errors.map((e) =>
-              e.field === "concern"
-                ? { control: text.control, message: t.label("irc.verdict.err_concern") }
-                : { control: validate.control, message: t.label("irc.verdict.err_verdict"), after: legend },
-            ),
-          );
-          return;
-        }
-        errors.clear();
-        f.clearAlert();
-        const v = read.value;
-        const body =
-          v.verdict === "validate" ? { verdict: { type: "Validate" } } : { verdict: { type: "Concern", concern: v.concern } };
-        const answer = await writeOp(env, "irc.review", { irc_assignment: assignment }, body);
-        if (!answer.ok) {
-          f.problem(answer.problem);
-          return;
-        }
-        f.status(v.verdict === "validate" ? t.label("irc.verdict.validated") : t.label("irc.verdict.raised"));
-        await rerender();
-      }),
-    );
-  });
+  const errors = formErrors(form, "verdict-errors", t.label("kit.errors_title"));
+  onSubmit(form, submit, async () => {
+    const read = readVerdict({
+      verdict: validate.control.checked ? "validate" : concern.control.checked ? "concern" : null,
+      concern: text.control.value,
+    });
+    if (!read.ok) {
+      errors.show(
+        read.errors.map((e) =>
+          e.field === "concern"
+            ? { control: text.control, message: t.label("irc.verdict.err_concern") }
+            : { control: validate.control, message: t.label("irc.verdict.err_verdict"), after: legend },
+        ),
+      );
+      return;
+    }
+    errors.clear();
+    f.clearAlert();
+    const v = read.value;
+    const body =
+      v.verdict === "validate" ? { verdict: { type: "Validate" } } : { verdict: { type: "Concern", concern: v.concern } };
+    const answer = await writeOp(env, "irc.review", { irc_assignment: assignment }, body);
+    if (!answer.ok) {
+      f.problem(answer.problem);
+      return;
+    }
+    f.status(v.verdict === "validate" ? t.label("irc.verdict.validated") : t.label("irc.verdict.raised"));
+    await rerender();
+  }, f.failed);
   return form;
 }
 
@@ -179,6 +144,15 @@ function declareLater(env: PageEnv, t: I18n, f: Frame, s: AssignmentSummary): HT
 }
 
 /**
+ * Whether a refused case read means the case is closed. The read admits
+ * the member of an active IRC assignment, so its R-AC-01 says the
+ * proposal is no longer in IRC review (`READ_RULES` in `fstp-access`).
+ */
+function caseClosed(p: Problem): boolean {
+  return p.kind === "refused" && p.rule === "R-AC-01";
+}
+
+/**
  * Reads the case and shows it on an active IRC assignment, with the
  * verdict form while the proposal is in IRC review. The form to declare
  * a conflict found while reading stays with the case.
@@ -187,7 +161,15 @@ async function showCase(env: PageEnv, t: I18n, f: Frame, s: AssignmentSummary, a
   const later = declareLater(env, t, f, s);
   const read = await readOp(env, "irc.case", { irc_assignment: s.assignment }, isIrcCase);
   if (!read.ok) {
-    if (after === null) {
+    if (after === null && caseClosed(read.problem)) {
+      // The case opens only while the proposal is in IRC review. Once it
+      // left, nothing on this page can be done, so the page says so in
+      // words and offers no form.
+      f.show([
+        h("p", { id: "irc-closed" }, [t.label("irc.case.closed")]),
+        h("p", {}, [h("a", { href: "/app/me/irc-cases" }, [t.label("irc.case.back")])]),
+      ]);
+    } else if (after === null) {
       f.problem(read.problem);
       f.show([later]);
     } else {

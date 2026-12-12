@@ -2202,3 +2202,134 @@ fn save_fields_clear_codec_keeps_old_encodings() {
         assert!(crate::decode_command(bad.as_bytes()).is_err(), "{bad}");
     }
 }
+
+/// The programme name as a manual save with digest tag `tag`.
+fn name_edit(json: &str, tag: u8) -> crate::model::FieldEdit {
+    let field = fstp_programme::FieldId::ProgrammeName;
+    crate::model::FieldEdit {
+        field,
+        value: fstp_programme::decode_field_value(field, json.as_bytes()).unwrap(),
+        digest: crate::model::ValueDigest::new(ContentDigest::from_bytes([tag; 32])),
+        provenance: crate::model::Provenance::Manual,
+    }
+}
+
+/// Saves `e` on the draft of `P` and holds it, as the shell does.
+fn save_name(w: &mut World, e: &crate::model::FieldEdit) {
+    let save = CreatorCommand::SaveFields {
+        programme: P,
+        base: w.head(),
+        fields: vec![e.clone()],
+        clear: Vec::new(),
+    };
+    w.run(&save, M1, &passing()).unwrap();
+    assert!(w.creator.hold_saved(P, std::slice::from_ref(e)));
+}
+
+/// R-NF-04: a page shows a programme by its saved name, read from the
+/// draft once, trimmed.
+#[test]
+fn r_nf_04_programme_name_reads_the_saved_name() {
+    let mut w = opened();
+    save_name(&mut w, &name_edit("\"  Synthetic Open Calls \"", 31));
+    assert_eq!(
+        w.creator.programme_name(P).as_deref(),
+        Some("Synthetic Open Calls")
+    );
+    save_name(&mut w, &name_edit("\"Synthetic Calls, renamed\"", 32));
+    assert_eq!(
+        w.creator.programme_name(P).as_deref(),
+        Some("Synthetic Calls, renamed"),
+        "the latest save wins"
+    );
+}
+
+/// R-NF-04: no draft, no saved name, or a blank one reads as no name, so
+/// the page uses its own words and never a made-up name.
+#[test]
+fn r_nf_04_programme_name_is_none_without_a_saved_name() {
+    let w = opened();
+    assert_eq!(
+        w.creator.programme_name(P),
+        None,
+        "a draft with no name saved"
+    );
+    assert_eq!(
+        w.creator.programme_name(ProgrammeId::from_raw(987_654)),
+        None,
+        "a programme with no draft"
+    );
+    let mut blank = opened();
+    save_name(&mut blank, &name_edit("\"   \"", 33));
+    assert_eq!(blank.creator.programme_name(P), None, "a blank name");
+}
+
+/// R-NF-04: a name saved but not held under its latest digest is not
+/// shown: the page never shows a value the shell has not confirmed.
+#[test]
+fn r_nf_04_programme_name_refuses_a_value_not_held() {
+    let mut w = opened();
+    let e = name_edit("\"Synthetic Open Calls\"", 34);
+    let save = CreatorCommand::SaveFields {
+        programme: P,
+        base: w.head(),
+        fields: vec![e],
+        clear: Vec::new(),
+    };
+    w.run(&save, M1, &passing()).unwrap();
+    assert_eq!(w.creator.programme_name(P), None, "saved, not held");
+}
+
+/// R-NF-04: a draft started from a template shows the template name once
+/// the programme manager accepts it, as the set-up pages do, until a save
+/// replaces it.
+#[test]
+fn r_nf_04_programme_name_reads_the_template_name() {
+    let mut w = opened();
+    let revision = w.head();
+    w.entry(
+        vec![CreatorRecord::StartApplied {
+            programme: P,
+            revision,
+            start: StartingPoint::Template {
+                template: TemplateId::from_raw(fstp_programme::SUPERSAFE_TEMPLATE.raw()),
+                version: 1,
+            },
+            by: M1,
+        }],
+        Vec::new(),
+    );
+    assert_eq!(
+        w.creator.programme_name(P),
+        None,
+        "a template name not yet accepted"
+    );
+    let revision = w.head();
+    w.entry(
+        vec![CreatorRecord::NarrativeAccepted {
+            programme: P,
+            revision,
+            field: fstp_programme::FieldId::ProgrammeName,
+            by: M1,
+        }],
+        Vec::new(),
+    );
+    let template = fstp_programme::shipped_templates()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == fstp_programme::SUPERSAFE_TEMPLATE && t.version.get() == 1)
+        .unwrap();
+    let fstp_programme::Field::Set(fstp_programme::FieldValue::ProgrammeName(
+        fstp_programme::Narrative::Inline(want),
+    )) = template.spec.get(fstp_programme::FieldId::ProgrammeName)
+    else {
+        panic!("the template names its programme");
+    };
+    assert_eq!(w.creator.programme_name(P).as_deref(), Some(want.trim()));
+    save_name(&mut w, &name_edit("\"Synthetic Calls\"", 35));
+    assert_eq!(
+        w.creator.programme_name(P).as_deref(),
+        Some("Synthetic Calls"),
+        "a save wins"
+    );
+}

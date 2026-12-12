@@ -22,7 +22,7 @@ const MESSAGES = {
   'error.link': 'This link is incomplete or has expired. Ask the application for a new link.',
   'error.kind': 'This page cannot take this kind of entry yet. Ask the application team for help.',
   'error.refused':
-    'The vault did not accept this entry. The link may have expired or been used. Ask the application for a new link.',
+    "You cannot perform this action with your current access.",
   'error.unavailable': 'The vault could not save this now. Try again later.',
   'error.unsupported': 'This browser cannot open this page. Try another browser.',
 

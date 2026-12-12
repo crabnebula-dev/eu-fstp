@@ -256,7 +256,7 @@ impl BankStatus {
 
     /// One plain sentence for the demo page, under 40 words.
     pub(crate) fn sentence(&self, now: i64) -> String {
-        let entered = rfc3339(self.entered);
+        let entered = crate::demo::relative(self.entered, now);
         let state = if self.disputed {
             "are disputed"
         } else if self.verified {
@@ -264,17 +264,19 @@ impl BankStatus {
         } else {
             "are not verified yet"
         };
+        // The hold keeps a release back (I-33), in words on the page.
         let hold = match (self.hold_days, self.hold_ends) {
-            (Some(d), Some(e)) if e <= now => {
-                format!("The P-36 hold of {d} days ended at {}.", rfc3339(e))
-            }
-            (Some(d), Some(e)) => format!(
-                "The P-36 hold of {d} days ends at {}, so a release before then is refused (I-33).",
-                rfc3339(e)
+            (Some(d), Some(e)) if e <= now => format!(
+                "The payment hold of {d} days ended {}.",
+                crate::demo::relative(e, now)
             ),
-            _ => "The P-36 hold cannot be read, so every release is refused (I-33).".to_owned(),
+            (Some(d), Some(e)) => format!(
+                "The payment hold of {d} days ends {}, so a release before then is refused.",
+                crate::demo::relative(e, now)
+            ),
+            _ => "The payment hold cannot be read, so every release is refused.".to_owned(),
         };
-        format!("Bank details of the grant: entered by the lead at {entered} and {state}. {hold}")
+        format!("Bank details of the grant: entered by the lead {entered}, and {state}. {hold}")
     }
 }
 

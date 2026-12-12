@@ -16,7 +16,7 @@
 
 import { expect, test } from '@playwright/test';
 import { REVIEW_PAGES, REVIEW_UI } from '../contract';
-import { open, serve, writesOf, type FakeOp } from './fake_api';
+import { Refused, open, serve, writesOf, type FakeOp } from './fake_api';
 
 const RANKING_OPS: readonly FakeOp[] = [
   { name: 'committee.ranking', method: 'GET', path: '/calls/{call}/ranking' },
@@ -197,6 +197,59 @@ test.describe('W4c Judging page behaviour', () => {
     });
     await expect(page.locator(REVIEW_UI.irc.case)).toHaveCount(0);
     await expect(page.locator(REVIEW_UI.irc.submit)).toHaveCount(0);
+  });
+
+  /**
+   * R-AC-01, R-IR-03: the case opens only while the proposal is in IRC
+   * review. On an active assignment whose proposal moved on, the page
+   * says in words that the case is closed. It shows no refusal banner
+   * and offers no form, since nothing on the page can succeed.
+   */
+  test('r_ac_01_a_closed_irc_case_says_so_and_offers_no_form', async ({ page }) => {
+    const seen = await serve(
+      page,
+      [
+        { name: 'me.irc_cases', method: 'GET', path: '/me/irc-cases' },
+        { name: 'irc.case', method: 'GET', path: '/irc-assignments/{irc_assignment}/case' },
+        { name: 'irc.declare', method: 'POST', path: '/irc-assignments/{irc_assignment}/declaration' },
+      ],
+      {
+        'GET /api/v1/me/irc-cases': [
+          { assignment: '31', proposal: '11', call: '5', kind: 'irc', awaiting_declaration: false, active: true, stage2: false },
+        ],
+        'GET /api/v1/irc-assignments/31/case': new Refused(403, 'refused', 'R-AC-01'),
+      },
+    );
+    await open(page, REVIEW_PAGES.ircCase('31'));
+    await expect(page.locator('#irc-closed')).toHaveText(/This independent review is closed\./);
+    await expect(page.locator('main a[href="/app/me/irc-cases"]')).toBeVisible();
+    await expect(page.getByText('The requirements for this action have not been met.')).toHaveCount(0);
+    await expect(page.locator(REVIEW_UI.declaration.yes)).toHaveCount(0);
+    await expect(page.locator(REVIEW_UI.declaration.submit)).toHaveCount(0);
+    await expect(page.locator(REVIEW_UI.irc.submit)).toHaveCount(0);
+    expect(writesOf(seen)).toEqual([]);
+  });
+
+  /** R-AC-01: any other refusal of the case read still shows the refusal and keeps the conflict form. */
+  test('r_ac_01_an_irc_case_refused_for_another_rule_shows_the_refusal', async ({ page }) => {
+    await serve(
+      page,
+      [
+        { name: 'me.irc_cases', method: 'GET', path: '/me/irc-cases' },
+        { name: 'irc.case', method: 'GET', path: '/irc-assignments/{irc_assignment}/case' },
+        { name: 'irc.declare', method: 'POST', path: '/irc-assignments/{irc_assignment}/declaration' },
+      ],
+      {
+        'GET /api/v1/me/irc-cases': [
+          { assignment: '31', proposal: '11', call: '5', kind: 'irc', awaiting_declaration: false, active: true, stage2: false },
+        ],
+        'GET /api/v1/irc-assignments/31/case': new Refused(403, 'refused', 'P-75'),
+      },
+    );
+    await open(page, REVIEW_PAGES.ircCase('31'));
+    await expect(page.locator('#irc-closed')).toHaveCount(0);
+    await expect(page.getByText('The requirements for this action have not been met.')).toBeVisible();
+    await expect(page.locator(REVIEW_UI.declaration.yes)).toHaveCount(1);
   });
 
   /**

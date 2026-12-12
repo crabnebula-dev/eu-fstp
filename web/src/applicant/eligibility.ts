@@ -11,24 +11,11 @@ import { call } from "./client.js";
 import { countryChoices } from "./countries.js";
 import { loadProposal } from "./load.js";
 import { draftEditable, leadActionsOffered } from "./rules.js";
-import {
-  APP,
-  type Frame,
-  button,
-  clearAlert,
-  fieldError,
-  frame,
-  locale,
-  run,
-  setStatus,
-  showFailure,
-  statusRegion,
-  t,
-  textArea,
-  proposalHeading,
-  proposalSteps,
-} from "./ui.js";
+import { APP, type Frame, frame, locale, run, showFailure, t, proposalHeading, proposalSteps } from "./ui.js";
 import { decodeAccepted } from "./wire.js";
+import { button } from "../ui/button.js";
+import { showFieldError, textArea } from "../ui/form.js";
+import { setStatus, statusRegion } from "../ui/feedback.js";
 
 function countryForm(f: Frame, id: string, status: HTMLElement): HTMLElement {
   const options = [
@@ -40,21 +27,21 @@ function countryForm(f: Frame, id: string, status: HTMLElement): HTMLElement {
     throw new TypeError("the document did not create a select");
   }
   const error = h("p", { id: "elig-country-error", class: "fstp-error", hidden: true });
-  const save = button("elig-country-save", t("elig.country_save"), "submit");
+  const save = button({ kind: "submit", id: "elig-country-save", label: t("elig.country_save"), variant: "primary" });
   const form = h("form", { novalidate: true, "aria-label": t("elig.country") }, [
     h("div", { class: "fstp-field" }, [h("label", { for: "elig-country" }, [t("elig.country")]), error, select]),
     h("p", {}, [save]),
   ]);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    clearAlert(f);
+    f.alerts.clear();
     const country = select.value;
     if (country === "") {
-      fieldError(select, error, t("elig.country_required"));
+      showFieldError(select, error, t("elig.country_required"));
       select.focus();
       return;
     }
-    fieldError(select, error, null);
+    showFieldError(select, error, null);
     save.disabled = true;
     setStatus(status, "saving", "");
     run(f, async () => {
@@ -72,19 +59,19 @@ function countryForm(f: Frame, id: string, status: HTMLElement): HTMLElement {
 }
 
 function affiliationsForm(f: Frame, id: string, status: HTMLElement): HTMLElement {
-  const text = textArea("elig-affiliations", t("elig.affiliations"), { hint: t("elig.affiliations_hint"), rows: 5 });
-  const save = button("elig-affiliations-save", t("elig.affiliations_save"), "submit");
+  const text = textArea({ id: "elig-affiliations", label: t("elig.affiliations"), hint: t("elig.affiliations_hint"), rows: 5 });
+  const save = button({ kind: "submit", id: "elig-affiliations-save", label: t("elig.affiliations_save"), variant: "secondary" });
   const form = h("form", { novalidate: true, "aria-label": t("elig.affiliations") }, [text.root, h("p", {}, [save])]);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    clearAlert(f);
+    f.alerts.clear();
     const affiliations = text.control.value;
     if (affiliations.trim() === "") {
-      fieldError(text.control, text.error, t("elig.affiliations_required"));
+      showFieldError(text.control, text.error, t("elig.affiliations_required"));
       text.control.focus();
       return;
     }
-    fieldError(text.control, text.error, null);
+    showFieldError(text.control, text.error, null);
     save.disabled = true;
     setStatus(status, "saving", "");
     run(f, async () => {
@@ -119,7 +106,7 @@ export function mountEligibility(id: string): void {
       return;
     }
     proposalHeading(f, p.state);
-    const status = statusRegion("elig-status");
+    const status = statusRegion({ id: "elig-status" });
     f.main.append(
       proposalSteps(id, "eligibility"),
       h("h2", { id: "elig-heading" }, [t("steps.eligibility")]),

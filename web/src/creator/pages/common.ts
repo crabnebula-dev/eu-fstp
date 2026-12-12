@@ -5,14 +5,15 @@
 // 11 steps grouped under the five studios of `SPEC/12-journey-ui.md`
 // section 8.2, each with the state the creator's report gives it.
 
-import { h, safeUrl } from "../../core/dom.js";
+import { h, safeUrl, type Child } from "../../core/dom.js";
+import { ruleHelp } from "../../ui/help.js";
 import type { Label } from "../../core/i18n.js";
 import { fieldLabel } from "../editor.js";
+import { warn } from "../frame.js";
 import { labelOr, t } from "../i18n.js";
-import { readDraft, readReport, type CreatorStep, type Draft, type Report } from "../model.js";
+import { readDraft, readReport, type CreatorStep, type Draft, type Report, type ReportResult } from "../model.js";
 import { call, report } from "../ops.js";
-import { stepStates, type StepId } from "../../studio/model.js";
-import { studioNav } from "../../studio/view.js";
+import { STUDIO_PATHS } from "../../studio/view.js";
 
 /** The page paths of the creator (e2e contract `APP`, interim). */
 export const PATHS = {
@@ -39,12 +40,18 @@ export function link(path: string, text: Label, attrs: Readonly<Record<string, s
 }
 
 /**
- * The step navigation `#creator-steps` for `report`: one
- * `li[data-step]` per step, the current one marked for assistive
- * technology. A step opens only once every step before it validated.
+ * The way back from a step page to the overview, `#creator-overview-link`.
+ * The step list lives on the overview only, never on top of a step.
  */
-export function stepNav(p: string, current: StepId, r: Report | null): HTMLElement {
-  return studioNav(p, stepStates(r), current);
+export function overviewLink(p: string): HTMLElement {
+  return link(STUDIO_PATHS.overview(p), t.label("studio.all_steps"), { id: "creator-overview-link", class: "studio-back" });
+}
+
+/** The `onFailure` of a kit action button: an action that threw says in `alert` that it was not sent. */
+export function failed(alert: HTMLElement): (e: unknown) => void {
+  return () => {
+    warn(alert, t.label("outcome.request"));
+  };
 }
 
 /** Reads the draft of `p`, or shows why not in `alert`. */
@@ -77,6 +84,11 @@ export function checkText(check: string, values: readonly string[], field: strin
   const name = labelOr(`creator.check.${check}`, () => t.label("creator.check.unnamed", { check }));
   const about = field === null ? name : t.label("creator.check.field", { check: name, field: fieldLabel(field) });
   return values.length === 0 ? about : t.label("creator.check.values", { check: about, values: values.join(", ") });
+}
+
+/** The validation summary and its optional decision reference. */
+export function checkSummary(r: ReportResult): Child[] {
+  return [checkText(r.check, r.values, r.field), ...ruleHelp(r.rule)];
 }
 
 /**

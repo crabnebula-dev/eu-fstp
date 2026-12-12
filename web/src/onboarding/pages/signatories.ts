@@ -21,9 +21,13 @@
 
 import { h } from "../../core/dom.js";
 import type { Label } from "../../core/i18n.js";
-import { busy, hush, warn } from "../../creator/frame.js";
-import { buttonClass } from "../../ui/kit.js";
+import { hush, warn } from "../../creator/frame.js";
+import { button } from "../../ui/button.js";
+import { choice, selectField, textField } from "../../ui/form.js";
+import { section } from "../../ui/layout.js";
 import { anyObject, call, report, type Outcome } from "../../creator/ops.js";
+import { adminLabel } from "./common.js";
+import { personName, type Names } from "./people.js";
 import { t } from "../i18n.js";
 import {
   SIGNATORY_ROLES,
@@ -57,14 +61,6 @@ export function roleName(r: SignatoryRole): Label {
   return t.label(`onboarding.signatory.role.${r}`);
 }
 
-/** The handle of `account` among `admins`, else its account number. */
-function who(account: string, admins: readonly AdminRow[]): Label {
-  const a = admins.find((x) => x.account === account);
-  return a === undefined
-    ? t.label("onboarding.signatory.account", { account })
-    : t.label("onboarding.admin.item", { handle: a.handle });
-}
-
 /** Reads the signatory bindings, or shows why not in `alert`. */
 export async function loadSignatories(alert: HTMLElement): Promise<SignatoryRow[] | null> {
   const o = await call("tenant.list_signatories", [], undefined, (v) => readSignatories(v) !== null);
@@ -96,114 +92,137 @@ export function signatorySection(
   admins: readonly AdminRow[],
   rows: readonly SignatoryRow[],
   reload: () => Promise<void>,
+  primary = false,
+  names: Names = new Map(),
 ): HTMLElement {
   const status = h("p", { id: "signatory-status", role: "status", class: "fstp-status" });
+  const failed = (): void => {
+    report(alert, { kind: "failed", reason: "network" });
+  };
   const groups = SIGNATORY_ROLES.map((role) => {
     const held = rows.filter((r) => r.role === role);
     const items = held.map((r) => {
-      const end = h("button", { type: "button", class: buttonClass("secondary"), "data-end-role": role, "data-end-account": r.account }, [
-        t.label("onboarding.signatory.end", { role: roleName(role) }),
-      ]);
-      end.addEventListener(
-        "click",
-        busy(end, async () => {
+      const holder = adminLabel(r.account, admins, names);
+      const end = button({
+        kind: "action",
+        label: t.label("onboarding.signatory.end", { role: roleName(role), holder }),
+        variant: "secondary",
+        data: { "data-end-role": role, "data-end-account": r.account },
+        onFailure: failed,
+        onPress: async () => {
           hush(alert);
           const o = await call("tenant.end_signatory", [role, r.account], undefined, anyObject);
           if (explain(alert, o)) return;
           status.textContent = t.label("onboarding.signatory.ended", { role: roleName(role) });
           await reload();
-        }),
-      );
+        },
+      });
       return h("li", { "data-account": r.account, "data-role": role }, [
-        t.label("onboarding.admin.item", { handle: r.handle }),
+        holder,
         " ",
         end,
       ]);
     });
-    return h("section", { "data-signatory-role": role, "aria-labelledby": `signatory-${role}-title` }, [
-      h("h4", { id: `signatory-${role}-title` }, [roleName(role)]),
-      items.length === 0
-        ? h("p", { "data-empty": "true" }, [t.label("onboarding.signatory.none")])
-        : h("ul", {}, items),
-    ]);
+    return section({
+      data: { "data-signatory-role": role },
+      titleId: `signatory-${role}-title`,
+      level: 4,
+      title: roleName(role),
+      body: [
+        items.length === 0
+          ? h("p", { "data-empty": "true" }, [t.label("onboarding.signatory.none")])
+          : h("ul", {}, items),
+      ],
+    });
   });
   const missing = missingText(rows);
 
   // The grant form: a tenant admin chosen from the list, or any account by number.
-  const pick = h("select", { id: "signatory-account" }, [
-    h("option", { value: "" }, [t.label("onboarding.signatory.pick")]),
-    ...admins.map((a) => h("option", { value: a.account }, [t.label("onboarding.admin.item", { handle: a.handle })])),
-  ]);
-  const other = h("input", {
+  const pick = selectField({
+    id: "signatory-account",
+    label: t.label("onboarding.signatory.account_pick"),
+    options: [
+      h("option", { value: "" }, [t.label("onboarding.signatory.pick")]),
+      ...admins.filter((a) => !a.current).map((a) => h("option", { value: a.account }, [adminLabel(a.account, admins)])),
+    ],
+  });
+  const other = textField({
     id: "signatory-account-other",
-    type: "text",
+    label: t.label("onboarding.signatory.account_other"),
     inputmode: "numeric",
     autocomplete: "off",
-    spellcheck: "false",
+    extra: { spellcheck: "false" },
   });
   const roleChoices = SIGNATORY_ROLES.map((role, i) =>
-    h("div", { class: "fstp-check" }, [
-      h("input", { id: `signatory-role.${role}`, type: "radio", name: "signatory-role", value: role, checked: i === 0 }),
-      h("label", { for: `signatory-role.${role}` }, [roleName(role)]),
-    ]),
+    choice({ id: `signatory-role.${role}`, type: "radio", name: "signatory-role", value: role, label: roleName(role), checked: i === 0 }),
   );
-  const grant = h("button", { id: "signatory-grant", type: "button", class: buttonClass("primary") }, [t.label("onboarding.signatory.grant")]);
-  grant.addEventListener(
-    "click",
-    busy(grant, async () => {
+  const grant = button({
+    kind: "action",
+    id: "signatory-grant",
+    label: t.label("onboarding.signatory.grant"),
+    variant: primary ? "primary" : "secondary",
+    onFailure: failed,
+    onPress: async () => {
       hush(alert);
-      const typed = other instanceof HTMLInputElement ? other.value.trim() : "";
-      const picked = pick instanceof HTMLSelectElement ? pick.value : "";
-      const account = typed !== "" ? typed : picked;
+      const typed = other.control.value.trim();
+      const account = typed !== "" ? typed : pick.control.value;
       if (!/^(0|[1-9][0-9]{0,38})$/.test(account)) {
         warn(alert, t.label("onboarding.signatory.account_invalid"));
         return;
       }
-      let role: SignatoryRole | null = null;
-      for (const r of SIGNATORY_ROLES) {
-        const el = document.getElementById(`signatory-role.${r}`);
-        if (el instanceof HTMLInputElement && el.checked) role = r;
+      if (admins.some((a) => a.current && a.account === account)) {
+        warn(alert, t.label("onboarding.refusal.SoD-07"), "SoD-07");
+        return;
       }
+      const role = SIGNATORY_ROLES.find((_, i) => roleChoices[i]?.control.checked === true) ?? null;
       if (role === null) {
         warn(alert, t.label("onboarding.signatory.role_missing"));
         return;
       }
       const o = await call("tenant.grant_signatory", [], { account, role }, anyObject);
       if (explain(alert, o)) return;
-      if (other instanceof HTMLInputElement) other.value = "";
-      status.textContent = t.label("onboarding.signatory.granted", { role: roleName(role), who: who(account, admins) });
+      other.control.value = "";
+      status.textContent = t.label("onboarding.signatory.granted", { role: roleName(role), who: adminLabel(account, admins) });
       await reload();
-    }),
-  );
-  return h("section", { id: "signatories", "aria-labelledby": "signatories-title" }, [
-    h("h3", { id: "signatories-title" }, [t.label("onboarding.signatory.title")]),
-    h("p", {}, [t.label("onboarding.signatory.intro")]),
-    ...groups,
-    missing === null ? h("p", { "data-complete": "true" }, [t.label("onboarding.signatory.complete")]) : h("p", { id: "signatory-missing" }, [missing]),
-    h("h4", {}, [t.label("onboarding.signatory.grant_title")]),
-    h("p", {}, [t.label("onboarding.signatory.grant_intro")]),
-    h("div", { class: "fstp-control" }, [h("label", { for: "signatory-account" }, [t.label("onboarding.signatory.account_pick")]), pick]),
-    h("div", { class: "fstp-control" }, [
-      h("label", { for: "signatory-account-other" }, [t.label("onboarding.signatory.account_other")]),
-      other,
-    ]),
-    h("fieldset", { class: "fstp-group" }, [h("legend", {}, [t.label("onboarding.signatory.role")]), ...roleChoices]),
-    grant,
-    status,
-  ]);
+    },
+  });
+  return section({
+    id: "signatories",
+    titleId: "signatories-title",
+    level: 3,
+    title: t.label("onboarding.signatory.title"),
+    body: [
+      h("p", {}, [t.label("onboarding.signatory.intro")]),
+      ...groups,
+      missing === null ? h("p", { "data-complete": "true" }, [t.label("onboarding.signatory.complete")]) : h("p", { id: "signatory-missing" }, [missing]),
+      h("h4", {}, [t.label("onboarding.signatory.grant_title")]),
+      h("p", {}, [t.label("onboarding.signatory.grant_intro")]),
+      pick.root,
+      other.root,
+      h("fieldset", { class: "fstp-group" }, [h("legend", {}, [t.label("onboarding.signatory.role")]), ...roleChoices.map((c) => c.root)]),
+      grant,
+      status,
+    ],
+  });
 }
 
 /** The words of an activation state. */
-function stateText(v: ActivationView, admins: readonly AdminRow[]): Label {
+/**
+ * The activation state in words, naming the requester and the approver by
+ * display name, "You" for the signed-in admin, else the first and the
+ * second administrator (R-NF-04). `done` drops the "is active" opening
+ * where a heading already says so.
+ */
+export function stateText(v: ActivationView, admins: readonly AdminRow[], names: Names, done = false): Label {
   switch (v.state) {
     case "not_requested":
       return t.label("onboarding.activation.not_requested");
     case "requested":
-      return t.label("onboarding.activation.requested", { requester: who(v.requestedBy ?? "", admins) });
+      return t.label("onboarding.activation.requested", { requester: personName(v.requestedBy, admins, names, "first_admin", true) });
     case "active":
-      return t.label("onboarding.activation.active", {
-        requester: who(v.requestedBy ?? "", admins),
-        approver: who(v.approvedBy ?? "", admins),
+      return t.label(done ? "onboarding.activation.active_by" : "onboarding.activation.active", {
+        requester: personName(v.requestedBy, admins, names, "first_admin", true),
+        approver: personName(v.approvedBy, admins, names, "second_admin", false),
       });
   }
 }
@@ -220,53 +239,58 @@ export function activationSection(
   admins: readonly AdminRow[],
   view: ActivationView,
   rows: readonly SignatoryRow[],
+  ready: boolean,
   reload: () => Promise<void>,
+  names: Names = new Map(),
 ): HTMLElement {
   const status = h("p", { id: "activation-outcome", role: "status", class: "fstp-status" });
+  const failed = (): void => {
+    report(alert, { kind: "failed", reason: "network" });
+  };
   const parts: HTMLElement[] = [
-    h("h2", { id: "activation-title" }, [t.label("onboarding.activation.title")]),
-    h("p", {}, [t.label("onboarding.activation.intro")]),
-    h("p", { id: "activation-state", "data-state": view.state }, [stateText(view, admins)]),
+    h("p", { id: "activation-state", "data-state": view.state }, [stateText(view, admins, names)]),
   ];
   const missing = missingText(rows);
   if (missing !== null && view.state !== "active") parts.push(h("p", { id: "activation-missing" }, [missing]));
   if (view.state === "not_requested") {
-    const ask = h("button", { id: "activation-request", type: "button", class: buttonClass("primary") }, [
-      t.label("onboarding.activation.request"),
-    ]);
-    ask.addEventListener(
-      "click",
-      busy(ask, async () => {
+    const mayRequest = view.completed && ready && missing === null;
+    parts.push(button({
+      kind: "action",
+      id: "activation-request",
+      label: t.label("onboarding.activation.request"),
+      variant: mayRequest ? "primary" : "secondary",
+      disabled: !mayRequest,
+      onFailure: failed,
+      onPress: async () => {
         hush(alert);
         const o = await call("tenant.request_activation", [], {}, anyObject);
         if (explain(alert, o)) return;
         status.setAttribute("data-outcome", "requested");
         status.textContent = t.label("onboarding.activation.request_sent");
         await reload();
-      }),
-    );
-    parts.push(ask);
+      },
+    }));
   }
   const request = view.request;
   if (view.state === "requested" && request !== null) {
-    parts.push(h("p", {}, [t.label("onboarding.activation.approve_intro")]));
-    const approve = h("button", { id: "activation-approve", type: "button", class: buttonClass("primary") }, [
-      t.label("onboarding.activation.approve"),
-    ]);
-    approve.addEventListener(
-      "click",
-      busy(approve, async () => {
+    const mayApprove = ready && missing === null && !admins.some((a) => a.current && a.account === view.requestedBy);
+    parts.push(button({
+      kind: "action",
+      id: "activation-approve",
+      label: t.label("onboarding.activation.approve"),
+      variant: mayApprove ? "primary" : "secondary",
+      disabled: !mayApprove,
+      onFailure: failed,
+      onPress: async () => {
         hush(alert);
         const o = await call("tenant.approve_activation", [], { request }, anyObject);
         if (explain(alert, o)) return;
         status.setAttribute("data-outcome", "active");
         status.textContent = t.label("onboarding.activation.approved");
         await reload();
-      }),
-    );
-    parts.push(approve);
+      },
+    }));
   }
   parts.push(status);
-  return h("section", { id: "activation", "aria-labelledby": "activation-title" }, parts);
+  return section({ id: "activation", titleId: "activation-title", title: t.label("onboarding.activation.title"), body: parts });
 }
-

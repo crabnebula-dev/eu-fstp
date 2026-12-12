@@ -34,15 +34,22 @@ const LABELS: Readonly<Record<string, string>> = {
 
   // The invitation list.
   "people.invitations.title": "Invited people",
-  "people.invitations.none": "No one is invited yet.",
-  "people.invitation.summary": "{role}. {state}. {sod}",
+  "people.invitations.none_title": "No one invited",
+  "people.invitations.none": "Invitations to this programme are listed here.",
+  "people.col.email": "Email",
+  "people.col.role": "Role",
+  "people.col.status": "Status",
+  "people.col.actions": "Actions",
+  "people.menu.name": "Actions for {who}",
+  "people.missing": "Not set",
+  "people.action_failed": "The request could not be sent. Try again.",
   "people.state.invited": "Invited",
   "people.state.accepted": "Terms accepted, identity not verified yet",
   "people.state.verified": "Terms accepted and identity verified",
   "people.state.granted": "Role granted",
   "people.sod.pass": "Separation of duties check passed.",
   "people.sod.fail": "Separation of duties check failed.",
-  "people.sod.fail_rule": "Separation of duties check failed under rule {rule}.",
+  "people.sod.fail_rule": "This assignment conflicts with the separation of duties requirements.",
   "people.sod.unchecked": "Separation of duties check waits for an account.",
 
   // The people admin page.
@@ -50,22 +57,25 @@ const LABELS: Readonly<Record<string, string>> = {
   "people.admin.intro":
     "Grant each role once the invitee accepted the terms and verified identity. An Operations role needs no identity check and is granted after activation. Each grant needs your passkey.",
   "people.admin.team_link": "See everyone with a role in this programme on the Team page",
-  "people.admin.grant": "Grant {role} to {email}",
+  "people.admin.grant": "Grant the role",
 
   // The current roles of the people admin page (J1, lane m4/ops-roles-agents).
   "people.bindings.title": "Current roles",
   "people.bindings.intro":
-    "Each role held in this programme, by account. Ending or reinstating a role needs your passkey.",
-  "people.bindings.none": "No one holds a role in this programme yet.",
-  "people.bindings.summary": "{role}, account {account}. {state}",
+    "Each role held in this programme, by person. Ending or reinstating a role needs your passkey.",
+  "people.bindings.none_title": "No roles held",
+  "people.bindings.none": "People who hold a role in this programme are listed here.",
+  "people.bindings.caption": "Roles held in this programme",
+  "people.bindings.unnamed": "A person with no display name yet",
   "people.bindings.active": "Active.",
   "people.bindings.suspended": "Suspended.",
-  "people.bindings.suspended_rule": "Suspended under rule {rule}.",
+  "people.bindings.suspended_rule": "Role suspended.",
   "people.bindings.voided": "Voided.",
-  "people.bindings.voided_rule": "Voided under rule {rule}.",
-  "people.bindings.end": "End the role of {role} for account {account}",
-  "people.bindings.reason": "Reason for reinstating account {account}",
-  "people.bindings.reinstate": "Reinstate the role of {role} for account {account}",
+  "people.bindings.voided_rule": "Role ended.",
+  "people.bindings.end": "End the role",
+  "people.bindings.reason": "Reason for reinstating {person}",
+  "people.bindings.reinstate": "Reinstate the role",
+  "people.bindings.reinstate_title": "Reinstate {role} for {person}",
   "people.bindings.reason_missing": "Give a reason for the reinstatement.",
 
   // The invitation landing.
@@ -92,13 +102,13 @@ const LABELS: Readonly<Record<string, string>> = {
 // Judging roles, and no other legal content.
 const APPROVED: Readonly<Record<string, string>> = {
   "people.terms.body": "Confidentiality terms for the role of {role}, version {version}. The approved wording is pending.",
-  "people.terms.p75_on": "In this programme, reviewers' agents may read full proposal content (P-75).",
-  "people.terms.p75_off": "In this programme, reviewers' agents may not read full proposal content (P-75).",
-  "people.terms.p77_allowed": "In this programme, agents may take binding actions for you (P-77).",
-  "people.terms.p77_draft_only": "In this programme, agents may only prepare binding actions for you to confirm (P-77).",
+  "people.terms.p75_on": "In this programme, reviewers' agents may read full proposal content.",
+  "people.terms.p75_off": "In this programme, reviewers' agents may not read full proposal content.",
+  "people.terms.p77_allowed": "In this programme, agents may take binding actions for you.",
+  "people.terms.p77_draft_only": "In this programme, agents may only prepare binding actions for you to confirm.",
   "people.terms.p75_undecided":
-    "This programme has not decided yet whether reviewers' agents may read full proposal content (P-75).",
-  "people.terms.p77_undecided": "This programme has not decided yet whether agents may take binding actions for you (P-77).",
+    "The programme has not set a policy for reviewer agents to read full proposals.",
+  "people.terms.p77_undecided": "The programme has not set a policy for agents to take binding actions on your behalf.",
 };
 
 /** The English catalogue of the people pages. */

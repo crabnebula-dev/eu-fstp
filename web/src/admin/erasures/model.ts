@@ -160,9 +160,12 @@ export function eraseBody(reason: string): { readonly reason: string } | null {
   return Object.freeze({ reason: t });
 }
 
-/** `YYYY-MM-DD` of an instant in UTC microseconds, or the decimal text when it is out of range. */
+/** The UTC day of an instant in microseconds, in words such as "1 November 2026", or the decimal text when it is out of range. */
 export function dayOf(micros: string): string {
   const ms = Number(BigInt(micros) / 1000n);
   const d = new Date(ms);
-  return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : micros;
-}
+  if (!Number.isFinite(d.getTime())) return micros;
+  const iso = d.toISOString().slice(0, 10);
+  return dayWords(iso) ?? iso;
+}import { dayWords } from "../../ui/format.js";
+

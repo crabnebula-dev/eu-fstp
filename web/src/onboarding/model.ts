@@ -96,6 +96,8 @@ export function record(v: unknown): Readonly<Record<string, unknown>> | null {
 /** One step as `GET /api/v1/admin/onboarding/{step}` answers it. */
 export interface StepView {
   readonly step: OnboardingStep;
+  /** The selector supplied by the cell for its DKIM record. */
+  readonly dkimSelector?: string | null;
   readonly status: StepStatus;
   /** The tenant revision a save names as its base. */
   readonly revision: string;
@@ -132,11 +134,14 @@ export function readStep(body: unknown): StepView | null {
   if (v !== undefined && v !== null && values === null) return null;
   const outcome = o["outcome"];
   if (outcome !== undefined && outcome !== null && typeof outcome !== "string") return null;
+  const dkimSelector = o["dkim_selector"] ?? null;
+  if (dkimSelector !== null && typeof dkimSelector !== "string") return null;
   const a = o["accepted"];
   const accepted = a === undefined || a === null ? null : record(a);
   if (a !== undefined && a !== null && accepted === null) return null;
   return {
     step,
+    dkimSelector,
     status: status as StepStatus,
     revision,
     values,
@@ -168,9 +173,10 @@ export interface AdminRow {
   /** The pseudonymous display handle, never an email (`Accounts::display_handle`). */
   readonly handle: string;
   readonly verified: boolean;
+  readonly current: boolean;
 }
 
-/** Reads `{admins: [{account, handle, verified}]}`. Null otherwise. */
+/** Reads `{admins: [{account, handle, verified, current}]}`. Null otherwise. */
 export function readAdmins(body: unknown): AdminRow[] | null {
   const list = record(body)?.["admins"];
   if (!Array.isArray(list)) return null;
@@ -181,8 +187,9 @@ export function readAdmins(body: unknown): AdminRow[] | null {
     const handle = r?.["handle"];
     const verified = r?.["verified"];
     if (typeof account !== "string" || !/^[0-9]{1,39}$/.test(account)) return null;
-    if (typeof handle !== "string" || typeof verified !== "boolean") return null;
-    out.push({ account, handle, verified });
+    const current = r?.["current"];
+    if (typeof handle !== "string" || typeof verified !== "boolean" || typeof current !== "boolean") return null;
+    out.push({ account, handle, verified, current });
   }
   return out;
 }
@@ -241,6 +248,7 @@ export interface ActivationView {
   readonly request: string | null;
   readonly requestedBy: string | null;
   readonly approvedBy: string | null;
+  readonly completed: boolean;
 }
 
 /** An account id or null, as the activation read gives it; undefined for any other value. */
@@ -250,7 +258,7 @@ function idOrNull(v: unknown): string | null | undefined {
 }
 
 /**
- * Reads `{state, request, requested_by, approved_by}`. Null for any other
+ * Reads `{state, request, requested_by, approved_by, onboarding_complete}`. Null for any other
  * shape, or for members that do not fit the state: a request and its
  * requester exist from `requested` on, and an approver only once `active`.
  */
@@ -261,19 +269,21 @@ export function readActivation(body: unknown): ActivationView | null {
   const request = idOrNull(r["request"]);
   const requestedBy = idOrNull(r["requested_by"]);
   const approvedBy = idOrNull(r["approved_by"]);
+  const completed = r["onboarding_complete"];
+  if (typeof completed !== "boolean") return null;
   if (request === undefined || requestedBy === undefined || approvedBy === undefined) return null;
   switch (state) {
     case "not_requested":
       return request === null && requestedBy === null && approvedBy === null
-        ? { state, request, requestedBy, approvedBy }
+        ? { state, request, requestedBy, approvedBy, completed }
         : null;
     case "requested":
       return request !== null && requestedBy !== null && approvedBy === null
-        ? { state, request, requestedBy, approvedBy }
+        ? { state, request, requestedBy, approvedBy, completed }
         : null;
     case "active":
       return request !== null && requestedBy !== null && approvedBy !== null
-        ? { state, request, requestedBy, approvedBy }
+        ? { state, request, requestedBy, approvedBy, completed }
         : null;
     default:
       return null;
@@ -455,6 +465,7 @@ export const CHECKLIST_ITEMS = [
   "verified",
   "signatories",
   "steps",
+  "completed",
   "activation_requested",
   "activation_approved",
 ] as const;
@@ -491,6 +502,7 @@ export function checklist(input: ChecklistInput): { rows: ChecklistRow[]; next: 
     { item: "verified", done: admins.length >= 2 && admins.every((a) => a.verified), actor: "host" },
     { item: "signatories", done: missingSignatories(signatories).length === 0, actor: "web" },
     { item: "steps", done: stepsDone, actor: "web" },
+    { item: "completed", done: activation.completed, actor: "web" },
     { item: "activation_requested", done: requested, actor: "web" },
     {
       item: "activation_approved",

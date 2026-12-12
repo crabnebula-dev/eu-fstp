@@ -1,24 +1,32 @@
 // The DOM builders of the set-up wizard and the set-up progress page
 // (`docs/design/11-programme-setup-wizard.md` sections 2, 6, 8 and 11).
 //
-// - The stage bar is a `nav` named "Set-up stages" with an ordered list.
-//   The current item has `aria-current="step"`. Each item carries a
-//   hidden status word. Done stages link back. Upcoming stages are not
+// - The stage bar is the kit stepper, a `nav` named "Set-up stages" with
+//   an ordered list on one line, and "Stage n of 7" with a bar on narrow
+//   screens. The current item has `aria-current="step"`. Each item says
+//   its status in words. Done stages link back. Upcoming stages are not
 //   links.
 // - The summary panel is an `aside` named "Your set-up so far", so a
-//   screen reader can jump to it.
-// - The live checks are a polite live region. Each badge has a glyph and
-//   a word, so colour is never the only signal.
+//   screen reader can jump to it: one line per stage, Change on the right.
+// - The live checks are a polite live region. Each badge carries its word,
+//   so colour is never the only signal.
 // - Every value of a reply is shown as text, never as markup.
 
-import { h, safeUrl } from "../core/dom.js";
-import { VISUALLY_HIDDEN_CLASS } from "../core/a11y.js";
+import { ruleHelp } from "../ui/help.js";
+import { h } from "../core/dom.js";
 import type { Label } from "../core/i18n.js";
-import { fieldLabel } from "../creator/editor.js";
-import { draftValue, type Draft } from "../creator/model.js";
+import { fieldLabel, optionLabel } from "../creator/editor.js";
+import { fieldOf } from "../creator/fields.js";
+import { draftValue, programmeName, type Draft } from "../creator/model.js";
 import { roleLabel } from "../people/i18n.js";
 import type { InvitationRow } from "../people/model.js";
 import { t } from "./i18n.js";
+import { link } from "../creator/pages/common.js";
+import { badge, banner, emptyRow, emptyState } from "../ui/feedback.js";
+import { moneyWords } from "../ui/format.js";
+import { stepper } from "../ui/kit.js";
+import { resourceItem } from "../ui/list.js";
+import type { Tone } from "../ui/types.js";
 import {
   STAGES,
   SETUP_PATHS,
@@ -34,17 +42,6 @@ import {
   type StageState,
   type StatusCell,
 } from "./model.js";
-
-/** A same-origin link with visible text. */
-export function link(path: string, text: Label, attrs: Readonly<Record<string, string>> = {}): HTMLElement {
-  const href = safeUrl(path);
-  return href === null ? h("span", attrs, [text]) : h("a", { ...attrs, href }, [text]);
-}
-
-/** Text only a screen reader reads. */
-function hidden(text: string): HTMLElement {
-  return h("span", { class: VISUALLY_HIDDEN_CLASS }, [text]);
-}
 
 /** The name of stage `id`. */
 export function stageName(id: StageId): Label {
@@ -63,60 +60,70 @@ function stagePath(p: string | null, id: StageId): string | null {
 }
 
 /**
- * The stage bar `nav#setup-stages`: one `li[data-stage]` per stage with
- * its condition. Done stages other than the current one link back.
+ * The stage bar `nav#setup-stages`, the kit stepper on one line: one
+ * `li[data-stage]` per stage with its condition and its short name.
+ * Done stages other than the current one link back.
  */
 export function stageBar(p: string | null, states: readonly StageState[], current: StageId): HTMLElement {
   const items = states.map((s) => {
     const isCurrent = s.id === current;
-    const cls = isCurrent ? "is-current" : s.condition === "done" ? "is-done" : "is-upcoming";
-    const mark = s.condition === "done" && !isCurrent ? "✓" : isCurrent ? String(s.number) : "○";
-    const word = isCurrent ? t.label("setup.stage.current") : s.condition === "done" ? t.label("setup.stage.done") : t.label("setup.stage.upcoming");
-    const inner = [h("span", { class: "stage-mark", "aria-hidden": "true" }, [mark]), h("span", { class: "stage-name" }, [numberedName(s.id)]), hidden(word)];
     const path = stagePath(p, s.id);
-    const body =
-      s.condition === "done" && !isCurrent && path !== null && safeUrl(path) !== null
-        ? h("a", { href: path }, inner)
-        : h("span", { class: "stage-static" }, inner);
-    const attrs: Record<string, string> = { class: cls, "data-stage": s.id, "data-condition": s.condition };
+    const href = s.condition === "done" && !isCurrent ? path : null;
+    const attrs: Record<string, string> = { "data-stage": s.id, "data-condition": s.condition };
     if (isCurrent) attrs["aria-current"] = "step";
-    return h("li", attrs, [body]);
+    return {
+      key: s.id,
+      name: t.label(`setup.stage.short.${s.id}`),
+      status: isCurrent ? t.label("setup.stage.current") : s.condition === "done" ? t.label("setup.stage.done") : t.label("setup.stage.upcoming"),
+      state: s.condition === "done" && !isCurrent ? "done" as const : isCurrent ? "todo" as const : "locked" as const,
+      href,
+      current: isCurrent,
+      attrs,
+    };
   });
-  return h("nav", { id: "setup-stages", "aria-label": t.label("setup.stages.nav") }, [h("ol", { class: "stage-bar" }, items)]);
+  const at = STAGES.find((x) => x.id === current);
+  const n = at?.number ?? 1;
+  return stepper(items, {
+    id: "setup-stages",
+    label: t.label("setup.stages.nav"),
+    layout: "bar",
+    compact: { done: n, total: STAGES.length, text: t.label("setup.stage.of", { n: String(n), total: String(STAGES.length), name: stageName(current) }) },
+  });
 }
 
-/** "Stage 4 of 7. Creator steps 5 to 8 of 11". */
-export function stageKicker(id: StageId): Label {
-  const s = STAGES.find((x) => x.id === id);
-  const n = String(s?.number ?? 0);
-  if (s === undefined || s.steps.length === 0) {
-    return t.label("setup.stage.kicker", { n, what: t.label("setup.stage.kicker.start") });
-  }
-  const numbers = s.steps.map((x) => STEP_NUMBERS[x] ?? 0);
-  const from = Math.min(...numbers);
-  const to = Math.max(...numbers);
-  const what = from === to ? t.label("setup.stage.kicker.step", { n: String(from) }) : t.label("setup.stage.kicker.steps", { from: String(from), to: String(to) });
-  return t.label("setup.stage.kicker", { n, what });
+/**
+ * `text` cut to at most `max` characters at a word boundary, with an
+ * ellipsis when it was cut. A first word longer than `max` is cut where
+ * it must be.
+ */
+export function wordCut(text: string, max: number): string {
+  const one = text.replace(/\s+/g, " ").trim();
+  if (one.length <= max) return one;
+  const room = one.slice(0, max);
+  const space = room.lastIndexOf(" ");
+  const kept = (space > 0 ? room.slice(0, space) : room.slice(0, max - 1)).replace(/[\s,;:.\-]+$/, "");
+  return `${kept}…`;
 }
 
-const STEP_NUMBERS: Readonly<Record<string, number>> = {
-  funder: 1,
-  identity: 2,
-  eligibility: 3,
-  funding: 4,
-  evaluation: 5,
-  money: 6,
-  contract: 7,
-  support: 8,
-  people: 9,
-  comms: 10,
-  review: 11,
-};
-
-/** A short text of a draft value for the summary panel. */
-export function shortValue(v: unknown): Label {
+/**
+ * A draft value in words for the summary, with the creator's own words
+ * for its options: an amount in euros, an option by its name, a list by
+ * its count, long text cut at a word. Never a raw token.
+ */
+export function shortValue(v: unknown, key: string | null = null): Label {
   if (v === null || v === undefined) return t.label("setup.summary.value.unset");
-  if (typeof v === "string") return (v.length > 60 ? `${v.slice(0, 57)}...` : v) as Label;
+  const shape = key === null ? null : (fieldOf(key)?.shape ?? null);
+  if (shape?.t === "amount") return (moneyWords(v) ?? t.label("setup.summary.value.set")) as Label;
+  if (typeof v === "string" && (shape?.t === "enum" || shape?.t === "usual")) return optionLabel(v);
+  const o = typeof v === "object" && !Array.isArray(v) ? (v as Readonly<Record<string, unknown>>) : null;
+  if (key === "evaluation.p01_criteria" && Array.isArray(o?.["criteria"])) {
+    return t.label("setup.summary.value.criteria", { n: String((o["criteria"] as unknown[]).length) });
+  }
+  if (key === "comms.p31_reminder_offsets" && Array.isArray(o?.["offsets_days"])) {
+    return t.label("setup.summary.value.reminders", { n: String((o["offsets_days"] as unknown[]).length) });
+  }
+  if (key === "contract.p29_instrument" && typeof o?.["instrument"] === "string") return optionLabel(o["instrument"]);
+  if (typeof v === "string") return wordCut(v, 48) as Label;
   if (typeof v === "number") return String(v) as Label;
   if (typeof v === "boolean") return v ? t.label("setup.summary.value.yes") : t.label("setup.summary.value.no");
   if (Array.isArray(v)) return t.label("setup.summary.value.list", { n: String(v.length) });
@@ -125,7 +132,7 @@ export function shortValue(v: unknown): Label {
 
 /** The draft fields each stage's summary names. */
 const SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  programme: ["identity.name", "funder.action_number", "identity.p25_language"],
+  programme: ["identity.name", "funder.p56_fstp_budget", "identity.p25_language"],
   applicants: ["eligibility.persons_supported", "eligibility.minors", "funding.p55_activity_types"],
   evaluation: ["evaluation.p01_criteria", "evaluation.p03_reviewers", "money.p05_recipient_cap", "contract.p29_instrument"],
   communications: ["comms.p31_reminder_offsets", "comms.contact"],
@@ -138,27 +145,41 @@ export interface SummaryFacts {
   readonly team: readonly InvitationRow[] | null;
 }
 
-/** The summary panel `aside#setup-summary`, "Your set-up so far". */
+/**
+ * The summary panel `aside#setup-summary`, "Your set-up so far": one row
+ * per stage with its name, one line of what it holds, and Change on the
+ * right for a done stage.
+ */
 export function summaryPanel(states: readonly StageState[], facts: SummaryFacts, current: StageId): HTMLElement {
   const p = facts.programme;
-  const sections = states.map((s) => {
-    const mark = s.condition === "done" ? "✓" : s.id === current ? "●" : "○";
+  const rows = states.map((s) => {
     const path = stagePath(p, s.id);
     const change =
       s.condition === "done" && path !== null && s.id !== current
         ? [link(path, t.label("setup.summary.change"), { "aria-label": t.label("setup.summary.change_named", { stage: stageName(s.id) }) })]
         : [];
-    const head = h("h3", { id: `sum-${s.id}` }, [
-      h("span", {}, [h("span", { class: "sum-mark", "aria-hidden": "true" }, [mark]), stageName(s.id)]),
-      ...change,
-    ]);
-    return h("section", { "aria-labelledby": `sum-${s.id}`, "data-summary": s.id }, [head, summaryBody(s, facts)]);
+    return resourceItem({
+      data: { "data-summary": s.id, "data-condition": s.condition },
+      title: stageName(s.id),
+      meta: [summaryLine(s, facts)],
+      actions: change,
+    });
   });
-  return h("aside", { id: "setup-summary", class: "summary card", "aria-labelledby": "setup-summary-title" }, [
+  return h("aside", { id: "setup-summary", class: "summary", "aria-labelledby": "setup-summary-title" }, [
     h("h2", { id: "setup-summary-title" }, [t.label("setup.summary.title")]),
     h("p", { class: "text-sm" }, [t.label("setup.summary.count", { done: String(doneCount(states)) })]),
-    ...sections,
+    h("ul", { class: "ui-rows" }, rows),
   ]);
+}
+
+/** One line of what stage `s` holds, or "Not yet set". */
+export function summaryLine(s: StageState, facts: SummaryFacts): string {
+  const rows = summaryRows(s, facts);
+  if (rows.length === 0) return t.label("setup.summary.not_set");
+  // A value that does not say what it is, such as "Set", "2 entries" or
+  // an amount, keeps its field name in front of it.
+  const vague = new Set<string>([t.label("setup.summary.value.set"), t.label("setup.summary.value.yes"), t.label("setup.summary.value.no")]);
+  return rows.map(([k, v]) => (vague.has(v) || /^[0-9€]/.test(v) ? `${k}: ${v}` : v)).join(" · ");
 }
 
 /** The key values of one stage, or "Not yet set". */
@@ -166,7 +187,7 @@ export function summaryBody(s: StageState, facts: SummaryFacts): HTMLElement {
   const rows = summaryRows(s, facts);
   return rows.length === 0
     ? h("p", { class: "not-set" }, [t.label("setup.summary.not_set")])
-    : h("dl", {}, rows.flatMap(([k, v]) => [h("dt", {}, [k]), h("dd", {}, [v])]));
+    : h("dl", { class: "facts" }, rows.flatMap(([k, v]) => [h("dt", {}, [k]), h("dd", {}, [v])]));
 }
 
 /** The label and value pairs of one stage in the summary. */
@@ -176,7 +197,7 @@ function summaryRows(s: StageState, f: SummaryFacts): [Label, string][] {
     if (f.programme === null) return [];
     const pms = (f.team ?? []).filter((r) => r.role === "programme_manager").map((r) => r.email);
     return [
-      [t.label("setup.summary.programme"), t.label("setup.summary.programme_value", { programme: f.programme })],
+      [t.label("setup.summary.programme"), programmeName(d) ?? t.label("setup.summary.untitled")],
       [t.label("setup.summary.profile"), t.label("setup.summary.profile_value")],
       [t.label("setup.summary.managers"), pms.length === 0 ? t.label("setup.summary.managers_none") : pms.join(", ")],
     ];
@@ -193,7 +214,28 @@ function summaryRows(s: StageState, f: SummaryFacts): [Label, string][] {
     return [[t.label("setup.summary.activation"), t.label(`setup.summary.activation.${v}`)]];
   }
   if (s.condition !== "done") return [];
-  return (SUMMARY_FIELDS[s.id] ?? []).map((k) => [fieldLabel(k), shortValue(draftValue(d, k))]);
+  return (SUMMARY_FIELDS[s.id] ?? []).map((k) => [fieldLabel(k), shortValue(draftValue(d, k), k)]);
+}
+
+/**
+ * The review page's list of the stages, `ul#setup-review-rows`: one row
+ * per stage with its name, its key values in words and Change. It takes
+ * the place of the summary panel on that page.
+ */
+export function reviewRows(states: readonly StageState[], facts: SummaryFacts): HTMLElement {
+  const p = facts.programme;
+  const rows = states
+    .filter((s) => s.id !== "start" && s.id !== "review")
+    .map((s) => {
+      const path = stagePath(p, s.id);
+      return resourceItem({
+        data: { "data-review-card": s.id, "data-condition": s.condition },
+        title: stageName(s.id),
+        meta: [summaryLine(s, facts)],
+        actions: path === null ? [] : [link(path, t.label("setup.summary.change"), { "aria-label": t.label("setup.summary.change_named", { stage: stageName(s.id) }) })],
+      });
+    });
+  return h("ul", { id: "setup-review-rows", class: "ui-rows review-rows", "aria-labelledby": "setup-review-rows-title" }, rows);
 }
 
 /** The wizard layout: the stage section beside the summary panel. */
@@ -212,7 +254,7 @@ export function approverNotice(approvers: number | null = null): HTMLElement {
     const key = approvers === 0 ? "setup.approver.count.none" : approvers === 1 ? "setup.approver.count.one" : "setup.approver.count.many";
     parts.push(" ", h("span", { id: "setup-approver-count", "data-approvers": String(approvers) }, [approvers > 1 ? t.label(key, { count: String(approvers) }) : t.label(key)]));
   }
-  return h("p", { id: "setup-approver", class: "callout callout--info" }, parts);
+  return banner({ id: "setup-approver", tone: "info", body: parts });
 }
 
 /**
@@ -245,46 +287,42 @@ export function datesText(row: InvitationRow): Label {
   return end === null ? t.label("setup.dates.from", { start }) : t.label("setup.dates.range", { start, end });
 }
 
-/** A badge with its word, and a glyph for state. */
-export function badge(kind: "success" | "warning" | "error" | "info" | "neutral", text: string, glyph: string | null = null): HTMLElement {
-  const attrs: Record<string, string> = { class: `badge badge--${kind}` };
-  if (glyph !== null) attrs["data-glyph"] = glyph;
-  return h("span", attrs, [text]);
-}
-
 /** The status badge of a team row. */
 export function statusBadge(row: InvitationRow): HTMLElement {
   const s = teamStatus(row);
   const text = t.label(`setup.status.${s}`);
   switch (s) {
     case "granted":
-      return badge("success", text);
+      return badge({ tone: "success", text });
     case "verified":
-      return badge("info", text, "✓");
     case "accepted":
-      return badge("info", text, "●");
+      return badge({ tone: "info", text });
     default:
-      return badge("neutral", text, "○");
+      return badge({ tone: "neutral", text });
   }
 }
 
 /** The check badge of a team row: the server's live check (D3). A refusal names the rule only (R-CF-03). */
 export function checkBadge(row: InvitationRow): HTMLElement {
-  if (row.sod === "pass") return badge("success", t.label("setup.check.pass"));
-  if (row.sod === "fail") return badge("error", row.rule === null ? t.label("setup.check.fail") : t.label("setup.check.fail_rule", { rule: row.rule }));
-  return badge("warning", t.label("setup.check.unchecked"));
+  if (row.sod === "pass") return badge({ tone: "success", text: t.label("setup.check.pass") });
+  if (row.sod === "fail") return h("span", {}, [badge({ tone: "error", text: t.label("setup.check.fail_rule") }), ...ruleHelp(row.rule)]);
+  return badge({ tone: "warning", text: t.label("setup.check.unchecked") });
 }
 
-/** The team tables `#setup-team-tables`, one per role group. */
+/** The team tables `#setup-team-tables`, one per role group, or one empty state while the team is empty. */
 export function teamTables(rows: readonly InvitationRow[]): HTMLElement {
-  const tables = teamByGroup(rows).map((g) => {
+  if (rows.length === 0) {
+    return h("div", { id: "setup-team-tables" }, [emptyState({ icon: "users", title: t.label("setup.team.empty_title"), text: t.label("setup.team.empty") })]);
+  }
+  // A group nobody holds a role in yet shows no table of its own.
+  const tables = teamByGroup(rows).filter((g) => g.rows.length > 0).map((g) => {
     const name = t.label(`setup.team.group.${g.group}`);
     const head = h("thead", {}, [
       h("tr", {}, ["person", "role", "dates", "status", "checks"].map((c) => h("th", { scope: "col" }, [t.label(`setup.team.col.${c}`)]))),
     ]);
     const body =
       g.rows.length === 0
-        ? [h("tr", {}, [h("td", { colspan: "5" }, [t.label("setup.team.empty")])])]
+        ? [emptyRow(5, { icon: "users", title: t.label("setup.team.empty_title"), text: t.label("setup.team.empty") })]
         : g.rows.map((r) =>
             h("tr", { "data-invitation": r.id, "data-role": r.role, "data-status": teamStatus(r) }, [
               h("td", { class: "pid" }, [r.email]),
@@ -304,7 +342,7 @@ export function teamTables(rows: readonly InvitationRow[]): HTMLElement {
 }
 
 /** The badge kind of a separation of duties line. */
-function sodKind(b: SodLine["badge"]): "success" | "neutral" | "warning" | "error" {
+function sodKind(b: SodLine["badge"]): Tone {
   return b === "passed" ? "success" : b === "refused" ? "error" : b === "waiting" ? "warning" : "neutral";
 }
 
@@ -312,12 +350,12 @@ function sodKind(b: SodLine["badge"]): "success" | "neutral" | "warning" | "erro
 export function sodItems(lines: readonly SodLine[]): HTMLElement[] {
   return lines.map((l) =>
     h("li", { "data-rule": l.rule, "data-badge": l.badge }, [
-      badge(sodKind(l.badge), t.label(`setup.sod.badge.${l.badge}`)),
+      badge({ tone: sodKind(l.badge), text: t.label(`setup.sod.badge.${l.badge}`) }),
       " ",
       h("span", {}, [
-        h("strong", {}, [l.rule]),
-        " ",
+
         l.blocking === null ? t.label(l.text) : t.label(l.text, { role: roleLabel(l.blocking) }),
+        ...ruleHelp(l.rule),
       ]),
     ]),
   );
@@ -353,10 +391,10 @@ export function milestoneList(ms: readonly Milestone[]): HTMLElement {
       const node = m.condition === "done" ? "complete" : m.condition === "current" ? "current" : "upcoming";
       const b =
         m.condition === "done"
-          ? badge("success", t.label("setup.progress.badge.done"))
+          ? badge({ tone: "success", text: t.label("setup.progress.badge.done") })
           : m.condition === "current"
-            ? badge("info", t.label("setup.progress.badge.current"), "●")
-            : badge("neutral", t.label("setup.progress.badge.upcoming"), "○");
+            ? badge({ tone: "info", text: t.label("setup.progress.badge.current") })
+            : badge({ tone: "neutral", text: t.label("setup.progress.badge.upcoming") });
       const next = m.condition === "done" ? t.label("setup.milestone.next.none") : t.label(`setup.milestone.next.${m.id}`);
       const attrs: Record<string, string> = { class: `journey-node journey-node--${node}`, "data-milestone": m.id, "data-condition": m.condition };
       if (m.condition === "current") attrs["aria-current"] = "step";

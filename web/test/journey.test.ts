@@ -353,7 +353,7 @@ test("r_jv_05_help_panel_per_node_names_what_who_deadline_can_and_cannot", () =>
 test("r_jv_07_stage2_panel_reads_the_overlay", () => {
   const p = helpPanels(stage2()).find((x) => x.state === "STAGE2");
   assert(p !== undefined, "a STAGE2 panel");
-  assert(text(p.what).includes("DEFERRED") || text(p.deadline).includes("DEFERRED"), `STAGE2 names DEFERRED: ${text(p.what)}`);
+  assert(/deferred/i.test(text(p.what)) || /deferred/i.test(text(p.deadline)), `STAGE2 names the deferral: ${text(p.what)}`);
   assert(text(p.deadline).includes("14"), `the deadline names the 14-day window: ${text(p.deadline)}`);
   assert(/reviewer/i.test(text(p.cannot)), `STAGE2 says reviewer identity is hidden: ${text(p.cannot)}`);
 });
@@ -495,7 +495,7 @@ test("r_jv_11_erased_text_shows_the_placeholder", () => {
   eq(erased.at, wireEntry(50, "clarification", "x")["at"], "the entry keeps its time");
   eq(erased.kind, "clarification", "the entry keeps its kind");
   const body = bodyText(erased);
-  assert(body.startsWith("Entry text erased on 2026-11-01, reason: "), `the placeholder: ${body}`);
+  assert(body.startsWith("Entry text erased on 1 November 2026, reason: "), `the placeholder: ${body}`);
   assert(!body.endsWith("reason: .") && body.endsWith("."), `the reason is named: ${body}`);
   assert(erased.footnote !== null && text(erased.footnote).startsWith("The entry stays so the order of events is kept."), "the note");
   for (const e of [erased, live]) {

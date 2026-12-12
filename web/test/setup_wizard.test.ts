@@ -53,7 +53,7 @@ function rep(results: readonly ReportResult[]): Report {
 }
 
 function failure(field: string): ReportResult {
-  return { check: "FieldUnset", severity: "failure", acknowledged: false, key: `k:${field}`, field, step: null, values: [] };
+  return { check: "FieldUnset", severity: "failure", acknowledged: false, key: `k:${field}`, field, step: null, values: [], rule: null };
 }
 
 function row(email: string, role: string, state: InvitationRow["state"] = "invited", id = "1"): InvitationRow {
@@ -305,9 +305,11 @@ test("r_nf_03_setup_stage_bar_marks_the_current_stage_and_links_only_done_ones",
   const links = nav.descendants().filter((e) => e.localName === "a").map((e) => e.getAttribute("href"));
   eq(links, ["/app/programmes/7/setup/programme"], "only the done stage of the draft links back");
   const words = byAttr(nav, "data-stage").map((e) => e.textContent);
-  eq(words[0], "✓1. Start, complete", "a done stage says so");
-  eq(words[2], "33. Applicants, current stage", "the current stage says so");
-  eq(words[3], "○4. Evaluation and money, not started", "an upcoming stage says so");
+  eq(words[0], "✓Start: Complete", "a done stage says so");
+  eq(words[2], "3Applicants: Current stage", "the current stage says so");
+  eq(words[3], "4Evaluation: Not started", "an upcoming stage says so");
+  const compact = nav.descendants().find((e) => e.getAttribute("id") === "setup-stages-compact-label");
+  eq(compact?.textContent, "Stage 3 of 7: Applicants", "the narrow-screen line names the stage");
   eq(sinkUses, [], "no HTML sink reached");
 });
 
@@ -330,7 +332,7 @@ test("r_nf_03_setup_summary_panel_is_a_named_aside_with_change_links", () => {
 test("i67_setup_keeps_the_approver_notice_and_a_place_for_the_override", () => {
   freshDom();
   const notice = asFake(approverNotice());
-  assert(notice.textContent.includes("I-67"), "the notice names I-67");
+  assert(notice.textContent.includes("has not worked on this draft"), "the notice explains who may approve");
   assert(notice.textContent.includes("Nobody chooses that person"), "no approver choice");
   const slot = asFake(approverOverrideSlot());
   eq(slot.getAttribute("id"), "setup-approver-override", "the named place");
@@ -370,7 +372,7 @@ test("r_cf_03_setup_team_tables_and_status_table_group_by_role_group", () => {
   const tables = asFake(teamTables(team));
   eq(byAttr(tables, "data-group").map((e) => e.getAttribute("data-group")), ["drafting", "judging", "operations"], "three tables");
   eq(byAttr(tables, "data-status").map((e) => e.getAttribute("data-status")), ["granted", "accepted", "planned"], "the statuses");
-  assert(tables.textContent.includes("Refused under SoD-09"), "a vault refusal names the rule only");
+  assert(tables.textContent.includes("Reference: SoD-09"), "a vault refusal names the rule only");
   assert(tables.textContent.includes("From 7 Nov 2026, no end date"), "the role dates as a person reads them");
   const status = asFake(statusTable(team, false));
   assert(status.textContent.includes("Not needed"), "Operations need no identity check");

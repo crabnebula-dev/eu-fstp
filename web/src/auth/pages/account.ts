@@ -161,10 +161,13 @@ function methodLabel(method: string): string {
 export function mount(): void {
   const { main, alert } = frame('account.title', 'account-error');
   appShell(main);
+  main.classList.add('account-page');
+  const heading = main.querySelector('h1');
+  if (heading !== null) main.prepend(h('header', { class: 'setup-heading' }, [heading, h('p', {}, [t('account.intro')])]));
   const status = statusRegion('account-status');
   const sessions = h('ul', { id: 'sessions-list', class: 'items', 'aria-labelledby': 'sessions-heading' });
   const devices = h('ul', { id: 'devices-list', class: 'items', 'aria-labelledby': 'devices-heading' });
-  const add = h('button', { id: 'passkey-add', type: 'button', class: 'secondary' }, [
+  const add = h('button', { id: 'passkey-add', type: 'button', class: ['ui-button', 'ui-button--primary'].join(' ') }, [
     t('account.passkey.add'),
   ]) as HTMLButtonElement;
   let account: string | null = null;
@@ -182,7 +185,7 @@ export function mount(): void {
     clear(sessions);
     for (const s of items) {
       const detailId = `session-${s.id}-detail`;
-      const end = h('button', { type: 'button', class: 'secondary', 'aria-describedby': detailId }, [
+      const end = h('button', { type: 'button', class: ['ui-button', 'ui-button--secondary'].join(' '), 'aria-describedby': detailId }, [
         s.current ? t('account.session.signout') : t('account.session.end'),
       ]);
       end.addEventListener('click', () => endSession(s));
@@ -191,9 +194,9 @@ export function mount(): void {
       ]);
       sessions.append(
         h('li', s.current ? { 'aria-current': 'true' } : {}, [
-          h('strong', {}, [methodLabel(s.method)]),
+          h('div', {}, [h('strong', {}, [methodLabel(s.method)]),
           ...(s.current ? [' ', h('span', { class: 'tag' }, [t('account.session.current')])] : []),
-          detail,
+          detail]),
           end,
         ]),
       );
@@ -206,19 +209,20 @@ export function mount(): void {
     const got = devicesOf(r.body);
     account = got.account;
     clear(devices);
-    for (const d of got.devices) {
+    if (got.devices.length === 0) devices.append(h('li', {}, [t('account.device.none')]));
+    for (const [index, d] of got.devices.entries()) {
       const suffix = d.id.slice(-6);
-      const remove = h('button', { type: 'button', class: 'secondary' }, [
-        t('account.device.remove', { suffix }),
+      const remove = h('button', { type: 'button', class: ['ui-button', 'ui-button--secondary'].join(' '), 'aria-label': t('account.device.remove', { suffix }) }, [
+        t('account.device.remove_short'),
       ]);
       remove.addEventListener('click', () => removeDevice(d));
       devices.append(
         h('li', d.current ? { 'aria-current': 'true' } : {}, [
-          h('strong', {}, [t('account.device.label', { suffix })]),
+          h('div', {}, [h('strong', {}, [t('account.device.number', { n: String(index + 1) })]),
           ...(d.current ? [' ', h('span', { class: 'tag' }, [t('account.device.current')])] : []),
           ...(d.suspect ? [' ', h('span', { class: 'tag' }, [t('account.device.disabled')])] : []),
-          ' ',
-          remove,
+          h('p', {}, [t('account.device.label', { suffix })])]),
+          ...(got.devices.some((other) => other.id !== d.id && !other.suspect) ? [remove] : []),
         ]),
       );
     }
@@ -299,8 +303,8 @@ export function mount(): void {
     'aria-describedby': 'display-name-hint',
   }) as HTMLInputElement;
   const nameNow = h('p', { id: 'display-name-now' });
-  const saveName = h('button', { id: 'display-name-save', type: 'submit' }, [t('account.name.save')]);
-  const clearName = h('button', { id: 'display-name-clear', type: 'button', class: 'secondary' }, [
+  const saveName = h('button', { id: 'display-name-save', type: 'submit', class: ['ui-button', 'ui-button--secondary'].join(' ') }, [t('account.name.save')]);
+  const clearName = h('button', { id: 'display-name-clear', type: 'button', class: ['ui-button', 'ui-button--secondary'].join(' ') }, [
     t('account.name.clear'),
   ]);
   const nameForm = h('form', { id: 'display-name-form', novalidate: '' }, [

@@ -8,7 +8,7 @@ export type AuthMessageId = keyof typeof MESSAGES;
 const MESSAGES = {
   'error.cancelled': 'The passkey request was cancelled, or this device has no passkey for this site. Try again.',
   'error.unsupported': 'This browser cannot use passkeys on this site. Try another browser or device.',
-  'error.refused': 'This was not accepted. Check the link, or start again.',
+  'error.refused': "You cannot perform this action with your current access.",
   'error.session': 'Your session has ended. Sign in again.',
   'error.unavailable': 'The service could not complete this now. Try again later.',
   'error.malformed': 'The reply could not be used. Try again.',
@@ -27,6 +27,7 @@ const MESSAGES = {
   'footer.accessibility': 'Accessibility statement',
   'footer.imprint': 'Imprint',
   'footer.terms': 'Terms of use',
+  'footer.data_act': 'Data Act information',
   'footer.attribution': 'This service runs on the FSTP platform.',
   // ADR-034: the funding card of each active programme (I-69, R-NF-04).
   'funding.label': 'EU funding',
@@ -111,6 +112,11 @@ const MESSAGES = {
   'recovery.approve': 'Approve the recovery',
   'recovery.approved': 'The recovery is approved. The account holder can now finish it.',
 
+  'shell.menu': 'Menu',
+  'shell.dark': 'Switch to dark theme',
+  'shell.light': 'Switch to light theme',
+  'account.intro': 'Manage the passkeys and sessions that give access to your account.',
+  'account.device.none': 'You have no passkeys. Add one to sign in from this device.',
   'account.title': 'Security',
   // Interim, design section 15.0 (2026-10-31): the way back to the home page.
   'account.nav': 'Main navigation',
@@ -131,6 +137,7 @@ const MESSAGES = {
   // The app shell of the account page (appshell.ts), as `home/messages.en.ts` words it.
   'shell.brand_home': ', FSTP home',
   'shell.chip': 'Signed in as {roles}',
+  'shell.signed_in': 'Signed in as',
   'shell.chip_none': 'Signed in',
   'shell.role_join': ', ',
   'shell.mailbox': 'Mailbox',
@@ -139,6 +146,10 @@ const MESSAGES = {
   'shell.notifications': 'Notifications',
   'shell.tools': 'Account tools',
   'shell.security': 'Security',
+  'shell.help': 'Get help',
+  'shell.help_text': 'For help with access or your organisation’s settings, contact a tenant administrator.',
+  'shell.accessibility': 'Accessibility information',
+  'shell.signout_retry': 'Your session could not be ended. Try again.',
   'shell.tools_heading': 'Account',
   'role.programme_manager': 'Programme manager',
   'role.call_drafter': 'Call drafter',
@@ -166,6 +177,8 @@ const MESSAGES = {
   'account.session.signout': 'Sign out',
   'account.session.ended': 'The session is ended.',
   'account.devices': 'Passkeys',
+  'account.device.number': 'Passkey {n}',
+  'account.device.remove_short': 'Remove',
   'account.device.label': 'Passkey ending {suffix}',
   'account.device.current': 'Used for this session',
   'account.device.disabled': 'Disabled. Remove it and add a new passkey.',

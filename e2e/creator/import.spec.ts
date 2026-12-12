@@ -65,6 +65,7 @@ function changed(a: Draft, b: Draft): string[] {
 async function upload(m1: Person, origin: string, p: string): Promise<void> {
   await m1.page.goto(`${origin}${APP.creatorStart(p)}`);
   await m1.page.locator('[data-start="import"]').click();
+  await m1.page.locator(CREATOR_UI.startContinue).click();
   await m1.page.locator(CREATOR_UI.importFile).setInputFiles(ANNEX);
   await m1.page.locator(CREATOR_UI.importUpload).click();
   await expect(m1.page).toHaveURL((u) => u.pathname === APP.creatorImports(p));

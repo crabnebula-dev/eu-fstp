@@ -120,6 +120,27 @@ export class FakeNode extends EventTarget {
     this.append(...nodes);
   }
 
+  after(...nodes: (FakeNode | string)[]): void {
+    const parent = this.parentNode;
+    if (parent === null) {
+      return;
+    }
+    const at = parent.childNodes.indexOf(this);
+    const next = parent.childNodes[at + 1] ?? null;
+    for (const n of nodes) {
+      parent.insertBefore(typeof n === "string" ? new FakeText(n) : n, next);
+    }
+  }
+
+  replaceWith(...nodes: (FakeNode | string)[]): void {
+    const parent = this.parentNode;
+    if (parent === null) {
+      return;
+    }
+    this.after(...nodes);
+    parent.removeChild(this);
+  }
+
   contains(other: FakeNode | null): boolean {
     for (let n: FakeNode | null = other; n !== null; n = n.parentNode) {
       if (n === this) {

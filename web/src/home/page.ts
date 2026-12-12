@@ -25,7 +25,7 @@
 //   approvals;
 // - the open calls, which anyone may read, in an "Other places" aside.
 //
-// The first card is the primary card. Interim, pending the lead: the
+// The first card with work waiting is the primary card. Interim, pending the lead: the
 // recent activity of the design needs the activity log filtered by the
 // visibility function (I-93), which this release does not have, so it
 // is left out rather than shown empty. A count whose read fails is
@@ -49,7 +49,7 @@
 //
 // Every element is built with `h`, and every text goes in as a text node.
 // This file reads; `view.ts` draws the cards, rows and notices on the
-// component kit (`ui/kit.ts`, ADR-014).
+// component kit (`ui/`, ADR-014).
 
 import { call } from "../applicant/client.js";
 import { frame, stateLabel } from "../applicant/ui.js";
@@ -59,7 +59,7 @@ import type { Label } from "../core/i18n.js";
 import { isIntakeQueue, isBoard } from "../coordinator/models.js";
 import { isRankingView } from "../committee/models.js";
 import { isIrcCase } from "../irc/models.js";
-import { type ProgrammeRow, readProgrammes } from "../creator/model.js";
+import { type ProgrammeRow, programmeName, readProgrammes } from "../creator/model.js";
 import { isScoreSheet } from "../reviewer/models.js";
 import {
   type AssignmentSummary,
@@ -73,6 +73,7 @@ import {
   readOp,
   record,
 } from "../reviewer/kit.js";
+import { decodeDisplayName } from "../admin/team/model.js";
 import { type MyRoles, type OwnProposal, WORK_PATHS, type Work, type WorkItem, workOf } from "./model.js";
 import { mailboxCount } from "../mailbox/pages.js";
 import { teamInvitationCount } from "../applicant/invitations.js";
@@ -80,8 +81,10 @@ import { decodeQueue, type QueueRow } from "../grant/models.js";
 import { homeLabel } from "./nav.js";
 import { myRoles } from "./session.js";
 import { journeyNav } from "../journey/links.js";
-import { callout, skeleton } from "../ui/kit.js";
-import { type HomeCard, cardElement, otherRolesCard, plainLinks, queueHealth, signatoryCard, stateLine } from "./view.js";
+import { button } from "../ui/button.js";
+import { banner } from "../ui/feedback.js";
+import { loading } from "../ui/kit.js";
+import { type HomeCard, applicantActs, cardElement, countWaits, primaryIndex, otherRolesCard, plainLinks, queueHealth, signatoryCard, stateLine } from "./view.js";
 
 /** The path of one onboarding step (`onboarding/routes.ts`). */
 function ONBOARDING_STEP(step: "organisation" | "administrators"): string {
@@ -278,11 +281,12 @@ function cards(w: Work, own: readonly ProposalInfo[], c: Counts): { readonly mai
       intro: null,
       body: p === undefined ? [journeyNav(id)] : [stateLine(p.state, stateLabel(p.state), p.proposal), journeyNav(id)],
       items: [i, ...of((x) => x.kind === "grant" && x.href === `/app/grants/${id}`)],
+      waiting: p !== undefined && applicantActs(p.state),
     });
   }
   const proposals = of((x) => x.kind === "proposals" || (x.kind === "grants" && x.group === "applicant"));
   if (proposals.length > 0) {
-    out.push({ id: "home-applications", title: homeLabel("home.group.applicant"), intro: null, body: [], items: proposals });
+    out.push({ id: "home-applications", title: homeLabel("home.group.applicant"), intro: null, body: [], items: proposals, waiting: false });
   }
   const guardian = of((x) => x.group === "guardian");
   if (guardian.length > 0) {
@@ -295,6 +299,7 @@ function cards(w: Work, own: readonly ProposalInfo[], c: Counts): { readonly mai
       intro: null,
       body: guardian.map((i) => journeyNav(i.href.split("/")[3] ?? "")),
       items: guardian,
+      waiting: false,
     });
   }
 
@@ -307,6 +312,7 @@ function cards(w: Work, own: readonly ProposalInfo[], c: Counts): { readonly mai
       intro: homeLabel("home.knock_out.intro"),
       body: [],
       items: coordinator,
+      waiting: countWaits(c.knockOut),
     });
     if (c.queue !== null) {
       after.push(queueHealth(c.queue));
@@ -322,6 +328,7 @@ function cards(w: Work, own: readonly ProposalInfo[], c: Counts): { readonly mai
       intro: homeLabel("home.to_review_payments.intro"),
       body: [],
       items: [{ kind: "operations", href: WORK_PATHS.operations, text: { id: "home.work.payment_review", args: {} }, group: "committee" }],
+      waiting: true,
     });
   }
 
@@ -334,6 +341,7 @@ function cards(w: Work, own: readonly ProposalInfo[], c: Counts): { readonly mai
       intro: homeLabel("home.to_score.intro"),
       body: [],
       items: assignments,
+      waiting: countWaits(c.toScore),
     });
   }
 
@@ -346,6 +354,7 @@ function cards(w: Work, own: readonly ProposalInfo[], c: Counts): { readonly mai
       intro: homeLabel("home.to_rank.intro"),
       body: [],
       items: committee,
+      waiting: countWaits(c.toRank),
     });
   }
 
@@ -358,21 +367,24 @@ function cards(w: Work, own: readonly ProposalInfo[], c: Counts): { readonly mai
       intro: homeLabel("home.irc.intro"),
       body: [],
       items: irc,
+      waiting: countWaits(c.irc),
     });
   }
 
-  // J0, J1, J2: the tenant admin.
+  // J0, J1, J2: the tenant admin. The onboarding item is there only
+  // while the organisation waits for its activation.
   const onboarding = of((x) => x.kind === "onboarding");
-  if (onboarding.length > 0) {
+  const settingUp = onboarding.length > 0;
+  if (settingUp || of((x) => x.group === "tenant_admin").length > 0) {
     out.push({
       id: "home-org",
       title: homeLabel("home.admin.org"),
-      intro: homeLabel("home.admin.org.intro"),
+      intro: homeLabel(settingUp ? "home.admin.org.intro" : "home.admin.org.intro_active"),
       body: [
         plainLinks([
           // ADR-028 record of lane L20: whether everything runs, in plain words.
           { href: WORK_PATHS.system, text: homeLabel("home.work.system"), work: "system" },
-          { href: ONBOARDING_STEP("organisation"), text: homeLabel("home.work.org") },
+          ...(settingUp ? [{ href: ONBOARDING_STEP("organisation"), text: homeLabel("home.work.org") }] : []),
           { href: WORK_PATHS.branding, text: homeLabel("home.work.branding"), work: "branding" },
           { href: WORK_PATHS.terminology, text: homeLabel("home.work.terminology"), work: "terminology" },
           { href: WORK_PATHS.erasures, text: homeLabel("home.work.erasures"), work: "erasures" },
@@ -381,26 +393,31 @@ function cards(w: Work, own: readonly ProposalInfo[], c: Counts): { readonly mai
         ]),
       ],
       items: [],
+      waiting: false,
     });
-    out.push({
-      id: "home-setup",
-      title: homeLabel("home.admin.setup"),
-      intro: homeLabel("home.admin.setup.intro"),
-      body: [],
-      items: onboarding,
-    });
+    if (settingUp) {
+      out.push({
+        id: "home-setup",
+        title: homeLabel("home.admin.setup"),
+        intro: homeLabel("home.admin.setup.intro"),
+        body: [],
+        items: onboarding,
+        waiting: true,
+      });
+    }
     out.push({
       id: "home-members",
       title: homeLabel("home.admin.members"),
-      intro: c.admins === null ? homeLabel("home.admin.members.intro") : counted("home.admin.members.count", c.admins),
-      body: [plainLinks([{ href: ONBOARDING_STEP("administrators"), text: homeLabel("home.work.admins") }])],
+      intro: c.admins !== null ? counted("home.admin.members.count", c.admins) : homeLabel(settingUp ? "home.admin.members.intro" : "home.admin.members.intro_active"),
+      body: settingUp ? [plainLinks([{ href: ONBOARDING_STEP("administrators"), text: homeLabel("home.work.admins") }])] : [],
       // SA-11: the member page of the organisation.
       items: of((x) => x.kind === "members"),
+      waiting: false,
     });
   }
   const setup = of((x) => x.group === "tenant_admin" && x.kind !== "onboarding" && x.kind !== "members");
   if (setup.length > 0) {
-    out.push({ id: "home-programmes", title: homeLabel("home.admin.programmes"), intro: null, body: [], items: setup });
+    out.push({ id: "home-programmes", title: homeLabel("home.admin.programmes"), intro: null, body: [], items: setup, waiting: false });
   }
 
   // M5: the Operations queues.
@@ -412,13 +429,14 @@ function cards(w: Work, own: readonly ProposalInfo[], c: Counts): { readonly mai
       intro: homeLabel("home.operations.intro"),
       body: [],
       items: operations,
+      waiting: false,
     });
   }
 
   // J1, J3: the programme staff.
   const programme = of((x) => x.group === "programme");
   if (programme.length > 0) {
-    out.push({ id: "home-programme", title: homeLabel("home.group.programme"), intro: null, body: [], items: programme });
+    out.push({ id: "home-programme", title: homeLabel("home.group.programme"), intro: null, body: [], items: programme, waiting: false });
   }
   return { main: out, after };
 }
@@ -429,10 +447,6 @@ function isProgrammeList(v: unknown): v is { readonly programmes: readonly Progr
 }
 
 /** Whether the caller holds the tenant admin role and nothing else. */
-function adminOnly(r: MyRoles): boolean {
-  return r.tenantAdmin && r.roles.length === 0;
-}
-
 /** Mounts the home page. */
 export function mountHome(): void {
   const f = frame(homeLabel("home.title"));
@@ -441,12 +455,10 @@ export function mountHome(): void {
   const intro = h("div", { class: "home-intro" });
   f.heading.id = "home-title";
   f.main.prepend(h("div", { class: "ui-page-head" }, [h("div", {}, [f.heading, intro])]));
-  const loading = h("div", { "aria-busy": "true" }, [h("p", { class: "fstp-visually-hidden" }, [homeLabel("home.loading")]), skeleton(6)]);
-  const home = h("section", { id: "home", "aria-labelledby": "home-title" }, [loading]);
+  const home = h("section", { id: "home", "aria-labelledby": "home-title" }, [loading(homeLabel("home.loading"), 6)]);
   f.main.append(home);
   const failed = (): void => {
-    f.alert.textContent = homeLabel("home.failed");
-    f.alert.hidden = false;
+    f.alerts.show([homeLabel("home.failed")]);
     home.replaceChildren();
   };
   (async () => {
@@ -460,7 +472,7 @@ export function mountHome(): void {
       // ADR-021: until the organisation is activated, a person the setup
       // gate holds back sees one plain notice and nothing else.
       home.replaceChildren(
-        callout("info", [homeLabel("home.setup_notice")], { id: "home-setup-notice", role: "status", "data-setup": "" }),
+        banner({ tone: "info", body: [homeLabel("home.setup_notice")], live: "polite", id: "home-setup-notice", data: { "data-setup": "" } }),
       );
       return;
     }
@@ -468,10 +480,9 @@ export function mountHome(): void {
       failed();
       return;
     }
-    if (adminOnly(a.roles)) {
-      const title = homeLabel("home.admin.title");
-      f.heading.replaceChildren(title);
-      document.title = homeLabel("home.document_title", { page: title });
+    if (!a.setup) {
+      const name = await readOp(browserEnv(document.body), "me.display_name", {}, (v): v is { display_name: string | null } => decodeDisplayName(v) !== undefined);
+      if (name.ok && name.data.display_name) f.heading.textContent = homeLabel("home.greeting", { name: name.data.display_name });
     }
     // ADR-021: before activation a tenant admin's home holds the
     // onboarding work alone, and reads nothing the cell refuses.
@@ -489,56 +500,64 @@ export function mountHome(): void {
       a.roles.tenantAdmin && !setup
         ? await readOp(browserEnv(document.body), "creator.list_programmes", {}, isProgrammeList)
         : null;
+    // The list names each programme too (R-NF-04), in the same read.
+    const listedProgrammes = programmes !== null && programmes.ok ? programmes.data.programmes : [];
     const all = workOf(
       a.roles,
       own,
       (c) => homeLabel("home.call", { id: c }),
       (p) => homeLabel("home.proposal", { id: p }),
-      programmes !== null && programmes.ok ? programmes.data.programmes.map((p) => p.id) : [],
+      listedProgrammes.map((p) => p.id),
+      new Map(listedProgrammes.flatMap((p) => {
+        const name = programmeName(null, p.name);
+        return name === null ? [] : [[p.id, name] as const];
+      })),
     );
+    // Once the organisation is active, onboarding is complete: the home
+    // shows no onboarding prompt (Daniel's user, 2026-12-11).
     const w: Work = setup
       ? { ...all, items: all.items.filter((i) => i.group === "tenant_admin" && i.kind === "onboarding") }
-      : all;
+      : { ...all, items: all.items.filter((i) => i.kind !== "onboarding") };
     const counts = await readCounts(w, a.roles);
     const { main, after } = cards(w, infos, counts);
     const everyone = w.items.filter((i) => i.group === "everyone");
     intro.replaceChildren(
       w.noRole
         ? h("p", { id: "home-no-role" }, [homeLabel("home.no_role")])
-        : h("p", {}, [homeLabel(adminOnly(a.roles) ? "home.admin.intro" : "home.intro")]),
+        : h("p", {}, [homeLabel(setup ? "home.setup_status" : "home.intro")]),
     );
     // What waits for the person comes first, one notice per row.
     const notices: HTMLElement[] = [];
     // ADR-021: until the organisation is activated, a tenant admin reads
     // that only onboarding runs, and where the activation is.
     if (setup) {
-      notices.push(
-        callout(
-          "warning",
-          [
-            h("p", {}, [
-              homeLabel("home.setup_admin"),
-              " ",
-              h("a", { href: "/app/admin/onboarding/summary", "data-setup-link": "" }, [homeLabel("home.setup_admin.link")]),
-            ]),
-          ],
-          { id: "home-setup-admin", "data-setup": "" },
-        ),
-      );
+      notices.push(h("section", { id: "home-setup-admin", "data-setup": "" }, [
+        h("div", {}, [
+          h("h2", {}, [homeLabel("home.setup_title")]),
+          h("p", {}, [homeLabel("home.setup_admin")]),
+        ]),
+        button({
+          kind: "link",
+          href: WORK_PATHS.onboarding,
+          label: homeLabel("home.setup_admin.link"),
+          variant: "primary",
+          data: { "data-setup-link": "", "data-work": "onboarding" },
+        }),
+      ]));
     }
     // Lane m6/mailbox: the way to the work waiting for the caller.
     const open = setup ? null : await mailboxCount();
     if (open !== null) {
       notices.push(
-        callout(
-          open === 0 ? "neutral" : "info",
-          [
+        banner({
+          tone: open === 0 ? "neutral" : "info",
+          body: [
             h("a", { href: WORK_PATHS.mailbox, "data-mailbox-link": "", "data-open": String(open) }, [
               open === 0 ? homeLabel("home.mailbox_none") : homeLabel("home.mailbox", { count: String(open) }),
             ]),
           ],
-          { id: "home-mailbox" },
-        ),
+          id: "home-mailbox",
+        }),
       );
     }
     // F-079, ADR-038: the team invitations addressed to the person, shown
@@ -546,30 +565,31 @@ export function mountHome(): void {
     const invited = setup ? null : await teamInvitationCount();
     if (invited !== null && invited > 0) {
       notices.push(
-        callout(
-          "info",
-          [
+        banner({
+          tone: "info",
+          body: [
             h("a", { href: "/app/team-invitations", "data-team-invitations": String(invited) }, [
               homeLabel("home.team_invitations", { count: String(invited) }),
             ]),
           ],
-          { id: "home-team-invitations" },
-        ),
+          id: "home-team-invitations",
+        }),
       );
     }
+    const lead = primaryIndex(main);
     const work = h("div", { id: "home-work", class: "home-layout" }, [
-      h("div", { class: "home-cards" }, [...main.map((c, n) => cardElement(c, n === 0)), ...after]),
+      h("div", { class: "home-cards" }, [...main.map((c, n) => cardElement(c, !setup && n === lead)), ...after]),
       ...(setup
         ? []
         : [
             h("aside", { class: "home-aside", "aria-label": homeLabel("home.other_places") }, [
-              cardElement({ id: "home-calls", title: homeLabel("home.group.everyone"), intro: homeLabel("home.calls.intro"), body: [], items: everyone }, false),
+              cardElement({ id: "home-calls", title: homeLabel("home.group.everyone"), intro: homeLabel("home.calls.intro"), body: [], items: everyone, waiting: false }, false),
             ]),
           ]),
     ]);
     home.replaceChildren(
       ...(notices.length === 0 ? [] : [h("div", { class: "home-notices" }, notices)]),
-      work,
+      ...(setup ? [] : [work]),
       ...signatoryCard(w.signatories),
       ...otherRolesCard(w.other),
     );

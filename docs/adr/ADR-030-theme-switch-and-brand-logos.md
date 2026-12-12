@@ -20,12 +20,12 @@ The number is the next free one: ADR-028 and ADR-029 are taken by lanes L19 and 
 | --- | --- |
 | Values | `system`, `light`, `dark`. The default is `system` |
 | Where it is kept | A tenant record `ThemeSet { account, theme }` in the tenant ledger. The tenant state keeps the latest value per account. So it follows the person across devices, and backups carry it with the ledger |
-| Operation | `me.set_theme`, an action open to any signed-in account for its own preference. Class `Personal`, not high-risk, web only, no MCP tool. The switch sends it only on a change. Before the organisation is activated, the setup gate of ADR-021 refuses it as it refuses every operation outside onboarding |
+| Operation | `me.set_theme`, an action open to any signed-in account for its own preference. Class `Personal`, not high-risk, web only, no MCP tool. The switch sends it only on a change. Signed-in accounts may save their own theme before or after activation. |
 | No flash | The `/app/` shell is written with `data-theme="light"` or `data-theme="dark"` on `<html>` when the session's account chose one. `system` writes no attribute, so the CSS media query decides. No inline script, no cookie and no browser storage are used |
-| Where the switch is | The sidebar foot of every `/app/` page, beside Account: one icon button, a moon on a light page and a sun on a dark one, replacing the first design's three radio buttons. A click applies the opposite theme at once and then saves it. While the choice is System, the device decides which icon shows, and the first click saves an explicit choice. Its name is "Switch to dark theme" or "Switch to light theme", it carries the same text as its tooltip, and the icon is drawn in CSS because the DOM allowlist holds no SVG |
-| Toggle decision | Decided by Daniel on 2026-11-22: a single sun/moon toggle replaces the three-way selector. The stored values stay `system`, `light` and `dark`, and no way back to System is offered |
+| Where the switch is | The signed-in app header contains one theme button. A CSS half-filled disc reverses direction between light and dark. The accessible name and tooltip describe the switch to the opposite theme. |
+| Theme choice | The device supplies the system default. The first click applies and saves an explicit light or dark preference. |
 | Public pages `/p` | System. They read no cookie and run no script (`script-src 'none'`) |
-| Sign-in pages `/auth` | System. The auth shell is a static file. Interim, pending Daniel: a signed-in auth page could read the preference later. The tenant logo shows there from the stable paths `/brand/logo/light` and `/brand/logo/dark`, which answer the current logo uncached, or 404 |
+| Sign-in pages `/auth` | Security and the signed-in app use the account’s saved theme. Other auth pages follow the device. The tenant logo shows there from the stable paths `/brand/logo/light` and `/brand/logo/dark`, which answer the current logo uncached, or 404 |
 | Vault origin pages | System. They run on another origin, which never sees the app session |
 | Emails and PDFs | Light only. A message or a document has no viewer preference |
 

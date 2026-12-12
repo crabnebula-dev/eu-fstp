@@ -183,6 +183,11 @@ test.describe('J6 assigned reviewers', () => {
 
     await openPage(r1, cell.origin, REVIEW_PAGES.rankingSummary(assignmentOf(s, 'x', 'r1')));
     const writes = watchWrites(r1, /\/ranking-summary$/);
+    // The title and neutral summary start from the proposal's own.
+    await expect(r1.locator(REVIEW_UI.summary.title)).not.toHaveValue('');
+    await expect(r1.locator(REVIEW_UI.summary.neutral)).not.toHaveValue('');
+    await r1.locator(REVIEW_UI.summary.title).fill('');
+    await r1.locator(REVIEW_UI.summary.neutral).fill('');
     await r1.locator(REVIEW_UI.summary.submit).click();
     for (const f of [REVIEW_UI.summary.title, REVIEW_UI.summary.neutral, REVIEW_UI.summary.rationale]) {
       await expectFieldError(r1, f);

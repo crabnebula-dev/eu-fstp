@@ -240,9 +240,9 @@ impl Surface {
     pub const fn colour(self, mode: ThemeMode) -> Rgb {
         match (self, mode) {
             (Surface::Surface0, ThemeMode::Light) => Rgb::hex(0xFF_FF_FF),
-            (Surface::Surface1, ThemeMode::Light) => Rgb::hex(0xF7_F8_FA),
-            (Surface::Surface0, ThemeMode::Dark) => Rgb::hex(0x0F_13_18),
-            (Surface::Surface1, ThemeMode::Dark) => Rgb::hex(0x16_1B_21),
+            (Surface::Surface1, ThemeMode::Light) => Rgb::hex(0xFA_FA_FA),
+            (Surface::Surface0, ThemeMode::Dark) => Rgb::hex(0x09_09_0B),
+            (Surface::Surface1, ThemeMode::Dark) => Rgb::hex(0x11_11_13),
         }
     }
 }

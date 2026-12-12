@@ -28,26 +28,21 @@
 //   `aside a[data-nav="profile"]` opens `/app/me`.
 //
 // Each link has `data-nav` naming it, and the current page's link has
-// `aria-current="page"`. The shell builds the navigation at once with
-// Home, the pages anyone signed in may open, and Account. The role links
-// and the role chip need `me.roles`, which only the shell reads
-// (`session.ts`). When that read answers, `showRoles` fills every shell
-// on the page and every one built later. So a feature entry or a page
-// test that never loads the shell makes no extra request, and this
-// module imports nothing from `gen/api.ts`.
-//
-// Until the read answers, the shell does not guess. The sidebar list
-// holds placeholder rows and the role line a placeholder bar, and the
-// top bar holds no Mailbox or Notifications link. When the answer comes
-// (`showRoles`, or `showNoRoles` for any other answer), the links take
-// their place once, so no link appears and then moves or goes away.
+// `aria-current="page"`. Four rows reserve space while roles load.
+// The resolved roles determine the page links. Payment review work can
+// add Operations later. Account links remain available throughout.
 
 import { type Child, h } from "../core/dom.js";
 import { type I18n, type Label, createI18n } from "../core/i18n.js";
-import { icon, navIcon } from "../auth/icons.js";
+import { accountMenu } from "../auth/accountmenu.js";
+import { loginPathFor } from "../auth/next.js";
+import { BRAND_MARK, BRAND_NAME, fillBrand } from "../auth/tenant.js";
+import { button } from "../ui/button.js";
+import { themeSwitch } from "../auth/theme.js";
+import { navIcon } from "../auth/icons.js";
 import { HOME_LABELS } from "./messages.en.js";
 import { type MyRoles, type NavLink, WORK_PATHS, chipRoles, navOf } from "./model.js";
-import { type Theme, applyTheme, currentTheme, deviceIsDark, effectiveTheme, shellLogos, toggledTheme } from "../shell/theme.js";
+import { type Theme, shellLogos } from "../shell/theme.js";
 
 let catalogue: I18n | null = null;
 
@@ -93,6 +88,19 @@ const PLACEHOLDER_ROWS = 4;
  */
 let setup = false;
 
+/**
+ * Whether the roles read said nobody is signed in, on a page that anyone
+ * may open. The top bar then offers Sign in instead of the Account menu,
+ * and the page has no sidebar.
+ */
+let signedOut = false;
+
+/** The signed-in person's own display name, once read, or null. */
+let displayName: string | null = null;
+
+/** The tenant's name for the brand, once read, or null. */
+let tenantLabel: string | null = null;
+
 /** The attribute that marks the link list of a site navigation. */
 const LIST = "data-site-nav";
 
@@ -109,6 +117,9 @@ function item(l: NavLink, current: string): HTMLElement {
   const attrs: Record<string, string> = { href: l.href, "data-nav": l.kind };
   if (l.href === current || (l.kind === "home" && current === "/app")) {
     attrs["aria-current"] = "page";
+  }
+  if (l.kind === "onboarding" && current.startsWith("/app/admin/onboarding/") && current !== l.href) {
+    attrs["aria-current"] = "location";
   }
   return h("li", l.kind === "account" ? { class: "sidebar-account" } : {}, [h("a", attrs, [...navIcon(l.kind), homeLabel(l.label)])]);
 }
@@ -157,39 +168,9 @@ export function installThemeSwitch(save: (t: Theme) => Promise<boolean>): void {
   saveTheme = save;
 }
 
-/**
- * The theme toggle at the end of the top bar (ADR-030): one button that shows a
- * moon on a light page and a sun on a dark one, and switches to the other.
- * With the choice still System, the device decides what shows, and the
- * first click saves an explicit choice. The label names the action, which
- * is the button's state for a screen reader.
- */
-function themeSwitch(save: (t: Theme) => Promise<boolean>): HTMLElement {
-  const button = h("button", { type: "button", class: "theme-toggle", "data-slot": "theme" });
-  const show = (): void => {
-    const showing = effectiveTheme(currentTheme(), deviceIsDark());
-    const next = showing === "dark" ? "light" : "dark";
-    const name = homeLabel(`nav.theme.to_${next}`);
-    button.setAttribute("aria-label", name);
-    button.setAttribute("title", name);
-    const glyph = showing === "dark" ? "sun" : "moon";
-    button.setAttribute("data-icon", glyph);
-    button.replaceChildren(icon(glyph));
-    button.setAttribute("data-theme-showing", showing);
-  };
-  button.addEventListener("click", () => {
-    const next = toggledTheme(currentTheme(), deviceIsDark());
-    applyTheme(next);
-    show();
-    void save(next);
-  });
-  show();
-  return button;
-}
-
-/** Who is signed in, at the top of the sidebar: a default avatar and the roles. */
+/** Who is signed in, at the top of the sidebar: a default avatar, their name when they set one, and their roles in words. */
 function accountBlock(): HTMLElement {
-  return h("div", { class: "sidebar-me" }, [h("p", { class: "role-chip", "data-slot": "role", [CHIP]: true }, [chipContent()])]);
+  return h("div", { class: "sidebar-me" }, [h("p", { class: "role-chip", "data-slot": "role", [CHIP]: true }, chipContent())]);
 }
 
 /**
@@ -225,19 +206,26 @@ function chipText(roles: MyRoles | null): Label {
  * for assistive technology only, with the whole sentence as its tooltip.
  * A placeholder bar while the roles load.
  */
-function chipContent(): Child {
+function chipContent(): Child[] {
   if (!settled) {
-    return h("span", { class: "ui-skeleton__line", "aria-hidden": "true" });
+    return [h("span", { class: "ui-skeleton__line", "aria-hidden": "true" })];
   }
+  if (signedOut) return [];
   const named = known === null ? [] : chipRoles(known);
+  const name = displayName === null ? [] : [h("span", { class: "role-chip__name", "data-me-name": "" }, [displayName])];
   if (named.length === 0) {
-    return h("span", { class: "role-chip__text" }, [chipText(known)]);
+    return [h("span", { class: "role-chip__who" }, [...name, h("span", { class: "role-chip__text" }, [chipText(known)])])];
   }
   const roles = named.map((r) => homeLabel(`role.${r}`)).join(homeLabel("nav.role_join"));
-  return h("span", { class: "role-chip__text", title: chipText(known) }, [
-    h("span", { class: "sr-only" }, [homeLabel("nav.signed_in_as"), " "]),
-    roles,
-  ]);
+  return [
+    h("span", { class: "role-chip__who" }, [
+      ...name,
+      h("span", { class: "role-chip__text", title: chipText(known) }, [
+        h("span", { class: "sr-only" }, [homeLabel("nav.signed_in_as"), " "]),
+        roles,
+      ]),
+    ]),
+  ];
 }
 
 /**
@@ -259,7 +247,15 @@ export function siteNav(): HTMLElement {
 
 /** The sidebar: the account block, then the site navigation. */
 function sidebar(): HTMLElement {
-  return h("aside", { class: "sidebar", "aria-label": homeLabel("nav.label") }, [accountBlock(), siteNav(), accountNav()]);
+  const menu = h("button", {
+    type: "button", class: "shell-menu", "aria-controls": "workspace-links", "aria-expanded": "false",
+  }, [homeLabel("nav.menu")]);
+  menu.addEventListener("click", () => {
+    menu.setAttribute("aria-expanded", String(menu.getAttribute("aria-expanded") !== "true"));
+  });
+  return h("aside", { class: "sidebar", "aria-label": homeLabel("nav.label"), hidden: signedOut }, [
+    accountBlock(), menu, h("div", { id: "workspace-links" }, [siteNav()]),
+  ]);
 }
 
 /** The number of messages to act on, once the shell read it (lane m6/mailbox). */
@@ -312,16 +308,19 @@ function brandMark(): HTMLElement[] {
     typeof document === "object" && document !== null && typeof document.querySelector === "function"
       ? shellLogos(document)
       : { light: null, dark: null };
-  const name = h("span", {}, [homeLabel("nav.brand"), h("span", { class: "sr-only" }, [homeLabel("nav.brand_home")])]);
+  const words = tenantLabel ?? homeLabel("nav.brand");
+  const home = h("span", { class: "sr-only" }, [homeLabel("nav.brand_home")]);
   if (logos.light === null && logos.dark === null) {
-    return [h("span", { class: "brand-mark", "aria-hidden": "true" }, ["F"]), name];
+    const mark = tenantLabel === null ? [h("span", { class: "brand-mark", "aria-hidden": "true", [BRAND_MARK]: "" }, ["F"])] : [];
+    return [...mark, h("span", { [BRAND_NAME]: "" }, [words]), home];
   }
   const img = (src: string, mode: string): HTMLElement => h("img", { class: `brand-logo brand-logo--${mode}`, src, alt: "" });
   const images =
     logos.light !== null && logos.dark !== null
       ? [img(logos.light, "light"), img(logos.dark, "dark")]
       : [img(logos.light ?? logos.dark ?? "", "any")];
-  return [...images, h("span", { class: "sr-only" }, [homeLabel("nav.brand"), homeLabel("nav.brand_home")])];
+  // The logo stands for the name, which assistive technology still reads.
+  return [...images, h("span", { class: "sr-only", [BRAND_NAME]: "" }, [words]), home];
 }
 
 /** The attribute that marks the top bar list of Mailbox and Notifications. */
@@ -343,6 +342,39 @@ function workTools(): HTMLElement[] {
   ];
 }
 
+/** The marker of the Account menu, which Sign in replaces for a visitor. */
+const ACCOUNT = "data-account-menu";
+
+/** The marker of the Sign in link of a visitor's top bar. */
+const SIGN_IN = "data-sign-in";
+
+/** Hides or shows `el` through its `hidden` attribute. */
+function hide(el: Element, hidden: boolean): void {
+  if (hidden) el.setAttribute("hidden", "");
+  else el.removeAttribute("hidden");
+}
+
+/** The Sign in link of a visitor's top bar: the login page, which brings them back here. */
+function signInLink(): HTMLElement {
+  return button({ kind: "link", variant: "primary", size: "small", href: loginPathFor(here()), label: homeLabel("nav.sign_in"), data: { [SIGN_IN]: "" } });
+}
+
+/**
+ * Help, then the Account menu for a signed-in person or Sign in for a
+ * visitor. The menu waits, hidden, until the roles read says which.
+ */
+function accountTools(): HTMLElement[] {
+  const [help, user] = accountMenu(accountNav());
+  if (signedOut) return [...(help === undefined ? [] : [help]), signInLink()];
+  const out: HTMLElement[] = help === undefined ? [] : [help];
+  if (user !== undefined) {
+    user.setAttribute(ACCOUNT, "");
+    hide(user, !settled);
+    out.push(user);
+  }
+  return out;
+}
+
 /**
  * The top bar: the tenant mark that links home, then at the end
  * Mailbox, Notifications and the theme toggle.
@@ -353,7 +385,8 @@ function topBar(): HTMLElement {
       h("a", { class: "brand", href: WORK_PATHS.home, "data-brand": "home" }, brandMark()),
       h("span", { class: "topbar-spacer" }),
       h("ul", { class: "topbar-tools", [WORK_TOOLS]: true }, workTools()),
-      ...(saveTheme === null ? [] : [themeSwitch(saveTheme)]),
+      ...accountTools(),
+      ...(saveTheme === null ? [] : [themeSwitch(saveTheme, (next) => homeLabel(`nav.theme.to_${next}`))]),
     ]),
   ]);
 }
@@ -369,7 +402,7 @@ export function appShell(main: HTMLElement): HTMLElement[] {
   }
   main.setAttribute("tabindex", "-1");
   const skip = h("a", { class: "skip-link", href: `#${main.id}` }, [homeLabel("nav.skip_to_main")]);
-  return [skip, topBar(), h("div", { class: "page-body" }, [sidebar(), main])];
+  return [skip, topBar(), h("div", { class: signedOut ? "page-body page-body--public" : "page-body" }, [sidebar(), main])];
 }
 
 /**
@@ -389,25 +422,73 @@ export function showSetup(): void {
  * navigation lists, the role chips and the top bar work links.
  */
 function refresh(): void {
-  for (const list of Array.from(document.querySelectorAll(`ul[${LIST}]`))) {
-    const l = links(known);
-    list.replaceChildren(...(list.getAttribute(LIST) === "tools" ? l.tools : l.main));
+  for (const list of Array.from(document.querySelectorAll(`ul[${LIST}="main"]`))) {
+    list.replaceChildren(...links(known).main);
   }
   for (const chip of Array.from(document.querySelectorAll(`[${CHIP}]`))) {
-    chip.replaceChildren(chipContent());
+    chip.replaceChildren(...chipContent());
+  }
+  for (const menu of Array.from(document.querySelectorAll(`[${ACCOUNT}]`))) {
+    if (signedOut) {
+      menu.replaceWith(signInLink());
+    } else {
+      hide(menu, !settled);
+    }
+  }
+  if (signedOut) {
+    for (const aside of Array.from(document.querySelectorAll("aside.sidebar"))) {
+      hide(aside, true);
+      aside.parentElement?.classList.add("page-body--public");
+    }
+    // The home page is closed to a visitor, and the page gate removes a
+    // link to it, so the brand becomes the tenant's name or logo, unlinked.
+    for (const tools of Array.from(document.querySelectorAll(`ul[${WORK_TOOLS}]`))) {
+      const bar = tools.parentElement;
+      if (bar === null) continue;
+      const brands = Array.from(bar.children).filter((c) => c.hasAttribute("data-brand"));
+      if (brands.some((b) => b.localName === "span")) continue;
+      for (const b of brands) b.remove();
+      bar.prepend(h("span", { class: "brand", "data-brand": "visitor" }, brandMark().slice(0, -1)));
+    }
   }
   for (const list of Array.from(document.querySelectorAll(`ul[${WORK_TOOLS}]`))) {
-    list.replaceChildren(...workTools());
+    if ((list.children.length > 0) !== (settled && !setup)) list.replaceChildren(...workTools());
   }
 }
 
 /**
- * The roles read answered without roles: no session on a public page,
- * a setup refusal or a failed read. The navigation then shows Home and
+ * Nobody is signed in on a page anyone may open (`/app/invitation`,
+ * `/app/connect`): the top bar offers Sign in, with no Account menu,
+ * Security link or Sign out, and the page has no sidebar.
+ */
+export function showSignedOut(): void {
+  signedOut = true;
+  settled = true;
+  refresh();
+}
+
+/** Shows the signed-in person's own display name at the top of every sidebar. */
+export function showDisplayName(name: string | null): void {
+  const v = name?.trim() ?? "";
+  displayName = v === "" ? null : v;
+  refresh();
+}
+
+/** Shows the tenant's name in every brand of the page, and of every top bar built later. */
+export function showTenantName(name: string | null): void {
+  if (name === null) return;
+  tenantLabel = name;
+  fillBrand(document, name);
+}
+
+/**
+ * The roles read answered without roles for someone signed in: a setup
+ * refusal or a failed read. The navigation then shows Home and
  * the pages anyone signed in may open, as `navOf` gives them without
  * roles, in place of its placeholders.
  */
 export function showNoRoles(): void {
+  signedOut = false;
   settled = true;
   refresh();
 }
@@ -418,6 +499,7 @@ export function showNoRoles(): void {
  */
 export function showRoles(roles: MyRoles): void {
   known = roles;
+  signedOut = false;
   settled = true;
   refresh();
 }
@@ -428,8 +510,18 @@ export function showRoles(roles: MyRoles): void {
  * assigned reviewer who holds no Operations role.
  */
 export function showReviewWork(): void {
+  if (reviewWork) return;
   reviewWork = true;
-  if (known !== null) {
-    showRoles(known);
+  if (known === null) return;
+  const destinations = navOf(known, reviewWork, setup);
+  const index = destinations.findIndex((link) => link.kind === "operations");
+  const operations = destinations[index];
+  if (operations === undefined) return;
+  const following = new Set(destinations.slice(index + 1).map((link) => link.href));
+  for (const list of Array.from(document.querySelectorAll(`ul[${LIST}="main"]`))) {
+    const anchors = Array.from(list.getElementsByTagName("a"));
+    if (anchors.some((a) => a.getAttribute("data-nav") === operations.kind)) continue;
+    const next = anchors.find((a) => following.has(a.getAttribute("href") ?? ""));
+    list.insertBefore(item(operations, here()), next?.parentElement ?? null);
   }
 }

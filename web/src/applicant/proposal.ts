@@ -10,6 +10,7 @@
 // in a modal dialog before it sends anything (WCAG 2.2 SC 3.3.4). Cancel
 // and Escape close it.
 
+import { formalName } from "../ui/format.js";
 import { h } from "../core/dom.js";
 import { journeyNav } from "../journey/links.js";
 import { applicationPlan, applicationSection, loadApplication } from "./application.js";
@@ -29,23 +30,13 @@ import {
   type ProposalState,
   withdrawOffered,
 } from "./rules.js";
-import {
-  APP,
-  type Frame,
-  button,
-  clearAlert,
-  fieldError,
-  focusHeading,
-  frame,
-  run,
-  setStatus,
-  showFailure,
-  stateLabel,
-  statusRegion,
-  t,
-  textInput,
-} from "./ui.js";
+import { APP, type Frame, focusHeading, frame, run, showFailure, stateLabel, t } from "./ui.js";
 import { type ProposalInfo, decodeAccepted } from "./wire.js";
+import { button } from "../ui/button.js";
+import { inlineField, showFieldError, textField } from "../ui/form.js";
+import { setStatus, statusRegion } from "../ui/feedback.js";
+import { section } from "../ui/layout.js";
+import { linkRows } from "../ui/list.js";
 
 function actions(p: ProposalInfo): HTMLElement | null {
   const links: [string, string][] = [];
@@ -74,23 +65,33 @@ function actions(p: ProposalInfo): HTMLElement | null {
   if (p.role === "guardian" && guardianConsentOpen(p.state)) {
     links.push([APP.guardian(p.proposal), "proposal.link.guardian"]);
   }
-  if (links.length === 0) {
+  // The work that waits on this state leads: the guardian consent, the
+  // negotiation, then the stage 2 answers. The rest keep their order.
+  const leading = ["proposal.link.guardian", "proposal.link.negotiation", "proposal.link.stage2"];
+  const rank = (k: string): number => {
+    const i = leading.indexOf(k);
+    return i === -1 ? leading.length : i;
+  };
+  links.sort((a, b) => rank(a[1]) - rank(b[1]));
+  const [first, ...rest] = links;
+  if (first === undefined) {
     return null;
   }
-  return h("section", { "aria-labelledby": "proposal-actions" }, [
-    h("h2", { id: "proposal-actions" }, [t("proposal.actions")]),
-    h(
-      "ul",
-      { class: "fstp-list" },
-      links.map(([href, label]) => h("li", {}, [h("a", { href }, [t(label)])])),
-    ),
-  ]);
+  // The first job is the one primary; the others are quiet rows under it.
+  return section({
+    titleId: "proposal-actions",
+    title: t("proposal.actions"),
+    body: [
+      h("p", {}, [button({ kind: "link", href: first[0], label: t(first[1]), variant: "primary" })]),
+      ...(rest.length === 0 ? [] : [linkRows(rest.map(([href, label]) => ({ href, text: t(label) })))]),
+    ],
+  });
 }
 
 /** Opens the withdrawal dialog for `p`. Focus returns to `trigger` when it closes. */
 function openWithdraw(f: Frame, p: ProposalInfo, trigger: HTMLButtonElement): void {
-  const confirm = button("withdraw-confirm", t("withdraw.confirm"));
-  const cancel = button("withdraw-cancel", t("withdraw.cancel"));
+  const confirm = button({ kind: "plain", id: "withdraw-confirm", label: t("withdraw.confirm"), variant: "secondary" });
+  const cancel = button({ kind: "plain", id: "withdraw-cancel", label: t("withdraw.cancel"), variant: "secondary" });
   const failure = h("p", { id: "withdraw-error", role: "alert", class: "fstp-alert", hidden: true });
   const dialog = h(
     "div",
@@ -177,20 +178,20 @@ function openWithdraw(f: Frame, p: ProposalInfo, trigger: HTMLButtonElement): vo
 }
 
 function copyForm(f: Frame, p: ProposalInfo): HTMLElement {
-  const email = textInput("copy-email", t("copy.email"), { type: "email", autocomplete: "email", maxlength: 254 });
-  const send = button("copy-request", t("copy.request"), "submit");
-  const status = statusRegion("copy-status");
-  const form = h("form", { novalidate: true, "aria-labelledby": "copy-heading" }, [email.root, h("p", {}, [send])]);
+  const email = textField({ id: "copy-email", label: t("copy.email"), type: "email", autocomplete: "email", maxLength: 254 });
+  const send = button({ kind: "submit", id: "copy-request", label: t("copy.request"), variant: "secondary" });
+  const status = statusRegion({ id: "copy-status" });
+  const form = h("form", { novalidate: true, "aria-labelledby": "copy-heading" }, [inlineField(email, send)]);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    clearAlert(f);
+    f.alerts.clear();
     const to = email.control.value.trim();
     if (!isEmail(to)) {
-      fieldError(email.control, email.error, t("copy.invalid"));
+      showFieldError(email.control, email.error, t("copy.invalid"));
       email.control.focus();
       return;
     }
-    fieldError(email.control, email.error, null);
+    showFieldError(email.control, email.error, null);
     send.disabled = true;
     run(f, async () => {
       const r = await call("proposal.request_copy", { proposal: p.proposal }, { email: to }, decodeAccepted);
@@ -202,12 +203,7 @@ function copyForm(f: Frame, p: ProposalInfo): HTMLElement {
       setStatus(status, "saved", t("copy.done"));
     });
   });
-  return h("section", { "aria-labelledby": "copy-heading" }, [
-    h("h2", { id: "copy-heading" }, [t("copy.heading")]),
-    h("p", {}, [t("copy.intro")]),
-    form,
-    status,
-  ]);
+  return section({ titleId: "copy-heading", title: t("copy.heading"), body: [h("p", {}, [t("copy.intro")]), form, status] });
 }
 
 /**
@@ -236,7 +232,7 @@ function outcomePanel(state: ProposalState, reason = ""): HTMLElement[] {
     h("section", { id: "proposal-outcome", class: "card", "aria-labelledby": "proposal-outcome-heading" }, [
       h("p", { class: "card-kicker" }, [t(`outcome.${key}.kicker`)]),
       h("h2", { id: "proposal-outcome-heading" }, [t(`outcome.${key}.title`)]),
-      h("p", { class: "state-name" }, [t("outcome.formal", { state })]),
+      formalName(state),
       h("p", {}, [t(`outcome.${key}.text`)]),
       // O-54: an INELIGIBLE proposal shows the recorded knock-out reason.
       ...(key === "ineligible" && reason !== ""
@@ -253,7 +249,7 @@ function outcomePanel(state: ProposalState, reason = ""): HTMLElement[] {
  */
 export function mountProposal(id: string, done?: string): void {
   const f = frame(t("proposal.title"));
-  const outcome = statusRegion("proposal-status");
+  const outcome = statusRegion({ id: "proposal-status" });
   f.main.append(outcome);
   if (done !== undefined) {
     setStatus(outcome, "saved", done);
@@ -266,11 +262,12 @@ export function mountProposal(id: string, done?: string): void {
       return;
     }
     const title = h("h2", { id: "proposal-title" }, [p.title === "" ? t("proposal.untitled") : p.title]);
-    const state = h("p", {}, [
+    // I-96: the formal state name sits beside the label, on its line,
+    // out of sight until the Voyage line is on (site/ui.css).
+    const state = h("p", { class: "ui-meta" }, [
       t("proposal.state"),
       " ",
       h("strong", { id: "proposal-state", class: "badge badge--info", "data-state": p.state }, [stateLabel(p.state)]),
-      " ",
       h("span", { class: "state-name" }, [p.state]),
     ]);
     // R-JV-01: the progress map and the activity log of the proposal.
@@ -295,7 +292,7 @@ export function mountProposal(id: string, done?: string): void {
     }
     if (leadActionsOffered(p.role)) {
       if (withdrawOffered(p.state)) {
-        const w = button("proposal-withdraw", t("proposal.withdraw"));
+        const w = button({ kind: "plain", id: "proposal-withdraw", label: t("proposal.withdraw"), variant: "secondary" });
         w.addEventListener("click", () => {
           openWithdraw(f, p, w);
         });

@@ -94,7 +94,8 @@ export function siteLinks(roles: NavRoles | null): readonly SiteLink[] {
       out.push({ kind: 'operations', href: '/app/operations' });
     }
     if (roles.tenantAdmin) {
-      out.push({ kind: 'onboarding', href: '/app/admin/onboarding/summary' });
+      // Outside setup the organisation is active and onboarding is
+      // complete, so the navigation has no Onboarding entry.
       out.push({ kind: 'setup', href: '/app/setup/new' });
       out.push({ kind: 'creator', href: '/app/creator/new' });
       out.push({ kind: 'approvals', href: '/app/admin/approvals' });

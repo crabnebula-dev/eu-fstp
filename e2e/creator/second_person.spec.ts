@@ -119,7 +119,9 @@ test.describe('I-67 second approver', () => {
     await button.click();
     await confirmStepUp(a1);
     await expect(item).toHaveAttribute('data-status', 'approved');
-    expect((await readDraft(a1, origin, p)).status).not.toBe('draft');
+    expect((await readDraft(a1, origin, p)).status).toBe('active');
+    await a1.goto(`${origin}/app/programmes/${p}/studio/approval`);
+    await expect(a1.locator('[data-gate="active"] [role="status"]')).toHaveText('The programme is active.');
   });
 
   /**

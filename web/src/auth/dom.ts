@@ -34,6 +34,8 @@ const TAGS: ReadonlySet<string> = new Set([
   'a',
   'aside',
   'button',
+  'details',
+  'summary',
   'dialog',
   'div',
   'fieldset',
@@ -84,6 +86,7 @@ const ATTRIBUTES: ReadonlySet<string> = new Set([
   'rows',
   'spellcheck',
   'src',
+  'title',
   'type',
   'value',
 ]);

@@ -39,6 +39,9 @@ import {
   stripOf,
 } from "./model.js";
 import { buildRouteTree } from "./svg.js";
+import { emptyState } from "../ui/feedback.js";
+import { section } from "../ui/layout.js";
+import { instantWords, isProposalState, microsToMs } from "../ui/format.js";
 
 /** The paths of the voyager pages of proposal `p`. */
 export const JOURNEY_PAGE = Object.freeze({
@@ -95,6 +98,24 @@ function text(m: Msg): string {
   return label(m);
 }
 
+/**
+ * A sentence with each formal state name in brackets, such as " (STAGE1)",
+ * set apart as a `state-name` span (I-96): the name stays in the text and
+ * shows when the Voyage line is on (site/ui.css).
+ */
+function withFormalNames(s: string): (string | HTMLElement)[] {
+  const out: (string | HTMLElement)[] = [];
+  const re = / \(([A-Z][A-Z0-9_]*)\)/g;
+  let last = 0;
+  for (let m = re.exec(s); m !== null; m = re.exec(s)) {
+    if (!isProposalState(m[1] ?? "")) continue;
+    out.push(s.slice(last, m.index), h("span", { class: "state-name" }, [m[0]]));
+    last = m.index + m[0].length;
+  }
+  out.push(s.slice(last));
+  return out;
+}
+
 function k(key: string, args: Readonly<Record<string, string>> = {}): string {
   return label({ key, args });
 }
@@ -125,7 +146,7 @@ function panels(j: Journey): HTMLElement[] {
         hidden: !p.open,
       },
       [
-        h("h3", { id: `${p.id}-heading` }, [text(p.heading)]),
+        h("h3", { id: `${p.id}-heading` }, withFormalNames(text(p.heading))),
         h("h4", {}, [k("journey.help.what")]),
         h("p", {}, [text(p.what)]),
         h("h4", {}, [k("journey.help.who")]),
@@ -185,7 +206,7 @@ function progressBody(f: Frame, j: Journey, m: RouteMap, page: string): void {
         attrs["aria-current"] = "step";
       }
       return h("li", attrs, [
-        h("a", { href: i.href }, [text(i.label), " ", h("span", { class: "state-name" }, [`(${i.state})`])]),
+        h("a", { href: i.href }, [text(i.label), h("span", { class: "state-name" }, [` (${i.state})`])]),
         h("span", {}, [": ", text(i.statusWords)]),
       ]);
     }),
@@ -195,27 +216,27 @@ function progressBody(f: Frame, j: Journey, m: RouteMap, page: string): void {
   // state NOTE 10 leaves open (registry LEAD on `proposal.withdraw`).
   const withdraw = j.withdraw
     ? [
-        h("section", { id: "journey-withdraw", "aria-labelledby": "journey-withdraw-heading" }, [
-          h("h2", { id: "journey-withdraw-heading" }, [k("journey.withdraw.title")]),
-          h("p", {}, [k("journey.withdraw.body")]),
-          h("p", {}, [h("a", { class: "btn btn--danger", href: JOURNEY_PAGE.proposal(j.proposal) }, [k("journey.withdraw.action")])]),
-        ]),
+        section({
+          id: "journey-withdraw",
+          title: k("journey.withdraw.title"),
+          body: [
+            h("p", {}, [k("journey.withdraw.body")]),
+            h("p", {}, [h("a", { class: "btn btn--danger", href: JOURNEY_PAGE.proposal(j.proposal) }, [k("journey.withdraw.action")])]),
+          ],
+        }),
       ]
     : [];
   const body = h("div", { class: "journey-page" }, [
-    h("section", { id: "journey-map", "aria-labelledby": "journey-map-heading" }, [
-      h("h2", { id: "journey-map-heading" }, [k("journey.route.map_heading")]),
-      h("p", {}, [k("journey.route.map_hint")]),
-      h("div", { class: "route-frame" }, [map]),
-    ]),
-    h("section", { id: "journey-list", "aria-labelledby": "journey-list-heading" }, [
-      h("h2", { id: "journey-list-heading" }, [k("journey.route.list_title")]),
-      list,
-    ]),
-    h("section", { id: "journey-help", "aria-labelledby": "journey-help-heading" }, [
-      h("h2", { id: "journey-help-heading" }, [k("journey.route.help_title")]),
-      ...all,
-    ]),
+    section({
+      id: "journey-map",
+      title: k("journey.route.map_heading"),
+      body: [
+        h("p", {}, [k("journey.route.map_hint")]),
+        h("div", { class: "route-frame" }, [map]),
+      ],
+    }),
+    section({ id: "journey-list", title: k("journey.route.list_title"), body: [list] }),
+    section({ id: "journey-help", title: k("journey.route.help_title"), body: all }),
     ...withdraw,
   ]);
   // A node or list link opens its help panel in place, with no reload and
@@ -248,7 +269,6 @@ export function mountProgress(p: string): void {
   const f = frame(label({ key: "journey.route.title", args: {} }));
   f.main.append(
     h("p", { class: "voyage-label" }, [k("journey.route.subtitle")]),
-    h("p", { class: "state-name" }, [k("journey.route.proposal", { proposal: p })]),
     pageLinks(p, "progress"),
   );
   run(f, async () => {
@@ -301,10 +321,10 @@ function isKind(v: string): v is EntryKind {
   return (KINDS as readonly string[]).includes(v);
 }
 
-/** The display time of microseconds since the epoch: `YYYY-MM-DD HH:MM UTC`. */
+/** The display time of microseconds since the epoch, in words with the zone name. */
 function shown(micros: string): string {
-  const iso = isoOf(micros);
-  return iso === null ? micros : `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+  const ms = microsToMs(micros);
+  return (ms === null ? null : instantWords(ms)) ?? micros;
 }
 
 function entryEl(e: LogEntry): HTMLElement {
@@ -312,7 +332,7 @@ function entryEl(e: LogEntry): HTMLElement {
   const time = iso === null ? h("span", {}, [e.at]) : h("time", { datetime: iso }, [shown(e.at)]);
   const kids: HTMLElement[] = [
     h("p", { class: "diary-meta" }, [h("span", { class: "badge badge--info" }, [text(e.badge)]), " ", time]),
-    h("p", { class: "diary-body" }, [e.body.map(text).join(" ")]),
+    h("p", { class: "diary-body" }, withFormalNames(e.body.map(text).join(" "))),
   ];
   if (e.anchorPending) {
     kids.push(
@@ -364,7 +384,7 @@ function logBody(f: Frame, d: Diary, p: string): void {
   const log = activityLog(shownDiary, Number.isSafeInteger(pageParam) ? pageParam : 1);
   f.main.append(filterForm(p, present, chosen));
   if (log.entries.length === 0) {
-    f.main.append(h("p", {}, [k("journey.diary.empty")]));
+    f.main.append(emptyState({ title: k("journey.diary.empty_title"), text: k("journey.diary.empty") }));
     return;
   }
   f.main.append(h("ol", { class: "diary" }, log.entries.map(entryEl)));
@@ -401,7 +421,6 @@ export function mountActivity(p: string): void {
   const f = frame(label({ key: "journey.diary.title", args: {} }));
   f.main.append(
     h("p", {}, [k("journey.diary.subtitle")]),
-    h("p", { class: "state-name" }, [k("journey.route.proposal", { proposal: p })]),
     pageLinks(p, "activity"),
   );
   run(f, async () => {
@@ -436,7 +455,7 @@ export function stripElement(j: Journey): HTMLElement | null {
           attrs["aria-current"] = "step";
         }
         return h("li", attrs, [
-          k("journey.strip.item", { label: text(i.label), state: i.state }),
+          ...withFormalNames(k("journey.strip.item", { label: text(i.label), state: i.state })),
           h("span", { class: "sr-only" }, [`, ${k(`journey.strip.${i.status}`)}`]),
         ]);
       }),

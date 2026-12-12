@@ -17,13 +17,14 @@
 
 import { h } from "../../core/dom.js";
 import type { Label } from "../../core/i18n.js";
-import { busy, frame, hush, warn } from "../../creator/frame.js";
+import { frame, hush, warn } from "../../creator/frame.js";
+import { OTHER, usualChoice, usualValue } from "../../creator/usual.js";
+import { TEMPLATE_LICENCES } from "../licences.js";
 import { anyObject, call, report } from "../../creator/ops.js";
 import { labelOr, t } from "../i18n.js";
 import {
   LOGIN_METHODS,
   MCP_ROLES,
-  PAYMENT_MODES,
   mcpValue,
   microsToSeconds,
   nameSet,
@@ -34,6 +35,8 @@ import {
   secondsToMicros,
   type SettingParam,
 } from "../model.js";
+import { button } from "../../ui/button.js";
+import { choice, inputEl, selectField } from "../../ui/form.js";
 
 /** The operation that changes each setting (design section 2.2, J0). */
 const OPS: Readonly<Record<SettingParam, string>> = {
@@ -102,70 +105,93 @@ function currentText(param: SettingParam, v: unknown): string {
   }
 }
 
-/** One labelled checkbox. */
+/** One labelled checkbox, named by its id. */
 function box(id: string, value: string, label: Label, on: boolean, disabled = false): HTMLElement {
-  return h("div", { class: "fstp-check" }, [
-    h("input", { id, type: "checkbox", value, checked: on, disabled }),
-    h("label", { for: id }, [label]),
-  ]);
-}
-
-/** One labelled radio button of group `name`. */
-function radio(id: string, name: string, value: string, label: Label, on: boolean): HTMLElement {
-  return h("div", { class: "fstp-check" }, [
-    h("input", { id, type: "radio", name, value, checked: on }),
-    h("label", { for: id }, [label]),
-  ]);
+  const c = choice({ id, type: "checkbox", name: id, value, label, checked: on });
+  c.control.disabled = disabled;
+  return c.root;
 }
 
 function inputs(el: HTMLElement): HTMLInputElement[] {
   return Array.from(el.querySelectorAll("input")).filter((x): x is HTMLInputElement => x instanceof HTMLInputElement);
 }
 
+
+/** A whole number of seconds, typed on the numeric keypad. */
+function secondsInput(id: string): HTMLElement {
+  return h("input", { id, type: "text", inputmode: "numeric", autocomplete: "off", spellcheck: "false", "aria-describedby": `${id}.unit` });
+}
+
+/** The input with "seconds" after it. */
+function withSeconds(input: HTMLElement): HTMLElement {
+  return h("div", { class: "fstp-with-unit" }, [input, h("span", { class: "fstp-unit", id: `${input.id}.unit` }, [t.label("onboarding.unit.seconds")])]);
+}
+
+/**
+ * P-69: a select of the usual licences and Other, which shows a field for
+ * any other SPDX identifier. A licence in force outside the list selects
+ * Other with it filled in.
+ */
+function licenceEditor(v: unknown): { readonly el: HTMLElement; read(): unknown } {
+  const start = usualChoice(TEMPLATE_LICENCES, v);
+  const select = selectField({
+    id: "setting-value",
+    label: t.label("onboarding.p69.new"),
+    options: [
+      h("option", { value: "" }, [t.label("onboarding.setting.choose")]),
+      ...TEMPLATE_LICENCES.map((l) => h("option", { value: l, selected: start.choice === l }, [t.label(`onboarding.p69.${l}`)])),
+      h("option", { value: OTHER, selected: start.choice === OTHER }, [t.label("onboarding.p69.other")]),
+    ],
+  });
+  // The Other field keeps its hint after the input, so it stays hand-built.
+  const other = inputEl({ id: "setting-value.other", type: "text", autocomplete: "off", spellcheck: "false", "aria-describedby": "setting-value.other.hint" });
+  other.value = start.other;
+  const otherBox = h("div", { class: "fstp-other", hidden: start.choice !== OTHER }, [
+    h("label", { for: "setting-value.other" }, [t.label("onboarding.p69.other_value")]),
+    other,
+    h("p", { id: "setting-value.other.hint", class: "fstp-hint" }, [t.label("onboarding.p69.other_hint")]),
+  ]);
+  select.control.addEventListener("change", () => {
+    const chosen = select.control.value === OTHER;
+    otherBox.toggleAttribute("hidden", !chosen);
+    if (chosen) other.focus();
+  });
+  select.root.append(otherBox);
+  return {
+    el: select.root,
+    read: () => usualValue(TEMPLATE_LICENCES, select.control.value, other.value),
+  };
+}
+
 /** The control of `param`, and the reader of its value. Null from the reader means a problem. */
 function editor(param: SettingParam, v: unknown): { readonly el: HTMLElement; read(): unknown } {
   switch (param) {
-    case "p20": {
-      const select = h(
-        "select",
-        { id: "setting-value" },
-        PAYMENT_MODES.map((m) =>
-          h("option", { value: m, selected: v === m }, [m === "record_only" ? t.label("onboarding.p20.record_only") : t.label("onboarding.p20.execution")]),
-        ),
-      );
-      return {
-        el: h("div", { class: "fstp-control" }, [h("label", { for: "setting-value" }, [t.label("onboarding.setting.new")]), select]),
-        read: () => (select instanceof HTMLSelectElement ? select.value : null),
-      };
-    }
+    case "p20":
+      return { el: h("p", {}, [t.label("onboarding.payments.fact")]), read: () => "record_only" };
     case "p69":
+      return licenceEditor(v);
     case "p71": {
-      const input = h("input", { id: "setting-value", type: "text", spellcheck: "false", autocomplete: "off" });
-      const label = param === "p69" ? t.label("onboarding.p69.new") : t.label("onboarding.p71.new");
+      const input = secondsInput("setting-value");
       return {
-        el: h("div", { class: "fstp-control" }, [h("label", { for: "setting-value" }, [label]), input]),
-        read: () => {
-          const text = input instanceof HTMLInputElement ? input.value.trim() : "";
-          if (param === "p69") return text === "" ? null : text;
-          return secondsToMicros(text);
-        },
+        el: h("div", { class: "fstp-control" }, [h("label", { for: "setting-value" }, [t.label("onboarding.p71.new")]), withSeconds(input)]),
+        read: () => secondsToMicros(input instanceof HTMLInputElement ? input.value.trim() : ""),
       };
     }
     case "p70": {
       const on = new Set(strings(v));
       const set = h("fieldset", { id: "setting-value", class: "fstp-group" }, [
         h("legend", {}, [t.label("onboarding.setting.new")]),
-        ...LOGIN_METHODS.map((m) => box(`setting-value.${m}`, m, methodLabel(m), m === "passkey" || on.has(m), m === "passkey")),
+        ...LOGIN_METHODS.filter((m) => m === "passkey" || m === "magic_link").map((m) => box(`setting-value.${m}`, m, methodLabel(m), m === "passkey" || on.has(m), m === "passkey")),
       ]);
       return { el: set, read: () => nameSet(inputs(set).filter((x) => x.checked).map((x) => x.value)) };
     }
     case "p72": {
-      const idle = h("input", { id: "setting-value.idle", type: "text", inputmode: "numeric", autocomplete: "off" });
-      const absolute = h("input", { id: "setting-value.absolute", type: "text", inputmode: "numeric", autocomplete: "off" });
+      const idle = secondsInput("setting-value.idle");
+      const absolute = secondsInput("setting-value.absolute");
       const set = h("fieldset", { id: "setting-value", class: "fstp-group" }, [
         h("legend", {}, [t.label("onboarding.setting.new")]),
-        h("div", { class: "fstp-control" }, [h("label", { for: "setting-value.idle" }, [t.label("onboarding.p72.idle")]), idle]),
-        h("div", { class: "fstp-control" }, [h("label", { for: "setting-value.absolute" }, [t.label("onboarding.p72.absolute")]), absolute]),
+        h("div", { class: "fstp-control" }, [h("label", { for: "setting-value.idle" }, [t.label("onboarding.p72.idle")]), withSeconds(idle)]),
+        h("div", { class: "fstp-control" }, [h("label", { for: "setting-value.absolute" }, [t.label("onboarding.p72.absolute")]), withSeconds(absolute)]),
       ]);
       return {
         el: set,
@@ -192,8 +218,8 @@ function editor(param: SettingParam, v: unknown): { readonly el: HTMLElement; re
       const roleBox = h("fieldset", { class: "fstp-group" }, [h("legend", {}, [t.label("onboarding.p74.roles")]), ...roleBoxes]);
       const scope = h("fieldset", { class: "fstp-group" }, [
         h("legend", {}, [t.label("onboarding.p74.scope")]),
-        radio("setting-value.scope.every", "setting-value.scope", "every", t.label("onboarding.p74.scope_every"), every),
-        radio("setting-value.scope.listed", "setting-value.scope", "listed", t.label("onboarding.p74.scope_listed"), listed),
+        choice({ id: "setting-value.scope.every", type: "radio", name: "setting-value.scope", value: "every", label: t.label("onboarding.p74.scope_every"), checked: every }).root,
+        choice({ id: "setting-value.scope.listed", type: "radio", name: "setting-value.scope", value: "listed", label: t.label("onboarding.p74.scope_listed"), checked: listed }).root,
       ]);
       const set = h("fieldset", { id: "setting-value", class: "fstp-group" }, [
         h("legend", {}, [t.label("onboarding.setting.new")]),
@@ -239,10 +265,13 @@ export function mount(param: SettingParam): void {
     if (settings === null) return;
     current.textContent = currentText(param, settings[param]);
     const ed = editor(param, settings[param]);
-    const save = h("button", { id: "setting-save", type: "button", class: "fstp-primary" }, [t.label("onboarding.setting.save")]);
-    save.addEventListener(
-      "click",
-      busy(save, async () => {
+    const save = button({
+      kind: "action",
+      id: "setting-save",
+      label: t.label("onboarding.setting.save"),
+      variant: "primary",
+      onFailure: () => report(alert, { kind: "failed", reason: "network" }),
+      onPress: async () => {
         hush(alert);
         const value = ed.read();
         if (value === null) {
@@ -255,8 +284,8 @@ export function mount(param: SettingParam): void {
         const again = await call("tenant.settings", [], undefined, (v) => readSettings(v) !== null);
         const fresh = again.kind === "done" ? readSettings(again.body) : null;
         if (fresh !== null) current.textContent = currentText(param, fresh[param]);
-      }),
-    );
+      },
+    });
     box2.replaceChildren(ed.el, save, status);
     main.setAttribute("data-ready", "true");
   };

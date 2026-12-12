@@ -20,7 +20,7 @@
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { VirtualAuthenticator, test } from '../playwright.config';
 import { HOME } from '../navigation/support';
-import { DEMO_SIGNIN_FLAG, FrontDoor, OwnCell } from './contract';
+import { DEMO_SIGNIN_FLAG, DOOR, FrontDoor, OwnCell } from './contract';
 
 test.use({ navigationTimeout: 30_000, actionTimeout: 30_000 });
 
@@ -89,6 +89,42 @@ test.describe('demo inbox', () => {
       // The account holds a passkey now, so no offer: straight home.
       await confirm.waitForURL((u) => u.origin === own.cell.origin && u.pathname === HOME);
       await door.context.close();
+    } finally {
+      await own.stop();
+    }
+  });
+
+  test('administrator invitation opens from the demo confirmation', async ({ browser }) => {
+    const own = await OwnCell.start([DEMO_SIGNIN_FLAG]);
+    try {
+      const door = await FrontDoor.open(browser, own.cell);
+      await expect(door.page.getByText(/Platform emails contain identifiers/)).toBeVisible();
+      await expect(door.page.locator('main')).not.toContainText(/\bI-27\b/);
+      await door.chooseScene('/demo/reset');
+      const page = await follow(door.context, door.signIn(DOOR.a1));
+      await page.waitForURL('**/app/**');
+      await page.goto(own.cell.origin + '/app/admin/onboarding/summary');
+      const address = 'setup-invite@e2e.invalid';
+      await page.goto(own.cell.origin + '/app/admin/onboarding/questions/invite');
+      await page.locator('#checklist-invite-email').fill(address);
+      await page.locator('#onboarding-save').click();
+      await page.locator('#stepup[data-demo="true"] #stepup-confirm').click();
+      const status = page.locator('#checklist-invite-status');
+      await expect(status).toContainText(address);
+      await status.getByRole('link').click();
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Demo mail');
+      await expect(page.locator('a')).toHaveCount(1);
+      await page.getByRole('link', { name: 'Open administrator invitations' }).click();
+      await expect(page).toHaveURL(own.cell.control + '/demo#admin-invitations');
+      const collected = page.getByRole('region', { name: 'Administrator invitations collected by the demo' });
+      await expect(collected.locator('h2:target')).toBeInViewport();
+      const dispatcher = page.getByRole('region', { name: 'Mail through the dispatcher' });
+      await expect(dispatcher).toContainText('No dispatcher mail yet.');
+      await expect(dispatcher).not.toContainText(address);
+      const invitation = collected.getByRole('link', { name: 'Open administrator invitation for ' + address });
+      await expect(invitation).toBeVisible();
+      await expect(invitation).toHaveAttribute('href', /\/auth\/invite#[0-9a-f]+$/);
+      await door.close();
     } finally {
       await own.stop();
     }

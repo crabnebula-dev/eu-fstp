@@ -54,7 +54,7 @@ export type ApplicantOp =
 /** Why a call gave no value. */
 export type Failure =
   | { readonly kind: "unavailable" }
-  | { readonly kind: "refused"; readonly code: string; readonly rule: string | null }
+  | { readonly kind: "refused"; readonly action?: boolean; readonly code: string; readonly rule: string | null }
   | { readonly kind: "failed"; readonly reason: "network" | "invalid_response" | "request" }
   | { readonly kind: "step_up" }
   | { readonly kind: "pending" };
@@ -79,10 +79,10 @@ function api(): ApiClient {
   return client;
 }
 
-function failureOf(o: ApiOutcome): Failure {
+function failureOf(o: ApiOutcome, action: boolean): Failure {
   switch (o.kind) {
     case "refused":
-      return Object.freeze({ kind: "refused", code: o.code, rule: o.rule });
+      return Object.freeze({ kind: "refused", code: o.code, rule: o.rule, action });
     case "failed":
       return Object.freeze({ kind: "failed", reason: o.reason });
     case "step_up_required":
@@ -124,5 +124,5 @@ export async function call<T>(
   if (o.kind === "done" && box.value !== null) {
     return Object.freeze({ ok: true, value: box.value });
   }
-  return Object.freeze({ ok: false, failure: failureOf(o) });
+  return Object.freeze({ ok: false, failure: failureOf(o, ref.method !== "GET") });
 }

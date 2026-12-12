@@ -37,10 +37,11 @@ const FULL = {
   calls: [{ call: "1", title: "Synthetic open call 2026" }, { call: "2" }],
   rounds: [{ round: "7", call: "1" }],
   drafts: [],
+  programmes: [{ programme: "1", name: "Synthetic Calls" }],
   signatories: [],
 };
 
-const EMPTY = { tenant_admin: false, roles: [], calls: [], rounds: [], drafts: [], signatories: [] };
+const EMPTY = { tenant_admin: false, roles: [], calls: [], rounds: [], drafts: [], programmes: [], signatories: [] };
 
 function roles(v: unknown): MyRoles {
   const r = readMyRoles(v);
@@ -65,6 +66,7 @@ test("i86_home_reader_takes_the_generated_me_roles_shape", () => {
     { ...EMPTY, roles: [{ role: "owner", programme: "1", calls: [] }] },
     { ...EMPTY, calls: [{ call: "1", title: "T", name: "Synthetic Person" }] },
     { ...EMPTY, rounds: [{ round: "1", call: "1", ballot: "x" }] },
+    { ...EMPTY, programmes: [{ programme: "1", name: "T", owner: "Synthetic Person" }] },
     { tenant_admin: false, roles: [], rounds: [], drafts: [] },
     { tenant_admin: false, roles: [], calls: [], rounds: [] },
     { ...EMPTY, drafts: [1] },
@@ -225,10 +227,17 @@ test("r_nf_03_nav_links_every_page_without_an_id_and_home_lists_the_rest", () =>
       assert(!namesAnId(l.href), `the navigation link ${l.href} needs no id`);
     }
     const w = workOf(r, null, name, untitled);
-    for (const i of w.items) {
+    // Outside setup the organisation is active: the home drops the
+    // onboarding item and the navigation has no Onboarding entry. During
+    // setup both hold it.
+    for (const i of w.items.filter((x) => x.kind !== "onboarding")) {
       if (!namesAnId(i.href)) {
         assert(hrefs.has(i.href), `the home link ${i.href} needs no id, so the navigation holds it`);
       }
+    }
+    assert(!nav.some((l) => l.kind === "onboarding"), "no Onboarding entry once active");
+    if (r.tenantAdmin) {
+      assert(navOf(r, false, true).some((l) => l.kind === "onboarding"), "the Onboarding entry during setup");
     }
     for (const want of ["/app/", "/app/proposals", "/app/calls"]) {
       assert(hrefs.has(want), `every signed-in person has ${want}`);

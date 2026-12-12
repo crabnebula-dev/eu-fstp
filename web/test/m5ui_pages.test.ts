@@ -89,7 +89,7 @@ test("r_nf_03_operations_page_lists_the_queue", async () => {
   await mountPostGrant(env({ "GET /me/payment-queue": [{ task: "release", request }] }, sent), "/app/operations");
   await new Promise((r) => setTimeout(r, 20));
   assert(text().includes("To release"), text().slice(0, 300));
-  assert(text().includes("SoD-04"), "the separation is stated");
+  assert(text().includes("Approver and releaser are different people"), "the separation is stated");
 });
 
 /** I-30 and P-30: a sent contract with an unsigned party of the caller offers the signature routes and the decline. */
@@ -127,9 +127,9 @@ test("r_rp_03_report_page_holds_back_approval_of_own_report", async () => {
   const mk = (report: string, mine: boolean): unknown => ({ report, kind: "audit_file", call: "2", programme: null, document: "00".repeat(32), template: "horizon-europe/audit_file/1", generated_by_me: mine, approved: false });
   await mountPostGrant(env({ "GET /programmes/5/reports": [mk("11", true), mk("12", false)] }, sent), "/app/programmes/5/reports");
   await new Promise((r) => setTimeout(r, 20));
-  assert(text().includes("Approve report 12"), "the other person's report can be approved");
-  assert(!text().includes("Approve report 11"), "an own report cannot");
-  assert(text().includes("you cannot approve it"), "the reason is shown");
+  assert(fakeDocument.getElementById("ops-report-approve-12") !== null, "the other person's report can be approved");
+  assert(fakeDocument.getElementById("ops-report-approve-11") === null, "an own report cannot");
+  assert(text().includes("You generated this report, so another person approves it."), "the reason is shown");
 });
 
 /** R-NF-03, I-96: a payment request reads as an ordinal and a milestone, never as its 64-bit reference, and the chip shows one label. */
@@ -141,7 +141,7 @@ test("r_nf_03_payment_labels_are_human_and_the_chip_is_not_doubled", async () =>
   await mountPostGrant(env({ "GET /grants/1001/payment-requests": [row] }, sent), "/app/grants/1001/payments");
   await new Promise((r) => setTimeout(r, 20));
   const t = text();
-  assert(t.includes("Payment request 1 for milestone 1"), t.slice(0, 400));
+  assert(t.includes("Payment request 1") && !t.includes("milestone 1"), t.slice(0, 400));
   assert(!t.includes(id), "the reference is not a label");
   assert(!t.includes("Open request"), "no raw id label");
   assert(t.includes("Under review (UNDER_REVIEW)"), "one visible label, the code kept as hidden text");
@@ -156,7 +156,8 @@ test("r_nf_03_operations_labels_have_no_raw_ids_or_enums", async () => {
   await mountPostGrant(env({ "GET /me/payment-queue": [{ task: "review", request }], "GET /me/contracts-awaiting-signature": toSign }, sent), "/app/operations");
   await new Promise((r) => setTimeout(r, 20));
   const t = text();
-  assert(t.includes("Payment request for milestone 1 of proposal 1001"), t.slice(0, 500));
+  assert(t.includes("Payment request of proposal 1001"), t.slice(0, 500));
+  assert(!t.includes("milestone 1"), "no milestone id");
   assert(!t.includes("Request 5563071439709405207"), "no raw id label");
   assert(t.includes("Contract of proposal 1001") && t.includes("Signed by the grantee"), t.slice(0, 600));
   assert(!t.includes("signed_by_grantee signed_by_grantee"), "no doubled enum");
@@ -219,4 +220,99 @@ test("i32_r_pr_02_failed_checks_name_who_acts", async () => {
   assert(t.includes("The automated checks did not pass."), t.slice(0, 600));
   assert(t.includes("The grantee acts next"), "the page names who acts");
   assert(t.includes("Acceptance checks: Not passed"), "a run that cannot come shows as not passed");
+});
+
+const MILESTONE = { milestone: "9", amount: "500.00", paid: "0.00", due: "2027-03-01", pending: null, available: "500.00", closed: false };
+
+/** I-58, R-NF-03: during negotiation the payment list offers no request; it says when one opens. */
+test("i58_payment_list_offers_no_request_before_execution", async () => {
+  prepare();
+  const sent: Sent[] = [];
+  await mountPostGrant(env({ "GET /grants/3/payment-requests": [], "GET /grants/3": OVERVIEW }, sent), "/app/grants/3/payments");
+  await new Promise((r) => setTimeout(r, 20));
+  assert(!text().includes("New payment request"), "no request link in negotiation");
+  assert(text().includes("once the contract is in force"), `when requests open: ${text().slice(0, 300)}`);
+});
+
+/** I-58: in execution the payment list offers the request form. */
+test("i58_payment_list_offers_a_request_in_execution", async () => {
+  prepare();
+  const sent: Sent[] = [];
+  const running = { ...OVERVIEW, state: "IN_EXECUTION", milestones: [MILESTONE] };
+  await mountPostGrant(env({ "GET /grants/3/payment-requests": [], "GET /grants/3": running }, sent), "/app/grants/3/payments");
+  await new Promise((r) => setTimeout(r, 20));
+  assert(text().includes("New payment request"), "the request link");
+  assert(!text().includes("once the contract is in force"), "no waiting line");
+});
+
+/** I-58: a failed overview read offers neither the link nor a guess about the state. */
+test("i58_payment_list_offers_nothing_when_the_state_is_unknown", async () => {
+  prepare();
+  const sent: Sent[] = [];
+  await mountPostGrant(env({ "GET /grants/3/payment-requests": [] }, sent), "/app/grants/3/payments");
+  await new Promise((r) => setTimeout(r, 20));
+  assert(!text().includes("New payment request") && !text().includes("once the contract is in force"), text().slice(0, 300));
+});
+
+/** I-58: the request form opened by address during negotiation shows no form. */
+test("i58_payment_form_is_not_offered_before_execution", async () => {
+  prepare();
+  const sent: Sent[] = [];
+  await mountPostGrant(env({ "GET /grants/3": OVERVIEW }, sent), "/app/grants/3/payments/new");
+  await new Promise((r) => setTimeout(r, 20));
+  assert(fakeDocument.getElementById("pay-form") === null, "no form");
+  assert(text().includes("once the contract is in force"), text().slice(0, 300));
+});
+
+/** I-58, R-NF-03: in execution the form picks a milestone the cell names and a licence from the list, never free text. */
+test("i58_payment_form_picks_milestones_and_licences_from_lists", async () => {
+  prepare();
+  const sent: Sent[] = [];
+  const running = { ...OVERVIEW, state: "IN_EXECUTION", milestones: [MILESTONE] };
+  await mountPostGrant(env({ "GET /grants/3": running }, sent), "/app/grants/3/payments/new");
+  await new Promise((r) => setTimeout(r, 20));
+  const ms = fakeDocument.getElementById("pay-milestone-1");
+  const lic = fakeDocument.getElementById("pay-licence-1");
+  assert(ms?.localName === "select", "the milestone is a select");
+  assert(lic?.localName === "select", "the licence is a select");
+  assert(ms.children.map((c) => c.getAttribute("value")).join(",") === "9", "the cell's milestone");
+  assert(lic.children.map((c) => c.getAttribute("value")).join(",") === ",CC-BY-4.0,CC-BY-SA-4.0,CC0-1.0,MIT,Apache-2.0,_other", "the licence list and Other");
+});
+
+/** I-58: in execution with no milestone named, the form says so instead of asking for a number. */
+test("i58_payment_form_without_milestones_asks_for_no_number", async () => {
+  prepare();
+  const sent: Sent[] = [];
+  await mountPostGrant(env({ "GET /grants/3": { ...OVERVIEW, state: "IN_EXECUTION" } }, sent), "/app/grants/3/payments/new");
+  await new Promise((r) => setTimeout(r, 20));
+  assert(fakeDocument.getElementById("pay-form") === null, "no form");
+  assert(text().includes("no milestone to claim yet"), text().slice(0, 300));
+});
+
+/** R-NF-03: Operations, reached only after activation, carries no onboarding prompt about org roles. */
+test("r_nf_03_operations_page_has_no_stale_onboarding_prompt", async () => {
+  prepare();
+  const sent: Sent[] = [];
+  await mountPostGrant(env({ "GET /me/payment-queue": [] }, sent), "/app/operations");
+  await new Promise((r) => setTimeout(r, 20));
+  assert(text().length > 0, "the page rendered");
+  assert(!text().includes("Org roles must be assigned") && !text().includes("onboarding"), text().slice(0, 400));
+});
+
+/** R-RP-03, R-NF-04: the operations page links each reporting programme by name and offers no number box; with none it says so. */
+test("r_rp_03_operations_links_report_programmes_by_name_without_a_number_box", async () => {
+  prepare();
+  const sent: Sent[] = [];
+  await mountPostGrant(env({ "GET /me/payment-queue": [], "GET /me/report-programmes": [{ id: "1", name: "Sunrise" }] }, sent), "/app/operations");
+  await new Promise((r) => setTimeout(r, 20));
+  const reports = fakeDocument.getElementById("ops-reports") as FakeElement | null;
+  assert(reports !== null, "the reports section");
+  const links = reports?.getElementsByTagName("a") ?? [];
+  assert(links.length === 1 && links[0]?.getAttribute("href") === "/app/programmes/1/reports", "one link to the programme's reports");
+  assert((links[0]?.textContent ?? "").includes("Sunrise"), "named, not numbered");
+  assert(fakeDocument.body.getElementsByTagName("input").length === 0, "no text box");
+  prepare();
+  await mountPostGrant(env({ "GET /me/payment-queue": [], "GET /me/report-programmes": [] }, sent), "/app/operations");
+  await new Promise((r) => setTimeout(r, 20));
+  assert(fakeDocument.getElementById("ops-reports-no-programme") !== null, "the empty state");
 });

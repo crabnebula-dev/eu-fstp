@@ -28,6 +28,7 @@ const OPS: readonly (readonly [string, string, string])[] = [
   ['admin.approvals', 'GET', '/api/v1/admin/approvals'],
   ['admin.approve_self_grant', 'POST', '/api/v1/admin/approvals/{approval}'],
   ['creator.get_draft', 'GET', '/api/v1/programmes/{programme}/draft'],
+  ['creator.get_report', 'GET', '/api/v1/programmes/{programme}/draft/report'],
   ['creator.invitations', 'GET', '/api/v1/programmes/{programme}/invitations'],
   ['creator.list_templates', 'GET', '/api/v1/creator/templates'],
   ['roles.grant', 'POST', '/api/v1/programmes/{programme}/roles'],
@@ -113,6 +114,28 @@ async function cell(page: Page, api: (method: string, path: string) => [number, 
 const NOT_FOUND: [number, unknown] = [404, { code: 'not_found', rule: null }];
 
 test.describe('W4a page wire', () => {
+  test('creator review keeps a refused invitation rule in keyboard-accessible help', async ({ page }) => {
+    await cell(page, (_method, path) => {
+      if (path === '/api/v1/programmes/7/draft') return [200, { revision: '4', spec: {}, status: 'draft' }];
+      if (path === '/api/v1/programmes/7/draft/report') return [200, {
+        revision: '4', results: [{ check: 'InviteeRefused', severity: 'failure', acknowledged: false,
+          detail: { invitation: '42', rule: 'SoD-02' } }],
+      }];
+      return NOT_FOUND;
+    });
+    await page.goto(`${ORIGIN}/app/programmes/7/creator/review`);
+    const row = page.locator('#report [data-check="InviteeRefused"]');
+    await expect(row).toContainText('An invitation breaks a separation of duties rule.');
+    await expect(row).toContainText('42');
+    await expect(row).not.toContainText('SoD-02', { useInnerText: true });
+    const reference = row.getByRole('button', { name: 'Decision reference', exact: true });
+    await reference.focus();
+    await reference.press('Enter');
+    await expect(row.getByText('Reference: SoD-02', { exact: true })).toBeVisible();
+    await reference.press('Space');
+    await expect(row.getByText('Reference: SoD-02', { exact: true })).toBeHidden();
+  });
+
   /**
    * R-LG-03, P-74: "every role" (`roles: null`) is an explicit choice.
    * An admin who limits the server and chooses no role sends an empty
@@ -167,10 +190,10 @@ test.describe('W4a page wire', () => {
       }
       return m !== null ? [200, { status: 'validated', outcome: 'validated' }] : NOT_FOUND;
     });
-    await page.goto(`${ORIGIN}/app/admin/onboarding/agreements`);
+    await page.goto(`${ORIGIN}/app/admin/onboarding/questions/agreed`);
     await expect(page.locator('main[data-ready="true"]')).toBeVisible();
-    await page.locator('#onboarding-save').click();
-    await expect(page.locator('#onboarding-error')).toContainText('has not recorded');
+    await expect(page.locator('#onboarding-save')).toBeDisabled();
+    await expect(page.locator('#onboarding-outcome')).toContainText('has not confirmed these agreements');
     expect(sent).toEqual([]);
   });
 
@@ -196,9 +219,9 @@ test.describe('W4a page wire', () => {
     });
     await page.goto(`${ORIGIN}/app/admin/approvals`);
     await expect(page.locator('main[data-ready="true"]')).toBeVisible();
-    await expect(page.locator('li[data-approval="self_grant"][data-id="a2"] [data-action="approve"]')).toHaveCount(0);
-    await page.locator('li[data-approval="self_grant"][data-id="a1"] [data-action="approve"]').click();
-    await expect(page.locator('li[data-approval="self_grant"][data-id="a1"]')).toHaveAttribute('data-status', 'approved');
+    await expect(page.locator('tr[data-approval="self_grant"][data-id="a2"] [data-action="approve"]')).toHaveCount(0);
+    await page.locator('tr[data-approval="self_grant"][data-id="a1"] [data-action="approve"]').click();
+    await expect(page.locator('tr[data-approval="self_grant"][data-id="a1"]')).toHaveAttribute('data-status', 'approved');
     expect(sent).toEqual([{ method: 'POST', path: '/api/v1/admin/approvals/a1', body: {} }]);
   });
 
@@ -226,14 +249,16 @@ test.describe('W4a page wire', () => {
     });
     await page.goto(`${ORIGIN}/app/programmes/p1/people`);
     await expect(page.locator('main[data-ready="true"]')).toBeVisible();
-    await page.locator('li[data-invitation="i1"] [data-action="grant"]').click();
+    await page.locator('tr[data-invitation="i1"] [data-action="grant"]').click();
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0]).toEqual({ method: 'POST', path: '/api/v1/programmes/p1/roles', body: { approval: 'a1', invitation: 'i1' } });
   });
 
   /**
    * J1, I-06 (lane m4/ops-roles-agents): a tenant admin sees the
-   * programme's current roles by account id. Ending an active role sends
+   * programme's current roles by account id. A suspension says so in
+   * words and names its rule in the help popover (SPEC 12: refusals name
+   * the rule). Ending an active role sends
    * `roles.end` with no member, and reinstating a suspended one sends
    * `roles.reinstate` with the reason, never an empty one.
    */
@@ -263,15 +288,24 @@ test.describe('W4a page wire', () => {
     await page.goto(`${ORIGIN}/app/programmes/p1/people`);
     await expect(page.locator('main[data-ready="true"]')).toBeVisible();
     await expect(page.locator('#bindings-section')).toBeVisible();
-    await expect(page.locator('li[data-binding="12"]')).toContainText('I-06');
-    await page.locator('li[data-binding="11"] [data-action="end"]').click();
+    // The row says what happened in words, and keeps the rule behind its help button.
+    const suspended = page.locator('tr[data-binding="12"]');
+    await expect(suspended).toContainText('Role suspended.');
+    await expect(suspended).not.toContainText('I-06', { useInnerText: true });
+    await suspended.getByRole('button', { name: 'Decision reference', exact: true }).click();
+    await expect(suspended.getByText('Reference: I-06', { exact: true })).toBeVisible();
+    await page.locator('tr[data-binding="11"] [data-action="end"]').click();
     await expect.poll(() => sent.length).toBe(1);
     expect(sent[0]).toEqual({ method: 'POST', path: '/api/v1/programmes/p1/roles/11/end', body: {} });
-    await page.locator('li[data-binding="12"] [data-action="reinstate"]').click();
+    // The suspended row has two actions, so they sit in its menu. Its
+    // "Reinstate" opens the reason form under the table.
+    await suspended.locator('button[aria-haspopup="menu"]').click();
+    await suspended.locator('[data-action="reinstate"]').click();
+    await page.locator('#reinstate-12-confirm').click();
     await expect(page.locator('#people-error')).toContainText('reason');
     expect(sent.length).toBe(1);
     await page.locator('#reason-12').fill('Synthetic clash resolved');
-    await page.locator('li[data-binding="12"] [data-action="reinstate"]').click();
+    await page.locator('#reinstate-12-confirm').click();
     await expect.poll(() => sent.length).toBe(2);
     expect(sent[1]).toEqual({
       method: 'POST',
@@ -291,6 +325,7 @@ test.describe('W4a page wire', () => {
     await page.goto(`${ORIGIN}/app/programmes/p1/creator/start`);
     await expect(page.locator('main[data-ready="true"]')).toBeVisible();
     await page.locator('[data-start="import"]').click();
+    await page.locator('#creator-start-continue').click();
     await page
       .locator('#import-file')
       .setInputFiles({ name: 'annex.md', mimeType: 'text/markdown', buffer: Buffer.from([0x23, 0x20, 0xff, 0xfe, 0x41]) });

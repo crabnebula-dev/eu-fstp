@@ -102,7 +102,7 @@ test.describe('the application on the proposal page', () => {
     await expect(plan.getByRole('heading', { level: 3, name: 'Plan' })).toBeVisible();
     await expect(plan.locator('#application-plan-tasks > li')).toHaveCount(1);
     await expect(plan.locator('.fstp-plan-milestone')).toHaveCount(1);
-    await expect(plan.locator('#application-plan-total')).toContainText('EUR');
+    await expect(plan.locator('#application-plan-total')).toContainText(/€[0-9]/);
     await expect(plan.locator('#application-plan-text'), 'the seeded work plan text').toContainText('Synthetic work plan for');
     await expect(plan.locator('#application-plan-text-missing')).toHaveCount(0);
     await expect(plan.locator('#application-plan-text-erased')).toHaveCount(0);

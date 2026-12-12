@@ -6,9 +6,12 @@
 // built with `h`, and every text goes in as a text node. Every control
 // has a bound label. A field error is linked to its field.
 
-import { clearError, linkError } from "../core/a11y.js";
-import { type Child, h } from "../core/dom.js";
+import { dayWords, instantWords, formalName, stateWords } from "../ui/format.js";
+import { h } from "../core/dom.js";
+import type { AlertRegion } from "../ui/feedback.js";
+import { ruleHelp } from "../ui/help.js";
 import { loading } from "../ui/kit.js";
+import { page } from "../ui/layout.js";
 import { isSetupRefusal } from "../core/setup.js";
 import { type ApprovedText, type I18n, type Label, createI18n } from "../core/i18n.js";
 import { CALLS_APPROVED, CALLS_LABELS } from "../calls/messages.en.js";
@@ -59,9 +62,9 @@ export function locale(): string {
   return i18n().locale;
 }
 
-/** The label of a proposal state. */
-export function stateLabel(s: ProposalState): Label {
-  return t(`state.${s}`);
+/** The words of a proposal state, from the one state map (`ui/format.ts`). */
+export function stateLabel(s: ProposalState): string {
+  return stateWords(s);
 }
 
 // ---------------------------------------------------------------------------
@@ -100,6 +103,8 @@ export interface Frame {
   /** The `h1` of the page. */
   readonly heading: HTMLElement;
   /** The page's `role="alert"` region, hidden while it is empty. */
+  readonly alerts: AlertRegion;
+  /** The root of `alerts`, for a page that still writes it directly. */
   readonly alert: HTMLElement;
 }
 
@@ -169,17 +174,13 @@ export function footer(m: MandatoryElements): HTMLElement {
  * the alert region. A second call starts again.
  */
 export function frame(title: Label): Frame {
-  document.documentElement.lang = locale();
-  document.title = t("app.document_title", { page: title });
   const root = rootElement();
   root.replaceChildren();
-  const heading = h("h1", {}, [title]);
-  const alert = h("p", { id: "page-alert", role: "alert", class: "fstp-alert", hidden: true });
-  const main = h("main", { id: "main" }, [heading, alert]);
+  const p = page({ title, documentTitle: t("app.document_title", { page: title }), lang: locale() });
   // The page shell: skip link, top bar, and the sidebar with the site
   // navigation (`docs/design/01-navigation-home.md`, 2026-11-01).
-  root.append(...appShell(main), footer(mandatoryElements()));
-  return { root, main, heading, alert };
+  root.append(...appShell(p.main), footer(mandatoryElements()));
+  return { root, main: p.main, heading: p.heading, alerts: p.alert, alert: p.alert.root };
 }
 
 /** The steps of a draft proposal, in the order of the `plan-editor` prototype. */
@@ -221,6 +222,8 @@ export function proposalSteps(id: string, current: ProposalStep): HTMLElement {
  * step's own name.
  */
 export function proposalHeading(f: Frame, state: ProposalState): void {
+  // In flow, so the heading reads as one line: the live region and the
+  // document title name it as "Your proposal (DRAFT)" (R-NF-03).
   f.heading.replaceChildren(t("steps.title"), " ", h("span", { class: "state-name" }, [`(${state})`]));
 }
 
@@ -230,83 +233,12 @@ export function proposalHeading(f: Frame, state: ProposalState): void {
  * script only, never from the Tab key.
  */
 export function focusHeading(f: Frame): void {
-  f.heading.setAttribute("tabindex", "-1");
   f.heading.focus();
 }
 
 // ---------------------------------------------------------------------------
-// Error summaries
+// Failures
 // ---------------------------------------------------------------------------
-
-/** One entry of an error summary: the field to focus and its message. */
-export interface SummaryItem {
-  readonly target: HTMLElement;
-  readonly message: string;
-}
-
-/** An error summary with a link to each field in error (WCAG 2.2 SC 3.3.1). */
-export interface ErrorSummary {
-  readonly root: HTMLElement;
-  /** Lists `items` and moves focus to the summary. An empty list hides it. */
-  show(items: readonly SummaryItem[]): void;
-  /** Hides the summary. */
-  clear(): void;
-}
-
-/** A hidden error summary whose ids start with `id`. */
-export function errorSummary(id: string): ErrorSummary {
-  const list = h("ul", {});
-  const root = h(
-    "div",
-    {
-      id,
-      role: "alert",
-      tabindex: "-1",
-      class: "fstp-summary",
-      "aria-labelledby": `${id}-heading`,
-      hidden: true,
-    },
-    [h("h2", { id: `${id}-heading` }, [t("form.errors.heading")]), list],
-  );
-  const clear = (): void => {
-    root.hidden = true;
-    list.replaceChildren();
-  };
-  return Object.freeze({
-    root,
-    show(items: readonly SummaryItem[]): void {
-      if (items.length === 0) {
-        clear();
-        return;
-      }
-      list.replaceChildren(
-        ...items.map((i) => {
-          const a = h("a", { href: `#${i.target.id}` }, [i.message]);
-          a.addEventListener("click", (ev) => {
-            ev.preventDefault();
-            i.target.focus();
-          });
-          return h("li", {}, [a]);
-        }),
-      );
-      root.hidden = false;
-      root.focus();
-    },
-    clear,
-  });
-}
-
-/** Shows `message` in the page's alert region. */
-export function showAlert(f: Frame, message: string): void {
-  f.alert.textContent = message;
-  f.alert.hidden = false;
-}
-
-/** Empties and hides the page's alert region. */
-export function clearAlert(f: Frame): void {
-  f.alert.textContent = "";
-  f.alert.hidden = true;
-}
 
 /** The message for a call that gave no value. */
 export function failureText(x: Failure): Label {
@@ -319,8 +251,8 @@ export function failureText(x: Failure): Label {
         return t("error.setup");
       }
       return x.rule === null || x.rule === ""
-        ? t("error.refused", { code: x.code })
-        : t("error.refused_rule", { code: x.code, rule: x.rule });
+        ? t("error.refused")
+        : t("error.refused_rule");
     case "step_up":
       return t("error.step_up");
     case "pending":
@@ -336,7 +268,7 @@ export function failureText(x: Failure): Label {
 
 /** Shows the message of a failed call in the page's alert region. */
 export function showFailure(f: Frame, x: Failure): void {
-  showAlert(f, failureText(x));
+  f.alerts.show([failureText(x), ...(x.kind === "refused" && x.action ? ruleHelp(x.rule) : [])]);
 }
 
 /**
@@ -351,129 +283,11 @@ export function run(f: Frame, body: () => Promise<void>): void {
   f.main.append(placeholder);
   body()
     .catch(() => {
-      showAlert(f, t("error.invalid"));
+      f.alerts.show([t("error.invalid")]);
     })
     .finally(() => {
       placeholder.remove();
     });
-}
-
-// ---------------------------------------------------------------------------
-// Status regions
-// ---------------------------------------------------------------------------
-
-/** A `role="status"` region whose `data-status` names the outcome. */
-export function statusRegion(id: string): HTMLElement {
-  return h("p", { id, role: "status", class: "fstp-status", "data-status": "idle" });
-}
-
-/** Sets the outcome and text of a status region. */
-export function setStatus(el: HTMLElement, status: string, message: string): void {
-  el.setAttribute("data-status", status);
-  el.textContent = message;
-}
-
-// ---------------------------------------------------------------------------
-// Fields
-// ---------------------------------------------------------------------------
-
-/** A built control with its root, which holds the label, the hint and the error. */
-export interface Control<E extends HTMLElement> {
-  readonly root: HTMLElement;
-  readonly control: E;
-  readonly error: HTMLElement;
-}
-
-function errorFor(id: string): HTMLElement {
-  return h("p", { id: `${id}-error`, class: "fstp-error", hidden: true });
-}
-
-function hintFor(id: string, hint: string | undefined): HTMLElement | null {
-  return hint === undefined ? null : h("p", { id: `${id}-hint`, class: "fstp-hint" }, [hint]);
-}
-
-/** A labelled `textarea`, with an optional hint and a hidden error. */
-export function textArea(
-  id: string,
-  label: Label,
-  opts: { readonly hint?: string; readonly maxlength?: number; readonly rows?: number } = {},
-): Control<HTMLTextAreaElement> {
-  const attrs: Record<string, string | boolean> = { id, name: id, rows: String(opts.rows ?? 6) };
-  if (opts.maxlength !== undefined) {
-    attrs["maxlength"] = String(opts.maxlength);
-  }
-  const hint = hintFor(id, opts.hint);
-  if (hint !== null) {
-    attrs["aria-describedby"] = `${id}-hint`;
-  }
-  const control = h("textarea", attrs);
-  if (!(control instanceof HTMLTextAreaElement)) {
-    throw new TypeError("the document did not create a textarea");
-  }
-  const error = errorFor(id);
-  const kids: Child[] = [h("label", { for: id }, [label])];
-  if (hint !== null) {
-    kids.push(hint);
-  }
-  kids.push(error, control);
-  return { root: h("div", { class: "fstp-field" }, kids), control, error };
-}
-
-/** A labelled single-line text input of `type`, with an optional hint and a hidden error. */
-export function textInput(
-  id: string,
-  label: Label,
-  opts: {
-    readonly type?: "text" | "email";
-    readonly hint?: string;
-    readonly maxlength?: number;
-    readonly autocomplete?: string;
-  } = {},
-): Control<HTMLInputElement> {
-  const attrs: Record<string, string | boolean> = { id, name: id, type: opts.type ?? "text" };
-  if (opts.maxlength !== undefined) {
-    attrs["maxlength"] = String(opts.maxlength);
-  }
-  if (opts.autocomplete !== undefined) {
-    attrs["autocomplete"] = opts.autocomplete;
-  }
-  const hint = hintFor(id, opts.hint);
-  if (hint !== null) {
-    attrs["aria-describedby"] = `${id}-hint`;
-  }
-  const control = h("input", attrs);
-  if (!(control instanceof HTMLInputElement)) {
-    throw new TypeError("the document did not create an input");
-  }
-  const error = errorFor(id);
-  const kids: Child[] = [h("label", { for: id }, [label])];
-  if (hint !== null) {
-    kids.push(hint);
-  }
-  kids.push(error, control);
-  return { root: h("div", { class: "fstp-field" }, kids), control, error };
-}
-
-/** Shows `message` as the error of `control`, linked to it, or clears it with null. */
-export function fieldError(control: HTMLElement, error: HTMLElement, message: string | null): void {
-  if (message === null) {
-    error.textContent = "";
-    error.hidden = true;
-    clearError(control, error);
-    return;
-  }
-  error.textContent = message;
-  error.hidden = false;
-  linkError(control, error);
-}
-
-/** A button of `type` with its text. */
-export function button(id: string, label: Label, type: "button" | "submit" = "button"): HTMLButtonElement {
-  const b = h("button", { id, type }, [label]);
-  if (!(b instanceof HTMLButtonElement)) {
-    throw new TypeError("the document did not create a button");
-  }
-  return b;
 }
 
 // ---------------------------------------------------------------------------
@@ -486,26 +300,10 @@ export function button(id: string, label: Label, type: "button" | "submit" = "bu
  * not know is shown in UTC.
  */
 export function instantTime(at: Instant, zone: string): HTMLElement {
-  let shown: string;
-  try {
-    shown = new Intl.DateTimeFormat(locale(), { dateStyle: "long", timeStyle: "short", timeZone: zone }).format(
-      new Date(at.ms),
-    );
-  } catch {
-    shown = at.rfc3339;
-  }
-  return h("time", { datetime: at.rfc3339 }, [shown]);
+  return h("time", { datetime: at.rfc3339 }, [instantWords(at.ms, zone) ?? at.rfc3339]);
 }
 
 /** A `time` element for a calendar day, with no time of day (TH-08). */
 export function dayTime(d: Day): HTMLElement {
-  let shown: string;
-  try {
-    shown = new Intl.DateTimeFormat(locale(), { dateStyle: "long", timeZone: "UTC" }).format(
-      new Date(Date.UTC(d.year, d.month - 1, d.day)),
-    );
-  } catch {
-    shown = d.text;
-  }
-  return h("time", { datetime: d.text }, [shown]);
+  return h("time", { datetime: d.text }, [dayWords(d.text) ?? d.text]);
 }

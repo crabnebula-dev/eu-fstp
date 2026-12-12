@@ -271,11 +271,22 @@ export function messageKey(m: MailMessage): string {
 
 /**
  * The catalogue arguments of a message's label: the ids that `template`
- * names as `{name}`, and no other, since the catalogue refuses an
- * argument its message does not use.
+ * names as `{id}`, and no other, since the catalogue refuses an
+ * argument its message does not use. A template that names the
+ * programme takes `{name}`: its saved name from `names`, or
+ * `unnamed`, never its number (R-NF-04).
  */
-export function labelArgs(m: MailMessage, template: string): Readonly<Record<string, string>> {
+export function labelArgs(
+  m: MailMessage,
+  template: string,
+  names: ReadonlyMap<string, string> = new Map(),
+  unnamed = "",
+): Readonly<Record<string, string>> {
   const args: Record<string, string> = {};
+  const p = m.ids.programme;
+  if (template.includes("{name}")) {
+    args["name"] = (p === undefined ? undefined : names.get(p)) ?? unnamed;
+  }
   for (const k of ID_MEMBERS) {
     const v = m.ids[k];
     if (v !== undefined && template.includes(`{${k}}`)) {

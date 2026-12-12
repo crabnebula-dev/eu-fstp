@@ -10,29 +10,17 @@
 // Only the lead records a plan (`ActorRule::Lead`; registry LEAD), so the
 // page shows no form to anyone else.
 
+import { moneyWords } from "../ui/format.js";
 import { h } from "../core/dom.js";
 import { call } from "./client.js";
 import { loadProposal } from "./load.js";
 import { planForm } from "./planform.js";
 import { draftEditable, leadActionsOffered } from "./rules.js";
-import {
-  APP,
-  type SummaryItem,
-  button,
-  clearAlert,
-  errorSummary,
-  fieldError,
-  frame,
-  run,
-  setStatus,
-  showFailure,
-  statusRegion,
-  proposalHeading,
-  proposalSteps,
-  t,
-  textArea,
-} from "./ui.js";
-import { decodePlanSaved } from "./wire.js";
+import { APP, frame, run, showFailure, proposalHeading, proposalSteps, t } from "./ui.js";
+import { decodePlan, decodePlanSaved } from "./wire.js";
+import { type SummaryItem, errorSummary, showFieldError, textArea } from "../ui/form.js";
+import { button } from "../ui/button.js";
+import { setStatus, statusRegion } from "../ui/feedback.js";
 
 /** Mounts the plan editor of proposal `id`. */
 export function mountPlan(id: string): void {
@@ -53,26 +41,31 @@ export function mountPlan(id: string): void {
     }
     proposalHeading(f, p.state);
     f.main.append(proposalSteps(id, "plan"), h("h2", { id: "plan-heading" }, [t("steps.plan")]));
-    const summary = errorSummary("plan-errors");
-    const plan = planForm("plan");
-    const description = textArea("plan-description", t("plan.description"), { rows: 10 });
-    const save = button("plan-save", t("plan.save"), "submit");
-    const status = statusRegion("plan-status");
+    // The form starts from the plan the cell holds (`proposal.get_plan`,
+    // a cell read, not a vault one), so a recorded plan never shows empty.
+    const held = await call("proposal.get_plan", { proposal: id }, undefined, decodePlan);
+    const current = held.ok ? held.value.plan : null;
+    const summary = errorSummary("plan-errors", t("form.errors.heading"));
+    const plan = planForm("plan", current === null ? null : current.tasks);
+    const description = textArea({ id: "plan-description", label: t("plan.description"), rows: 10, ...(current?.text === undefined ? {} : { value: current.text }) });
+    const save = button({ kind: "submit", id: "plan-save", label: t("plan.save"), variant: "primary" });
+    const status = statusRegion({ id: "plan-status" });
     const total = h("p", { id: "plan-total", hidden: true });
     const form = h("form", { novalidate: true, "aria-label": t("plan.title") }, [
       summary.root,
       h("p", {}, [t("plan.intro")]),
+      ...(held.ok ? [] : [h("p", { id: "plan-unread", class: "fstp-hint" }, [t("plan.unread")])]),
       plan.root,
       description.root,
       h("p", {}, [save]),
     ]);
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      clearAlert(f);
+      f.alerts.clear();
       const read = plan.read();
       const text = description.control.value;
       const textMessage = text.trim() === "" ? t("plan.description_required") : null;
-      fieldError(description.control, description.error, textMessage);
+      showFieldError(description.control, description.error, textMessage);
       const errors: SummaryItem[] = read.ok ? [] : [...read.errors];
       if (textMessage !== null) {
         errors.push({ target: description.control, message: textMessage });
@@ -102,7 +95,7 @@ export function mountPlan(id: string): void {
           total.hidden = true;
           total.textContent = "";
         } else {
-          total.textContent = t("plan.total", { amount: r.value.total });
+          total.textContent = t("plan.total", { amount: moneyWords(r.value.total) ?? r.value.total });
           total.hidden = false;
         }
       });

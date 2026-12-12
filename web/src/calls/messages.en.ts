@@ -7,16 +7,21 @@
 export const CALLS_LABELS: Readonly<Record<string, string>> = Object.freeze({
   "calls.list.title": "Open calls",
   "calls.list.intro": "These calls accept proposals now. Open a call to read it and its Guide for Applicants.",
-  "calls.list.empty": "No call is open at the moment.",
+  "calls.list.empty_title": "No open calls",
+  "calls.list.empty": "No call accepts proposals at the moment. Open calls are listed here.",
+  // The programme call cadence in words, for "Calls open {cadence}."
+  "calls.list.empty_cadence": "There are no open calls right now. Calls open {cadence}.",
+  "calls.cadence.monthly": "every month",
+  "calls.cadence.quarterly": "every quarter",
+  "calls.cadence.twice_yearly": "twice a year",
+  "calls.cadence.yearly": "once a year",
   // ADR-021: before activation the organisation has no open call to show.
   "calls.list.setup": "This organisation is still being set up. Its pages open once a second tenant administrator has approved its activation.",
   "calls.untitled": "Call {id}",
 
   "call.title": "Call",
-  "call.glance": "Call at a glance",
   "call.deadline": "Deadline",
   "call.zone": "({zone})",
-  "call.amounts": "Amounts",
   "call.amount.budget": "Call budget",
   "call.amount.grant_min": "Smallest grant",
   "call.amount.grant_max": "Largest grant",
@@ -24,10 +29,12 @@ export const CALLS_LABELS: Readonly<Record<string, string>> = Object.freeze({
   "call.amount.value": "{amount} {currency}",
   "call.ai.heading": "Use of AI assessment",
   "call.guide_link": "Read the Guide for Applicants",
-  "call.start": "Start a proposal",
-  "call.closed": "This call is closed. No proposal can be started or submitted in it.",
+  "call.start": "Apply",
+  "call.open_own": "Continue your application",
+  "call.closed": "This call is closed. Applications can no longer be started or sent.",
 
   "guide.title": "Guide for Applicants",
+  "guide.empty_title": "No sections yet",
   "guide.empty": "The Guide for Applicants of this call has no section yet.",
   "guide.back": "Back to the call",
 });
