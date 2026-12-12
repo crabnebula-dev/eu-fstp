@@ -61,6 +61,8 @@ export function callout(tone: Tone, children: readonly Child[], attrs: Readonly<
 /** What `card` builds. */
 export interface CardOptions {
   readonly id?: string;
+  /** More classes after `ui-card`, such as a feature hook. */
+  readonly extraClass?: string;
   /** The heading. With it, the section is labelled by the heading. */
   readonly title?: string;
   /** The heading's id. Defaults to `<id>-title` when `id` is given. */
@@ -78,7 +80,7 @@ export interface CardOptions {
 
 /** A `section` with a border, a heading, its body and an optional action row. */
 export function card(opts: CardOptions): HTMLElement {
-  const attrs: Record<string, string> = { class: "ui-card" };
+  const attrs: Record<string, string> = { class: opts.extraClass === undefined ? "ui-card" : `ui-card ${opts.extraClass}` };
   if (opts.id !== undefined) attrs["id"] = opts.id;
   const head: HTMLElement[] = [];
   if (opts.title !== undefined) {
@@ -212,4 +214,39 @@ export function stepper(
   return h("nav", { id: opts.id, class: "ui-stepper", "aria-label": opts.label }, [
     h("ol", {}, [...lis, ...(opts.extra ?? [])]),
   ]);
+}
+
+/** One row of `linkRows`. */
+export interface LinkRow {
+  readonly href: string;
+  readonly text: string;
+  /** More attributes for the link, such as `data-work`. */
+  readonly attrs?: Readonly<Record<string, string>>;
+  /** More attributes for the `li`. */
+  readonly itemAttrs?: Readonly<Record<string, string>>;
+}
+
+/**
+ * A list of links, one per row, each row a whole click target with its
+ * text. A row whose `href` is not a safe URL shows its text without a
+ * link, so a bad path never becomes one.
+ */
+export function linkRows(rows: readonly LinkRow[], attrs: Readonly<Record<string, string>> = {}): HTMLElement {
+  return h(
+    "ul",
+    { ...attrs, class: "ui-links" },
+    rows.map((r) => {
+      const safe = safeUrl(r.href);
+      const inner =
+        safe === null
+          ? h("span", { ...(r.attrs ?? {}), class: "ui-links__item" }, [r.text])
+          : h("a", { ...(r.attrs ?? {}), href: safe, class: "ui-links__item" }, [r.text]);
+      return h("li", { ...(r.itemAttrs ?? {}) }, [inner]);
+    }),
+  );
+}
+
+/** A row of small facts, such as a state badge and an id, with gaps between them. */
+export function metaLine(children: readonly Child[], attrs: Readonly<Record<string, string>> = {}): HTMLElement {
+  return h("p", { ...attrs, class: "ui-meta" }, children);
 }
