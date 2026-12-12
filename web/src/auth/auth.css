@@ -99,3 +99,27 @@ main h1:focus { outline: none; }
 .ui-icon { flex: none; width: 1rem; height: 1rem; }
 .main-nav a, .tool-link { gap: var(--space-2); }
 .sidebar .main-nav a .ui-icon { color: var(--color-text-2); }
+
+.account-page section { margin-block: var(--space-6); }
+.account-page .items {
+  margin: 0 0 var(--space-3); border: 1px solid var(--color-surface-3);
+  border-radius: var(--radius-lg); background: var(--color-surface-0);
+}
+.account-page .items > li { background: transparent; border: 0; border-radius: 0; margin: 0; padding: var(--space-4) var(--space-5); }
+.account-page .items > li + li { border-top: 1px solid var(--color-surface-3); }
+.account-page .items p, .account-page .hint { color: var(--color-text-2); }
+.account-page button { margin: 0; }
+.account-page .tag { border: 0; background: var(--color-surface-2); color: var(--color-text-2); }
+.account-page #display-name { display: block; width: min(100%, 32rem); }
+body:has(.account-page) .shell-menu { margin: 0; }
+body:has(.account-page) .site-footer .inner { max-width: none; justify-content: flex-start; margin: 0; padding: 0; }
+
+.account-page .items > li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+.account-page .items p { margin: var(--space-1) 0 0; font-size: var(--text-sm); }
+body:has(.account-page) .site-footer a { color: var(--color-text-2); text-decoration: none; }
+body:has(.account-page) .site-footer a:hover { text-decoration: underline; }
+body:has(.account-page) #footer-attribution { margin-inline-start: auto; }
+@media (max-width: 899px) {
+  body:has(.account-page) #footer-attribution { margin-inline-start: 0; }
+  .account-page #display-name { min-height: var(--target-min); }
+}

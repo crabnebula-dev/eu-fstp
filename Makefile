@@ -8,10 +8,11 @@ SHELL := bash
 
 TSC := web/node_modules/.bin/tsc
 FUZZ_SECONDS ?= 60
+PREVIEW_PORT ?= 8740
 
 .PHONY: help setup check fmt fmt-check clippy test web web-test gen-ts \
 	gen-ts-check deps-check fuzz demo demo-reset demo-stop demo-e2e \
-	devstack devstack-e2e
+	devstack devstack-e2e preview preview-stop
 
 help: ## List the targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | \
@@ -69,6 +70,12 @@ demo-stop: ## Stop the demo cell
 
 demo-e2e: ## Run the Playwright demo project
 	tools/demo/run.sh e2e
+
+preview: ## Serve the pages on PREVIEW_PORT (default 8740) until Ctrl-C
+	FSTP_SCREENS_PORT=$(PREVIEW_PORT) tools/screens/serve.sh
+
+preview-stop: ## Stop a preview started in another terminal
+	pkill -f -- "fstp-e2e-cell --port $(PREVIEW_PORT) --web" || echo "preview-stop: no preview on $(PREVIEW_PORT)"
 
 devstack: ## Start the local stack with PostgreSQL, vault, witness and edge
 	tools/devstack/run.sh

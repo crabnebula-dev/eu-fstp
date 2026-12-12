@@ -461,11 +461,13 @@ dependencies = [
  "fstp-release-svc",
  "fstp-rt",
  "fstp-smtp",
+ "fstp-tenant",
  "fstp-timeline",
  "fstp-tls",
  "fstp-vault",
  "fstp-vault-core",
  "fstp-vault-proto",
+ "fstp-web",
  "fstp-webauthn",
  "fstp-witness",
 ]

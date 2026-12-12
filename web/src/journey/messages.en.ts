@@ -34,7 +34,7 @@ export const JOURNEY_LABELS: Readonly<Record<string, string>> = Object.freeze({
   // The map (renderer catalogue).
   "journey.route.map_title": "Progress map for {subject}",
   "journey.route.current_is": "The current stage is",
-  "journey.route.leave_label": "Withdraw: possible in any state before GRANTED, including DEFERRED",
+  "journey.route.leave_label": "Withdraw: possible at any stage before the grant, including when deferred to the next call",
   "journey.route.reenter_label": "re-enters at the stage it left",
   "journey.route.name.completed": "completed",
   "journey.route.name.current": "current stage",
@@ -52,7 +52,6 @@ export const JOURNEY_LABELS: Readonly<Record<string, string>> = Object.freeze({
   // The progress page.
   "journey.route.title": "Application progress",
   "journey.route.subtitle": "Your route through the call",
-  "journey.route.proposal": "Proposal {proposal}",
   "journey.route.map_heading": "Progress map",
   "journey.route.map_hint": "Select a stage to read what happens there.",
   "journey.route.list_title": "Progress as a list",
@@ -90,7 +89,7 @@ export const JOURNEY_LABELS: Readonly<Record<string, string>> = Object.freeze({
   "journey.help.stage1.can": "Wait for the outcome. You can still withdraw.",
   "journey.help.stage1.cannot": "You cannot see scores or comments before a final decision.",
   "journey.help.stage2.what":
-    "Reviewers may send you questions. If the window passes with no answers and no 'no questions' record, the proposal moves to DEFERRED.",
+    "Reviewers may send you questions. If the window passes with no answers and no 'no questions' record, the proposal is deferred to the next call.",
   "journey.help.stage2.who": "The reviewers ask, and the lead applicant answers.",
   "journey.help.stage2.deadline": "Your answer window is {days} days from the start of stage 2.",
   "journey.help.stage2.deadline_unknown": "The call sets the answer window.",
@@ -160,7 +159,7 @@ export const JOURNEY_LABELS: Readonly<Record<string, string>> = Object.freeze({
 
   // Withdrawal (design "WITHDRAWN", NOTE 10, R-SB-03).
   "journey.withdraw.title": "Withdraw this proposal",
-  "journey.withdraw.body": "The lead applicant can withdraw the proposal in any state before GRANTED, including DEFERRED.",
+  "journey.withdraw.body": "The lead applicant can withdraw the proposal at any stage before the grant, including when it is deferred to the next call.",
   "journey.withdraw.action": "Withdraw on the proposal page",
 
   // The strip of the judging roles (section 8.3).
@@ -173,7 +172,8 @@ export const JOURNEY_LABELS: Readonly<Record<string, string>> = Object.freeze({
   // The activity log (design "Activity log").
   "journey.diary.title": "Activity log",
   "journey.diary.subtitle": "Each step of this proposal, newest first.",
-  "journey.diary.empty": "No activity yet.",
+  "journey.diary.empty_title": "No activity yet",
+  "journey.diary.empty": "Actions on this proposal are listed here as they happen.",
   "journey.diary.pagination": "Activity log pages",
   "journey.diary.page": "Page {page} of {pages}",
   "journey.diary.newer": "Newer entries",
@@ -203,7 +203,7 @@ export const JOURNEY_LABELS: Readonly<Record<string, string>> = Object.freeze({
   "journey.diary.withdrawn_draft": "You withdrew this draft before submitting it.",
   "journey.diary.withdrawn_after":
     "You withdrew this proposal at {label} ({state}). Reviewers were told it is no longer under review.",
-  "journey.diary.receipt": "Submission receipt, ledger sequence {seq}.",
+  "journey.diary.receipt": "Receipt number {seq}.",
   "journey.diary.anchor_pending": "Anchor pending",
   "journey.diary.anchor_note": "The audit-log anchor shows here once it is witnessed.",
   "journey.diary.erased": "Entry text erased on {date}, reason: {reason}.",
@@ -217,7 +217,7 @@ export const JOURNEY_LABELS: Readonly<Record<string, string>> = Object.freeze({
   "journey.diary.outcome_yes": "The verification passed.",
   "journey.diary.outcome_no": "The verification did not pass.",
   "journey.diary.scores": "Scores: {scores}.",
-  "journey.diary.deadline_at": "The date is {time} (UTC).",
+  "journey.diary.deadline_at": "The date is {time}.",
   "journey.diary.amount": "Amount: {amount} EUR.",
   "journey.diary.request": "Payment request {seq}.",
   "journey.diary.sentence.state_transitioned": "The state changed.",

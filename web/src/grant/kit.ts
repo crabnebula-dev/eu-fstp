@@ -1,6 +1,6 @@
 // The shared kit of the M5 post-grant screens (lanes L-UI1 and L-UI2):
 // calls through the generated operation table with step-up, the role
-// checks, and small element builders over the Judging page kit.
+// checks, and a few post-grant elements. Controls come from `web/src/ui/`.
 //
 // - An operation is found by its registry name in `gen/api.ts`. A name
 //   the table lacks is "not available", and no request is made.
@@ -17,19 +17,9 @@ import type { I18n, Label } from "../core/i18n.js";
 import { withStepUp } from "../core/stepup.js";
 import type { ApiOutcome } from "../core/api.js";
 import { myRoles } from "../home/session.js";
+import { badge as kitBadge } from "../ui/feedback.js";
 import type { MyRoles, RoleName } from "../home/model.js";
-import {
-  buttonEl,
-  formEl,
-  opRef,
-  pageI18n,
-  textArea,
-  textField,
-  type Answer,
-  type Frame,
-  type PageEnv,
-  type Problem,
-} from "../reviewer/kit.js";
+import { opRef, pageI18n, type Answer, type Frame, type PageEnv, type Problem } from "../reviewer/kit.js";
 import { CONTRACT_LABELS } from "../contract/messages.en.js";
 import { OPERATIONS_LABELS } from "../operations/messages.en.js";
 import { PAYMENTS_LABELS } from "../payments/messages.en.js";
@@ -37,7 +27,6 @@ import { canonicalBody } from "./models.js";
 import { GRANT_LABELS } from "./messages.en.js";
 import { VISIBILITY_LABELS } from "./visibility/messages.en.js";
 
-export { buttonEl, formEl, textArea, textField };
 export type { Frame, PageEnv };
 
 /** The catalogue of every post-grant page. */
@@ -50,10 +39,10 @@ function deps(env: PageEnv): { ceremony: typeof ceremony; addPasskey: () => void
   return { ceremony, addPasskey: () => env.navigate("/auth/account") };
 }
 
-function problemOf(o: ApiOutcome): Problem {
+function problemOf(o: ApiOutcome, action: boolean): Problem {
   switch (o.kind) {
     case "refused":
-      return { kind: "refused", code: o.code, rule: o.rule };
+      return { kind: "refused", code: o.code, rule: o.rule, action };
     case "failed":
       return { kind: "failed", reason: o.reason };
     default:
@@ -95,7 +84,7 @@ export async function act<T>(
   if (o.kind === "done") {
     return { ok: false, problem: { kind: "failed", reason: "invalid_response" } };
   }
-  return { ok: false, problem: problemOf(o) };
+  return { ok: false, problem: problemOf(o, op.method !== "GET") };
 }
 
 /** A command's reply: any JSON object. */
@@ -164,60 +153,18 @@ export function link(href: string, text: Label): HTMLElement {
  */
 export function badge(plain: Label | string, formal: string): HTMLElement {
   return h("span", { class: "state-chip", "data-state": formal }, [
-    h("span", { class: "badge badge--info" }, [plain]),
+    kitBadge({ tone: "info", text: plain }),
     h("span", { class: "state-name fstp-visually-hidden" }, [` (${formal})`]),
   ]);
 }
 
-/** A `dl` of label and value pairs. */
+/** A `dl` of label and value pairs, laid out as two columns (`dl.facts`). */
 export function facts(rows: readonly (readonly [Label, Child])[]): HTMLElement {
   return h(
     "dl",
-    {},
+    { class: "facts" },
     rows.flatMap(([k, v]) => [h("dt", {}, [k]), h("dd", {}, [v])]),
   );
-}
-
-/** A section with its heading. */
-export function section(id: string, title: Label, children: readonly Child[]): HTMLElement {
-  return h("section", { id, "aria-labelledby": `${id}-heading`, class: "card" }, [
-    h("h2", { id: `${id}-heading` }, [title]),
-    ...children,
-  ]);
-}
-
-/**
- * Wires a form's submit: runs `go` with the button disabled, and shows a
- * thrown error as a request this page could not form.
- */
-export function onSubmit(f: Frame, form: HTMLFormElement, submit: HTMLButtonElement, go: () => Promise<void>): void {
-  form.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    submit.disabled = true;
-    go()
-      .catch(() => {
-        f.problem({ kind: "failed", reason: "request" });
-      })
-      .finally(() => {
-        submit.disabled = false;
-      });
-  });
-}
-
-/** A button that runs `go` once per click. */
-export function actionButton(id: string, text: Label, f: Frame, go: () => Promise<void>): HTMLButtonElement {
-  const b = buttonEl(id, "button", text);
-  b.addEventListener("click", () => {
-    b.disabled = true;
-    go()
-      .catch(() => {
-        f.problem({ kind: "failed", reason: "request" });
-      })
-      .finally(() => {
-        b.disabled = false;
-      });
-  });
-  return b;
 }
 
 /** Whether `to` is the vault origin of this cell: `id.<cell host>` on the page's scheme and port. */

@@ -21,6 +21,7 @@
 
 import { frame } from "../applicant/ui.js";
 import { type Child, h } from "../core/dom.js";
+import { emptyState } from "../ui/feedback.js";
 import { loading } from "../ui/kit.js";
 import { type I18n, type Label, createI18n } from "../core/i18n.js";
 import { createRouter, type Router } from "../core/router.js";
@@ -28,6 +29,7 @@ import { myRoles } from "../home/session.js";
 import { homeLabel } from "../home/nav.js";
 import { type Guard, browserEnv, isId, isText, list, oneOf, readOp, record } from "../reviewer/kit.js";
 import { SITE_LABELS } from "./messages.en.js";
+import { section } from "../ui/layout.js";
 
 let catalogue: I18n | null = null;
 
@@ -94,6 +96,8 @@ function verificationChip(v: Verification | null): HTMLElement {
 /** Mounts the profile page `/app/me`. */
 function mountProfile(): void {
   const f = frame(t("me.title"));
+  const heading = f.main.querySelector("h1");
+  if (heading) f.main.prepend(h("header", { class: "setup-heading" }, [heading, h("p", {}, [t("me.intro")])]));
   const env = browserEnv(document.body);
   const verification = h("dd", {}, [loading(t("me.loading"), 1)]);
   const roles = h("dd", {}, []);
@@ -106,9 +110,11 @@ function mountProfile(): void {
         h("li", {}, [h("a", { href: "#security-heading" }, [t("me.security.title")])]),
       ]),
     ]),
-    h("section", { id: "me-profile", "aria-labelledby": "profile-heading" }, [
-      h("h2", { id: "profile-heading" }, [t("me.profile.title")]),
-      h("div", { class: "card" }, [
+    section({
+      id: "me-profile",
+      titleId: "profile-heading",
+      title: t("me.profile.title"),
+      body: [
         h("dl", { class: "facts" }, [
           h("dt", {}, [t("me.profile.verification")]),
           verification,
@@ -116,20 +122,24 @@ function mountProfile(): void {
           roles,
         ]),
         h("p", { class: "text-sm" }, [t("me.profile.vault_note")]),
-      ]),
-    ]),
-    h("section", { id: "me-security", "aria-labelledby": "security-heading" }, [
-      h("h2", { id: "security-heading" }, [t("me.security.title")]),
-      h("h3", {}, [t("me.security.sessions")]),
-      sessions,
-      h("h3", {}, [t("me.security.passkeys")]),
-      h("p", {}, [t("me.security.passkeys.intro")]),
-      h("p", { class: "stepup-note" }, [t("me.security.stepup_note")]),
-      h("p", {}, [h("a", { href: "/auth/account", "data-nav-link": "passkeys" }, [t("me.security.passkeys.link")])]),
-      h("h3", {}, [t("me.security.recovery")]),
-      h("p", {}, [t("me.security.recovery.intro")]),
-      h("p", {}, [h("a", { href: "/auth/recovery" }, [t("me.security.recovery.link")])]),
-    ]),
+      ],
+    }),
+    section({
+      id: "me-security",
+      titleId: "security-heading",
+      title: t("me.security.title"),
+      body: [
+        h("h3", {}, [t("me.security.sessions")]),
+        sessions,
+        h("h3", {}, [t("me.security.passkeys")]),
+        h("p", {}, [t("me.security.passkeys.intro")]),
+        h("p", { class: "stepup-note" }, [t("me.security.stepup_note")]),
+        h("p", {}, [h("a", { href: "/auth/account", "data-nav-link": "passkeys" }, [t("me.security.passkeys.link")])]),
+        h("h3", {}, [t("me.security.recovery")]),
+        h("p", {}, [t("me.security.recovery.intro")]),
+        h("p", {}, [h("a", { href: "/auth/recovery" }, [t("me.security.recovery.link")])]),
+      ],
+    }),
   );
 
   void readOp(env, "me.get_verification", {}, isVerification).then((v) => {
@@ -153,15 +163,17 @@ function mountProfile(): void {
     }
     for (const b of a.roles.roles) {
       const role = homeLabel(`role.${b.role}`);
+      // R-NF-04: the programme by its saved name, never by its number.
+      const name = a.roles.names.get(b.programme) ?? t("me.profile.programme_unnamed");
       items.push(
         h("li", {}, [
           b.proposal === null
-            ? t("me.profile.role", { role, programme: b.programme })
-            : t("me.profile.role_proposal", { role, proposal: b.proposal, programme: b.programme }),
+            ? t("me.profile.role", { role, name })
+            : t("me.profile.role_proposal", { role, proposal: b.proposal, name }),
         ]),
       );
     }
-    roles.replaceChildren(items.length === 0 ? h("p", {}, [t("me.profile.roles.none")]) : h("ul", {}, items));
+    roles.replaceChildren(items.length === 0 ? emptyState({ title: t("me.profile.roles.none_title"), text: t("me.profile.roles.none") }) : h("ul", {}, items));
   });
 
   void readOp(env, "me.sessions", {}, isSessions).then((s) => {
@@ -170,7 +182,7 @@ function mountProfile(): void {
       return;
     }
     if (s.data.length === 0) {
-      sessions.replaceChildren(h("p", { id: "sessions-list" }, [t("me.security.sessions.none")]));
+      sessions.replaceChildren(emptyState({ icon: "key-round", title: t("me.security.sessions.none_title"), text: t("me.security.sessions.none"), attrs: { id: "sessions-list" } }));
       return;
     }
     sessions.replaceChildren(
@@ -186,9 +198,9 @@ function mountProfile(): void {
         h(
           "tbody",
           { id: "sessions-list" },
-          s.data.map((r) =>
+          s.data.map((r, i) =>
             h("tr", { "data-session": r.session }, [
-              h("td", { class: "pid" }, [t("me.security.session", { id: r.session })]),
+              h("td", {}, [t("me.security.session", { id: String(i + 1) })]),
               h("td", {}, [t(`me.security.method.${r.method}`)]),
               h("td", {}, [sessionStart(r.started)]),
             ]),

@@ -687,11 +687,28 @@ const LOGOS: Shape = Shape::Object(&[
     ),
 ]);
 
+const TXT_CHECK: Shape = Shape::Object(&[
+    m(
+        "status",
+        Shape::Enum(&["found", "not_found", "wrong_value", "unchecked"]),
+    ),
+    m("observed", Shape::Array(&Shape::String)),
+]);
+
 /// One onboarding step as `tenant.get_step` answers it and a step save
 /// replies (R-TN-01, lane m4tenant). `values` holds the members of
 /// whichever step was saved, so each member is optional. `accepted` holds
 /// the agreement versions the control plane recorded.
 const ONBOARDING_STEP: Shape = Shape::Object(&[
+    opt("dkim_selector", Shape::String),
+    opt(
+        "dns_records",
+        Shape::Object(&[
+            m("spf", TXT_CHECK),
+            m("dkim", TXT_CHECK),
+            m("dmarc", TXT_CHECK),
+        ]),
+    ),
     m(
         "step",
         Shape::Enum(&[
@@ -1752,6 +1769,13 @@ pub const REPLIES: &[(&str, Shape)] = &[
             ),
             m("drafts", Shape::Array(&Shape::Id)),
             m(
+                "programmes",
+                Shape::Array(&Shape::Object(&[
+                    m("programme", Shape::Id),
+                    m("name", Shape::String),
+                ])),
+            ),
+            m(
                 "signatories",
                 Shape::Array(&Shape::Enum(&["financial_signatory", "legal_signatory"])),
             ),
@@ -1798,14 +1822,18 @@ pub const REPLIES: &[(&str, Shape)] = &[
     // never an email.
     (
         "tenant.list_admins",
-        Shape::Object(&[m(
-            "admins",
-            Shape::Array(&Shape::Object(&[
-                m("account", Shape::Id),
-                m("handle", Shape::String),
-                m("verified", Shape::Bool),
-            ])),
-        )]),
+        Shape::Object(&[
+            m("invitation_open", Shape::Bool),
+            m(
+                "admins",
+                Shape::Array(&Shape::Object(&[
+                    m("account", Shape::Id),
+                    m("handle", Shape::String),
+                    m("verified", Shape::Bool),
+                    m("current", Shape::Bool),
+                ])),
+            ),
+        ]),
     ),
     // Lane m4/roles. NOTE 5: each signatory binding by account, role and
     // pseudonymous handle. A binding is tenant-wide, so no row names a
@@ -1836,6 +1864,7 @@ pub const REPLIES: &[(&str, Shape)] = &[
             m("request", Shape::Nullable(&Shape::Id)),
             m("requested_by", Shape::Nullable(&Shape::Id)),
             m("approved_by", Shape::Nullable(&Shape::Id)),
+            m("onboarding_complete", Shape::Bool),
         ]),
     ),
     // M9 lane B1, I-70: whether the tokens pass, and the failing pairs of

@@ -16,8 +16,11 @@
 // The guard reads `programme.funder_profile.view` for it and adds one
 // element per visibility element key to whichever footer the page has,
 // keyed `data-mandatory="funder_visibility.<key>"` as on the public pages.
-// TODO(legal): the wording of each element (L-08, L-09) stays the
-// placeholder until Daniel supplies the approved text.
+// An element shows its approved wording, `footer.funder_element.<key>` in
+// the approved catalogue, as it stands. While an element has no approved
+// wording it keeps its place, hidden, and shows nothing: the footer never
+// shows a placeholder or rewords approved text (I-72, I-94).
+// TODO(legal): the approved wording of each element (L-08, L-09).
 
 import { h } from "../core/dom.js";
 import { defaultMandatoryElements } from "../creator/frame.js";
@@ -68,15 +71,19 @@ let current: { readonly programme: string; readonly view: FunderProfileView | nu
 let reader: ProfileReader | null = null;
 let pending: string | null = null;
 
-/** The placeholder text of one profile element (TODO(legal), L-08). */
-function elementText(key: string, profile: string, version: string): string {
-  return t.approved("footer.funder_element", { element: key, profile, version });
+/** The approved wording of profile element `key`, or null while it has none (TODO(legal), L-08). */
+function elementText(key: string): string | null {
+  try {
+    return t.approved(`footer.funder_element.${key}`);
+  } catch {
+    return null;
+  }
 }
 
-/** One profile element of a footer: its `data-mandatory` key and its text. */
+/** One profile element of a footer: its `data-mandatory` key and its approved text, or null while it has none. */
 export interface ProfileElement {
   readonly key: string;
-  readonly text: string;
+  readonly text: string | null;
 }
 
 /**
@@ -94,7 +101,7 @@ export function profileElements(path: string, programme: string | null, view: Fu
   // note of 2026-11-22), so that element adds no placeholder of its own.
   return p.visibility
     .filter((k) => k !== CARD_ELEMENT)
-    .map((k) => ({ key: `funder_visibility.${k}`, text: elementText(k, p.id, p.version) }));
+    .map((k) => ({ key: `funder_visibility.${k}`, text: elementText(k) }));
 }
 
 /** Brings the profile elements of `footer` to the page in view, touching the DOM only when they differ. */
@@ -123,7 +130,8 @@ function syncProfileElements(footer: Element): void {
     return;
   }
   for (const e of want) {
-    list.append(h("li", {}, [h("span", { "data-mandatory": e.key, [PROFILE_MARK]: "" }, [e.text])]));
+    // An element with no approved wording keeps its place and shows nothing.
+    list.append(h("li", { hidden: e.text === null }, [h("span", { "data-mandatory": e.key, [PROFILE_MARK]: "" }, e.text === null ? [] : [e.text])]));
   }
 }
 

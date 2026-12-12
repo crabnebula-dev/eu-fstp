@@ -14,32 +14,19 @@
 // (`proposal.state_birth_date`), as the country does (R-NG-01). The page
 // keeps no copy of it. TODO(legal): L-02.
 
+import { formalName } from "../ui/format.js";
 import { linkError, clearError } from "../core/a11y.js";
 import { h } from "../core/dom.js";
 import { call } from "./client.js";
 import { loadProposal } from "./load.js";
 import { NOTICE_VERSIONS } from "./messages.en.js";
 import { draftEditable, leadActionsOffered } from "./rules.js";
-import {
-  APP,
-  type Frame,
-  approved,
-  button,
-  clearAlert,
-  fieldError,
-  frame,
-  run,
-  setStatus,
-  showAlert,
-  showFailure,
-  stateLabel,
-  statusRegion,
-  t,
-  textArea,
-  proposalHeading,
-  proposalSteps,
-} from "./ui.js";
+import { APP, type Frame, approved, frame, run, showFailure, stateLabel, t, proposalHeading, proposalSteps } from "./ui.js";
 import { type Body, decodeAccepted, decodeCall } from "./wire.js";
+import { button } from "../ui/button.js";
+import { showFieldError, textArea } from "../ui/form.js";
+import { setStatus, statusRegion } from "../ui/feedback.js";
+import { section } from "../ui/layout.js";
 
 /** One error of the summary: the field to focus and the message. */
 interface SummaryItem {
@@ -85,7 +72,7 @@ function form(f: Frame, id: string, done: (ethics: "none" | "declared") => void)
 
   const none = radio("ethics-none", "none", t("submit.ethics.none"));
   const declared = radio("ethics-declared", "declared", t("submit.ethics.declared"));
-  const details = textArea("ethics-details", t("submit.ethics.details"), { rows: 5 });
+  const details = textArea({ id: "ethics-details", label: t("submit.ethics.details"), rows: 5 });
   details.root.hidden = true;
   const ethicsError = h("p", { id: "submit-ethics-error", class: "fstp-error", hidden: true });
   const ethics = h("fieldset", { id: "submit-ethics" }, [
@@ -101,7 +88,7 @@ function form(f: Frame, id: string, done: (ethics: "none" | "declared") => void)
   none.input.addEventListener("change", showDetails);
   declared.input.addEventListener("change", showDetails);
 
-  const confirm = button("submit-confirm", t("submit.confirm"), "submit");
+  const confirm = button({ kind: "submit", id: "submit-confirm", label: t("submit.confirm"), variant: "primary" });
   const el = h("form", { novalidate: true, "aria-label": t("submit.title") }, [
     summary,
     readRoot,
@@ -123,10 +110,10 @@ function form(f: Frame, id: string, done: (ethics: "none" | "declared") => void)
 
   el.addEventListener("submit", (e) => {
     e.preventDefault();
-    clearAlert(f);
+    f.alerts.clear();
     const items: SummaryItem[] = [];
     const readMessage = read.checked ? null : t("submit.notice_required");
-    fieldError(read, readError, readMessage);
+    showFieldError(read, readError, readMessage);
     if (readMessage !== null) {
       items.push({ target: read, message: readMessage });
     }
@@ -138,7 +125,7 @@ function form(f: Frame, id: string, done: (ethics: "none" | "declared") => void)
     }
     const issue = details.control.value;
     const detailsMessage = declared.input.checked && issue.trim() === "" ? t("submit.ethics_details_required") : null;
-    fieldError(details.control, details.error, detailsMessage);
+    showFieldError(details.control, details.error, detailsMessage);
     if (detailsMessage !== null) {
       items.push({ target: details.control, message: detailsMessage });
     }
@@ -184,7 +171,7 @@ export const BIRTH_DATE_ID = "submit-birth-date";
  * vault route alone. The control is cleared once the vault holds it.
  */
 function birthDateForm(f: Frame, id: string): HTMLElement {
-  const status = statusRegion("submit-birth-date-status");
+  const status = statusRegion({ id: "submit-birth-date-status" });
   const input = h("input", {
     id: BIRTH_DATE_ID,
     name: BIRTH_DATE_ID,
@@ -196,21 +183,21 @@ function birthDateForm(f: Frame, id: string): HTMLElement {
     throw new TypeError("the document did not create an input");
   }
   const error = h("p", { id: "submit-birth-date-error", class: "fstp-error", hidden: true });
-  const save = button("submit-birth-date-save", t("submit.dob_save"), "submit");
+  const save = button({ kind: "submit", id: "submit-birth-date-save", label: t("submit.dob_save"), variant: "secondary" });
   const form = h("form", { novalidate: true, "aria-label": t("submit.dob") }, [
     h("div", { class: "fstp-field" }, [h("label", { for: BIRTH_DATE_ID }, [t("submit.dob")]), error, input]),
     h("p", {}, [save]),
   ]);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    clearAlert(f);
+    f.alerts.clear();
     const day = input.value;
     if (day === "") {
-      fieldError(input, error, t("submit.dob_required"));
+      showFieldError(input, error, t("submit.dob_required"));
       input.focus();
       return;
     }
-    fieldError(input, error, null);
+    showFieldError(input, error, null);
     save.disabled = true;
     setStatus(status, "saving", "");
     run(f, async () => {
@@ -225,12 +212,15 @@ function birthDateForm(f: Frame, id: string): HTMLElement {
       setStatus(status, "saved", t("submit.dob_saved"));
     });
   });
-  return h("section", { "aria-labelledby": "submit-birth-date-heading" }, [
-    h("h2", { id: "submit-birth-date-heading" }, [t("submit.dob.heading")]),
-    h("p", { id: "submit-birth-date-intro" }, [t("submit.dob.intro")]),
-    form,
-    status,
-  ]);
+  return section({
+    titleId: "submit-birth-date-heading",
+    title: t("submit.dob.heading"),
+    body: [
+      h("p", { id: "submit-birth-date-intro" }, [t("submit.dob.intro")]),
+      form,
+      status,
+    ],
+  });
 }
 
 /** What the receipt shows of a submission the cell accepted. */
@@ -248,7 +238,7 @@ interface Receipt {
  */
 function mountReceipt(id: string, r: Receipt): void {
   const f = frame(t("receipt.title"));
-  const status = statusRegion("submit-status");
+  const status = statusRegion({ id: "submit-status" });
   f.main.prepend(status);
   setStatus(status, "saved", t("submit.done"));
   f.main.append(
@@ -258,7 +248,7 @@ function mountReceipt(id: string, r: Receipt): void {
         h("dt", {}, [t("receipt.proposal")]),
         h("dd", { class: "pid" }, [id]),
         h("dt", {}, [t("receipt.state")]),
-        h("dd", {}, [h("span", { class: "badge badge--success" }, [stateLabel("SUBMITTED")]), " ", h("span", { class: "state-name" }, ["SUBMITTED"])]),
+        h("dd", {}, [h("span", { class: "badge badge--success" }, [stateLabel("SUBMITTED")]), formalName("SUBMITTED")]),
         h("dt", {}, [t("receipt.notice")]),
         h("dd", {}, [t("receipt.notice_version", { version: NOTICE_VERSIONS.submission })]),
         h("dt", {}, [t("receipt.ethics")]),
@@ -284,7 +274,7 @@ export function mountSubmit(id: string, done?: Receipt): void {
     return;
   }
   const f = frame(t("submit.title"));
-  const status = statusRegion("submit-status");
+  const status = statusRegion({ id: "submit-status" });
   f.main.append(h("p", {}, [h("a", { href: APP.proposal(id) }, [t("proposal.back")])]), status);
   run(f, async () => {
     const p = await loadProposal(f, id);
@@ -295,7 +285,7 @@ export function mountSubmit(id: string, done?: Receipt): void {
       f.main.append(h("p", { class: "fstp-meta" }, [p.title]));
     }
     if (!draftEditable(p.state)) {
-      showAlert(f, t("submit.not_draft", { state: stateLabel(p.state) }));
+      f.alerts.show([t("submit.not_draft", { state: stateLabel(p.state) })]);
       return;
     }
     if (!leadActionsOffered(p.role)) {
@@ -307,7 +297,7 @@ export function mountSubmit(id: string, done?: Receipt): void {
     if (p.call !== undefined) {
       const c = await call("calls.get", { call: p.call }, undefined, decodeCall);
       if (c.ok && !c.value.open) {
-        showAlert(f, t("submit.closed"));
+        f.alerts.show([t("submit.closed")]);
         return;
       }
     }

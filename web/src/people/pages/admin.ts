@@ -20,66 +20,86 @@
 // For anyone else the section stays hidden, and the page never asks the
 // read, so it causes no refusal (SA-09: a page shows only what the viewer
 // may see). The page reads the caller's own `me.roles` first.
+//
+// Both lists are data tables. A suspended row has two actions, so they
+// open its row menu. Its "Reinstate" opens a reason form under the
+// table, since a reason field does not fit a menu item.
 
 import { h } from "../../core/dom.js";
-import { busy, frame, hush, ready, warn } from "../../creator/frame.js";
+import type { Label } from "../../core/i18n.js";
+import { frame, hush, ready, warn } from "../../creator/frame.js";
 import { anyObject, call, report } from "../../creator/ops.js";
 import { loadDraft } from "../../creator/pages/common.js";
-import { invitationItem, loadInvitations } from "../invite.js";
+import { loadInvitations } from "../invite.js";
 import {
   bindingActions,
   grantBody,
   grantOffered,
   readBindings,
   reinstateBody,
+  teamNames,
   type BindingRow,
   type InvitationRow,
 } from "../model.js";
 import { roleLabel, t } from "../i18n.js";
+import { ruleHelp } from "../../ui/help.js";
 import { readMyRoles } from "../../home/model.js";
+import { badge } from "../../ui/feedback.js";
+import { button } from "../../ui/button.js";
+import { formEl, inlineField, onSubmit, textField } from "../../ui/form.js";
+import { type DataRowActions, dataTable } from "../../ui/list.js";
+import type { MenuAction } from "../../ui/menu.js";
+import type { Tone } from "../../ui/types.js";
 
 /** Mounts the people admin page of programme `p`. */
 export function mount(p: string): void {
   const { main, alert } = frame({ title: t.label("people.admin.title"), alertId: "people-error" });
-  const list = h("ul", { id: "invitations", "aria-labelledby": "invitations-title" });
+  const list = h("div", {});
   let programme: "draft" | "active" = "draft";
+  const failed = (): void => warn(alert, t.label("people.action_failed"));
 
-  const item = (row: InvitationRow): HTMLElement => {
-    const li = invitationItem(row);
-    if (!grantOffered(programme, row.role, row.state)) {
-      return li;
+  const focusRow = (holder: HTMLElement, selector: string): void => {
+    const again = holder.querySelector(selector);
+    if (again instanceof HTMLElement) {
+      again.setAttribute("tabindex", "-1");
+      again.focus();
     }
-    const grant = h("button", { type: "button", "data-action": "grant", class: "fstp-primary" }, [
-      t.label("people.admin.grant", { role: roleLabel(row.role), email: row.email }),
-    ]);
-    grant.addEventListener(
-      "click",
-      busy(grant, async () => {
-        hush(alert);
-        const o = await call("roles.grant", [p], grantBody(row), anyObject);
-        if (report(alert, o)) return;
-        await loadInvitations(p, alert, list, item);
-        await loadBindings();
-        const again = list.querySelector(`li[data-invitation="${row.id}"]`);
-        if (again instanceof HTMLElement) {
-          again.setAttribute("tabindex", "-1");
-          again.focus();
-        }
-      }),
-    );
-    li.append(" ", grant);
-    return li;
+  };
+
+  // The grant is the one action of an invitation row, offered only when
+  // `grantOffered` allows it.
+  const grants: DataRowActions<InvitationRow> = {
+    header: t.label("people.col.actions"),
+    menuLabel: t.label("people.col.actions"),
+    menuName: (row) => t.label("people.menu.name", { who: row.email }),
+    of: (row) =>
+      grantOffered(programme, row.role, row.state)
+        ? [
+            {
+              data: { "data-action": "grant" },
+              label: t.label("people.admin.grant"),
+              onPress: async () => {
+                hush(alert);
+                const o = await call("roles.grant", [p], grantBody(row), anyObject);
+                if (report(alert, o)) return;
+                await loadInvitations(p, alert, list, grants);
+                await loadBindings();
+                focusRow(list, `tr[data-invitation="${row.id}"]`);
+              },
+            },
+          ]
+        : [],
+    onFailure: failed,
   };
 
   main.append(
     h("p", {}, [t.label("people.admin.intro")]),
     // SA-11: the team page lists every role of the programme with names.
     h("p", {}, [h("a", { href: `/app/programmes/${p}/team`, "data-work": "team" }, [t.label("people.admin.team_link")])]),
-    h("h2", { id: "invitations-title" }, [t.label("people.invitations.title")]),
     list,
   );
 
-  const bindings = h("ul", { id: "bindings", "aria-labelledby": "bindings-title" });
+  const bindings = h("div", {});
   const section = h("section", { id: "bindings-section", "aria-labelledby": "bindings-title", hidden: true }, [
     h("h2", { id: "bindings-title" }, [t.label("people.bindings.title")]),
     h("p", {}, [t.label("people.bindings.intro")]),
@@ -87,79 +107,107 @@ export function mount(p: string): void {
   ]);
   main.append(section);
 
-  const refocus = (id: string): void => {
-    const again = bindings.querySelector(`li[data-binding="${id}"]`);
-    if (again instanceof HTMLElement) {
-      again.setAttribute("tabindex", "-1");
-      again.focus();
-    }
+  let names: ReadonlyMap<string, string> = new Map();
+  const personOf = (row: BindingRow): string => names.get(row.account) ?? t.label("people.bindings.unnamed");
+
+  const stateOf = (row: BindingRow): [Tone, Label] =>
+    row.state === "active"
+      ? ["success", t.label("people.bindings.active")]
+      : row.state === "suspended"
+        ? ["warning", row.rule === null ? t.label("people.bindings.suspended") : t.label("people.bindings.suspended_rule")]
+        : ["neutral", row.rule === null ? t.label("people.bindings.voided") : t.label("people.bindings.voided_rule")];
+
+  /**
+   * The reason form of a reinstatement, hidden under the table until the
+   * row's "Reinstate" action opens it: a reason does not fit a row menu.
+   */
+  const reinstateForm = (row: BindingRow): { readonly form: HTMLFormElement; readonly reason: HTMLInputElement } => {
+    const role = roleLabel(row.role);
+    const reason = textField({ id: `reason-${row.binding}`, label: t.label("people.bindings.reason", { person: personOf(row) }), autocomplete: "off" });
+    const submit = button({ kind: "submit", id: `reinstate-${row.binding}-confirm`, label: t.label("people.bindings.reinstate"), variant: "primary" });
+    const titleId = `reinstate-${row.binding}-title`;
+    const form = formEl(`reinstate-form-${row.binding}`, [
+      h("h3", { id: titleId }, [t.label("people.bindings.reinstate_title", { role, person: personOf(row) })]),
+      inlineField(reason, submit),
+    ]);
+    form.setAttribute("aria-labelledby", titleId);
+    form.hidden = true;
+    onSubmit(form, submit, async () => {
+      hush(alert);
+      const body = reinstateBody(reason.control.value);
+      if (body === null) {
+        warn(alert, t.label("people.bindings.reason_missing"));
+        reason.control.focus();
+        return;
+      }
+      const o = await call("roles.reinstate", [p, row.binding], body, anyObject);
+      if (report(alert, o)) return;
+      await loadBindings();
+      focusRow(bindings, `tr[data-binding="${row.binding}"]`);
+    }, failed);
+    return { form, reason: reason.control };
   };
 
-  const bindingItem = (row: BindingRow): HTMLElement => {
-    const role = roleLabel(row.role);
-    const state =
-      row.state === "active"
-        ? t.label("people.bindings.active")
-        : row.state === "suspended"
-          ? row.rule === null
-            ? t.label("people.bindings.suspended")
-            : t.label("people.bindings.suspended_rule", { rule: row.rule })
-          : row.rule === null
-            ? t.label("people.bindings.voided")
-            : t.label("people.bindings.voided_rule", { rule: row.rule });
-    const li = h("li", { "data-binding": row.binding, "data-account": row.account, "data-state": row.state }, [
-      t.label("people.bindings.summary", { role, account: row.account, state }),
-    ]);
-    for (const action of bindingActions(row)) {
-      if (action === "end") {
-        const end = h("button", { type: "button", "data-action": "end" }, [
-          t.label("people.bindings.end", { role, account: row.account }),
-        ]);
-        end.addEventListener(
-          "click",
-          busy(end, async () => {
-            hush(alert);
-            const o = await call("roles.end", [p, row.binding], {}, anyObject);
-            if (report(alert, o)) return;
-            await loadBindings();
-            refocus(row.binding);
-          }),
-        );
-        li.append(" ", end);
-      } else {
-        const inputId = `reason-${row.binding}`;
-        const reason = h("input", { id: inputId, type: "text", autocomplete: "off" });
-        const reinstate = h("button", { type: "button", "data-action": "reinstate" }, [
-          t.label("people.bindings.reinstate", { role, account: row.account }),
-        ]);
-        reinstate.addEventListener(
-          "click",
-          busy(reinstate, async () => {
-            hush(alert);
-            const body = reinstateBody(reason instanceof HTMLInputElement ? reason.value : "");
-            if (body === null) {
-              warn(alert, t.label("people.bindings.reason_missing"));
-              reason.focus();
-              return;
-            }
-            const o = await call("roles.reinstate", [p, row.binding], body, anyObject);
-            if (report(alert, o)) return;
-            await loadBindings();
-            refocus(row.binding);
-          }),
-        );
-        li.append(
-          " ",
-          h("span", { class: "fstp-control" }, [
-            h("label", { for: inputId }, [t.label("people.bindings.reason", { account: row.account })]),
-            reason,
-          ]),
-          " ",
-          reinstate,
-        );
-      }
-    }
-    return li;
+  const bindingTable = (rows: readonly BindingRow[]): HTMLElement[] => {
+    const forms: HTMLElement[] = [];
+    const actionsOf = (row: BindingRow): MenuAction[] =>
+      bindingActions(row).map((action): MenuAction => {
+        if (action === "end") {
+          return {
+            data: { "data-action": "end" },
+            label: t.label("people.bindings.end"),
+            danger: true,
+            onPress: async () => {
+              hush(alert);
+              const o = await call("roles.end", [p, row.binding], {}, anyObject);
+              if (report(alert, o)) return;
+              await loadBindings();
+              focusRow(bindings, `tr[data-binding="${row.binding}"]`);
+            },
+          };
+        }
+        const { form, reason } = reinstateForm(row);
+        forms.push(form);
+        return {
+          data: { "data-action": "reinstate" },
+          label: t.label("people.bindings.reinstate"),
+          onPress: () => {
+            form.hidden = false;
+            reason.focus();
+          },
+        };
+      });
+    const table = dataTable<BindingRow>({
+      id: "bindings",
+      caption: t.label("people.bindings.caption"),
+      primary: {
+        header: t.label("people.col.role"),
+        cell: (row) => ({ title: roleLabel(row.role), detail: personOf(row) }),
+      },
+      columns: [
+        {
+          header: t.label("people.col.status"),
+          kind: "badges",
+          cell: (row) => {
+            const [tone, text] = stateOf(row);
+            // The rule stays one click away, for support (SPEC 12: refusals name the rule).
+            return [badge({ tone, text }), ...(row.state === "active" ? [] : ruleHelp(row.rule))];
+          },
+        },
+      ],
+      rows,
+      rowHooks: (row) => ({ data: { "data-binding": row.binding, "data-account": row.account, "data-state": row.state } }),
+      actions: {
+        header: t.label("people.col.actions"),
+        menuLabel: t.label("people.col.actions"),
+        menuName: (row) => t.label("people.menu.name", { who: personOf(row) }),
+        of: actionsOf,
+        onFailure: failed,
+      },
+      missing: t.label("people.missing"),
+      empty: { icon: "users", title: t.label("people.bindings.none_title"), text: t.label("people.bindings.none") },
+    });
+    return [table, ...forms];
   };
 
   // Only a tenant admin reads the bindings, so only a tenant admin asks.
@@ -170,11 +218,9 @@ export function mount(p: string): void {
     if (me.kind !== "done" || readMyRoles(me.body)?.tenantAdmin !== true) return;
     const o = await call("roles.list", [p], undefined, (v) => readBindings(v) !== null);
     if (o.kind !== "done") return;
-    const rows = readBindings(o.body) ?? [];
-    bindings.replaceChildren(...rows.map(bindingItem));
-    if (rows.length === 0) {
-      bindings.append(h("li", {}, [t.label("people.bindings.none")]));
-    }
+    const team = await call("team.list", [p], undefined, (v) => typeof v === "object" && v !== null);
+    names = team.kind === "done" ? teamNames(team.body) : new Map();
+    bindings.replaceChildren(...bindingTable(readBindings(o.body) ?? []));
     section.hidden = false;
   }
 
@@ -182,7 +228,7 @@ export function mount(p: string): void {
     const d = await loadDraft(p, alert);
     if (d === null) return;
     programme = d.status;
-    const loaded = await loadInvitations(p, alert, list, item);
+    const loaded = await loadInvitations(p, alert, list, grants);
     await loadBindings();
     if (loaded !== null) ready(main);
   })();

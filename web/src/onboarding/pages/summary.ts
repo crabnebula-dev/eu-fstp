@@ -1,374 +1,439 @@
-// The onboarding summary, `/app/admin/onboarding/summary` (R-TN-01,
+// The review page, `/app/admin/onboarding/stages/review` (R-TN-01,
 // SoD-07, SoD-14 to SoD-18; M4 design sections 2.2 J0 and 3.5).
 //
-// It opens with the setup checklist (ADR-026 record of lane L18): each
-// item done or not, who does it, and one plain sentence for the next
-// step. The second admin is invited from here, since the Administrators
-// step opens only after every earlier step. The account numbers of the
-// admins are shown in the form `fstp-vault verify-first-admin` takes, so
-// the web admin can pass them to the technical admin.
+// One calm page: a checklist of what activation needs, each with a status
+// pill; the saved details with Change links back to their question; and
+// one primary action. The primary records completion once the details are
+// saved and both identities verified, then requests activation.
 //
-// It then lists every step with its status. `#onboarding-complete`
-// finishes onboarding (`tenant.complete`). The server completes it only
-// when every step is validated and at least two tenant admins have
-// verified their identity (SoD-07, Q2). Otherwise the refusal shows in
-// the alert. Completing onboarding does not activate the organisation.
+// Account ids stay hidden. When the platform team needs them to verify a
+// person, they sit behind "Show reference for the platform team" with
+// Copy. Signatories are granted in the question flow. The tools here sit
+// under the signatory item and always list the current holders.
 //
-// `#activation` activates it (`./signatories.ts`): one tenant admin
-// requests activation, and a tenant admin other than the requester
-// approves it (SoD-18). Each needs a holder of Financial signatory and of
-// Legal signatory (SoD-14, SoD-15).
+// The checklist (`#checklist-box`) and the saved details load and retry
+// on their own, so one failed read never hides the other.
+//
+// `#activation` (`./signatories.ts`) holds the state. One
+// tenant admin requests activation, and a tenant admin other than the
+// requester approves it (SoD-18). Each needs a holder of Financial
+// signatory and of Legal signatory (SoD-14, SoD-15).
 
 import { h } from "../../core/dom.js";
 import type { Label } from "../../core/i18n.js";
-import { busy, frame, hush, warn } from "../../creator/frame.js";
+import { frame, hush } from "../../creator/frame.js";
 import { anyObject, call, report } from "../../creator/ops.js";
+import { badge } from "../../ui/feedback.js";
+import { button } from "../../ui/button.js";
+import { section } from "../../ui/layout.js";
+import { loadSection } from "../../ui/section.js";
 import { t } from "../i18n.js";
+import { adminList } from "../admins.js";
+import { questionPath, resumeAt, type Question } from "../questions.js";
 import {
-  ONBOARDING_STEPS,
   accountNumber,
   checklist,
-  nextOpenStep,
-  openableSteps,
-  passes,
+  missingSignatories,
   readAdmins,
+  SIGNATORY_ROLES,
   type ActivationView,
   type AdminRow,
-  type ChecklistRow,
-  type OnboardingStep,
   type SignatoryRow,
-  type StepStatus,
-  type StepView,
 } from "../model.js";
-import { badge, buttonClass, callout, card, linkButton, stepTone } from "../../ui/kit.js";
-import { loadSection } from "../../ui/section.js";
-import {
-  PATHS,
-  link,
-  loadSteps,
-  progressBox,
-  sectionWords,
-  statusText,
-  statusesOf,
-  stepName,
-  stepNav,
-  stepState,
-} from "./common.js";
-import { activationSection, loadActivation, loadSignatories, signatorySection } from "./signatories.js";
+import { adminLabel, readSteps, sectionWords, statusesOf, verificationLabel, type Read } from "./common.js";
+import { copy } from "./domain.js";
+import { legalRead } from "./question.js";
+import { memberNames, personName, type Names } from "./people.js";
+import { STAGES } from "../journey.js";
+import { quietRow } from "./journey.js";
+import { CHANGE_PARAM } from "./question.js";
+import { activationSection, loadActivation, loadSignatories, roleName, signatorySection, stateText } from "./signatories.js";
 
-/** The label of a checklist item. */
-function itemText(r: ChecklistRow): Label {
-  return t.label(`onboarding.checklist.item.${r.item}`);
-}
+/** The items activation needs, in the order a person meets them. */
+const NEEDS = ["steps", "second_admin", "verified", "signatories"] as const;
+type Need = (typeof NEEDS)[number];
 
-/** The invitation form of the second admin (SoD-07, J0). */
-function inviteForm(alert: HTMLElement, reload: () => Promise<void>): HTMLElement {
-  const email = h("input", { id: "checklist-invite-email", type: "email", autocomplete: "off", spellcheck: "false" });
-  const submit = h("button", { id: "checklist-invite", type: "button", class: buttonClass("primary") }, [
-    t.label("onboarding.checklist.invite"),
-  ]);
-  const status = h("p", { id: "checklist-invite-status", role: "status", class: "fstp-status" });
-  submit.addEventListener(
-    "click",
-    busy(submit, async () => {
-      hush(alert);
-      const address = email instanceof HTMLInputElement ? email.value.trim() : "";
-      if (!/^[^\s@]+@[^\s@]+$/.test(address)) {
-        warn(alert, t.label("onboarding.admin.email_invalid"));
-        email.focus();
-        return;
-      }
-      const o = await call("tenant.invite_admin", [], { email: address }, anyObject);
-      if (report(alert, o)) return;
-      if (email instanceof HTMLInputElement) email.value = "";
-      status.textContent = t.label("onboarding.admin.invited", { email: address });
-      await reload();
-    }),
-  );
-  return h("div", { id: "checklist-invite-form" }, [
-    h("div", { class: "fstp-control" }, [
-      h("label", { for: "checklist-invite-email" }, [t.label("onboarding.checklist.email")]),
-      email,
-    ]),
-    submit,
+/** One saved detail: the words, the value and the question that changes it. */
+interface Detail { readonly label: Label; readonly value: string; readonly question: Question }
+
+/** The account ids of the admins, for the platform team, behind a disclosure with Copy. */
+function references(admins: readonly AdminRow[], alert: HTMLElement): HTMLElement | null {
+  const status = h("p", { class: "question-note", role: "status" });
+  const rows = admins.flatMap((a) => {
+    const number = accountNumber(a.account);
+    if (number === null) return [];
+    return [h("li", { "data-account": a.account }, [
+      h("span", {}, [adminLabel(a.account, admins), " (", verificationLabel(a), ")"]),
+      h("code", {}, [number]),
+      copy(number, t.label("onboarding.review.copy_reference", { who: adminLabel(a.account, admins) }), alert, status),
+    ])];
+  });
+  if (rows.length === 0) return null;
+  return h("details", { class: "review-reference", id: "checklist-references" }, [
+    h("summary", {}, [t.label("onboarding.review.references")]),
+    h("p", { class: "question-note" }, [t.label("onboarding.review.references_intro")]),
+    h("ul", { id: "checklist-accounts" }, rows),
     status,
   ]);
 }
 
-/** The checklist section of the four reads. */
-function checklistSection(
-  alert: HTMLElement,
-  admins: readonly AdminRow[],
-  signatories: readonly SignatoryRow[],
-  statuses: Readonly<Record<string, StepStatus>>,
-  activation: ActivationView,
-  reload: () => Promise<void>,
-): HTMLElement {
-  const { rows, next } = checklist({ admins, signatories, statuses, activation });
-  const list = h(
-    "ol",
-    { id: "checklist", class: "ui-rows", "aria-labelledby": "checklist-title" },
-    rows.map((r) =>
-      h("li", { "data-item": r.item, "data-done": r.done ? "true" : "false", "data-actor": r.actor }, [
-        h("span", { class: "ui-rows__main" }, [
-          h("span", {}, [itemText(r)]),
-          ...(r.done || r.actor === "web"
-            ? []
-            : [
-                h("span", { class: "ui-rows__meta" }, [
-                  r.actor === "host"
-                    ? t.label("onboarding.checklist.by_host")
-                    : t.label("onboarding.checklist.by_other"),
-                ]),
-              ]),
-        ]),
-        r.done ? badge(t.label("onboarding.checklist.done"), "success") : badge(t.label("onboarding.checklist.todo"), "neutral"),
-      ]),
-    ),
+/**
+ * The holders of each signatory role, in words: display names, "You" for
+ * the signed-in admin, never an account number or handle (R-NF-04).
+ */
+export function holdersLine(rows: readonly SignatoryRow[], admins: readonly AdminRow[], names: Names): string {
+  const missing = missingSignatories(rows);
+  if (missing.length > 0) return t.label("onboarding.review.signatories_missing", { roles: missing.map(roleName).join(", ") });
+  const who = (account: string): string =>
+    personName(account, admins, names, admins.some((a) => a.account === account) ? "other_admin" : "member", true);
+  const holders = [...new Set(rows.map((r) => r.account))];
+  const only = holders.length === 1 ? holders[0] : undefined;
+  if (only !== undefined) {
+    return admins.some((a) => a.current && a.account === only)
+      ? t.label("onboarding.review.both_roles_you")
+      : t.label("onboarding.review.both_roles", { who: who(only) });
+  }
+  const lines = SIGNATORY_ROLES.map((role) =>
+    t.label("onboarding.review.holder", { role: roleName(role), who: rows.filter((r) => r.role === role).map((r) => who(r.account)).join(", ") }),
   );
-  const parts: HTMLElement[] = [
-    h("h2", { id: "checklist-title" }, [t.label("onboarding.checklist.title")]),
-    h("p", {}, [t.label("onboarding.checklist.intro")]),
-    list,
-  ];
-  if (next === null) {
-    parts.push(callout("success", [h("p", {}, [t.label("onboarding.checklist.all_done")])], { id: "checklist-next" }));
-  } else {
-    parts.push(
-      callout("info", [h("p", {}, [t.label("onboarding.checklist.next", { text: t.label(`onboarding.checklist.next.${next}`) })])], {
-        id: "checklist-next",
-        "data-next": next,
-      }),
-    );
-  }
-  if (next === "second_admin") parts.push(inviteForm(alert, reload));
-  if (next === "steps") {
-    const open = openableSteps(statuses);
-    const first = open.find((s) => !passes(statuses[s]));
-    if (first !== undefined) {
-      parts.push(
-        h("p", {}, [link(PATHS.step(first), t.label("onboarding.checklist.open_step", { name: stepName(first) }))]),
-      );
-    }
-  }
-  // The account numbers, for `fstp-vault verify-first-admin`.
-  const numbers = admins.flatMap((a) => {
-    const n = accountNumber(a.account);
-    return n === null
-      ? []
-      : [h("li", { "data-account": a.account }, [t.label("onboarding.checklist.account", { handle: a.handle, number: n })])];
-  });
-  if (numbers.length > 0 && rows.some((r) => r.item === "verified" && !r.done)) {
-    parts.push(
-      h("h3", { id: "checklist-accounts-title" }, [t.label("onboarding.checklist.accounts")]),
-      h("ul", { id: "checklist-accounts", "aria-labelledby": "checklist-accounts-title" }, numbers),
-    );
-  }
-  return h("section", { id: "setup-checklist", "aria-labelledby": "checklist-title" }, parts);
+  return lines.join(". ") + ".";
 }
 
-/** One read of the summary: its data, or null with the reason in `why`. */
-interface Read<T> {
-  readonly value: T | null;
-  readonly why: HTMLElement;
-}
-
-/** Starts `load` once and shares its answer between the parts that need it. */
-function share<T>(load: (why: HTMLElement) => Promise<T | null>): () => Promise<Read<T>> {
-  const why = h("span", {});
-  const p = load(why)
-    .catch(() => null)
-    .then((value) => ({ value, why }));
-  return () => p;
-}
-
-/** The data of a shared read for `loadSection`, copying its reason on failure. */
-async function take<T>(r: () => Promise<Read<T>>, why: HTMLElement): Promise<T | null> {
-  const got = await r();
-  if (got.value === null) why.textContent = got.why.textContent;
-  return got.value;
-}
-
-/** The four reads of the summary. */
-interface Reads {
-  readonly steps: () => Promise<Read<Map<OnboardingStep, StepView>>>;
-  readonly admins: () => Promise<Read<AdminRow[]>>;
-  readonly signatories: () => Promise<Read<SignatoryRow[]>>;
-  readonly activation: () => Promise<Read<ActivationView>>;
-}
-
-/** Starts the four reads at once. */
-function startReads(): Reads {
-  return {
-    steps: share(loadSteps),
-    admins: share(async (why) => {
-      const o = await call("tenant.list_admins", [], undefined, (v) => readAdmins(v) !== null);
-      if (report(why, o) || o.kind !== "done") return null;
-      return readAdmins(o.body);
-    }),
-    signatories: share(loadSignatories),
-    activation: share(loadActivation),
-  };
-}
-
-/** The steps as rows, each with its status in a badge, linked once it can be opened. */
-function stepRows(statuses: Readonly<Record<string, StepStatus>>): HTMLElement {
-  const open = new Set<string>(openableSteps(statuses));
-  return h(
-    "ul",
-    { id: "onboarding-summary", class: "ui-rows", "aria-labelledby": "summary-title" },
-    ONBOARDING_STEPS.map((s, i) => {
-      const status = statuses[s];
-      const name = t.label("onboarding.step.heading", { n: String(i + 1), name: stepName(s) });
-      return h("li", { "data-summary-step": s, "data-status": status ?? "" }, [
-        h("span", { class: "ui-rows__main" }, [open.has(s) ? link(PATHS.step(s), name) : h("span", {}, [name])]),
-        badge(statusText(status), stepTone(stepState(status))),
-      ]);
-    }),
-  );
+/** One row of the signatory card: the role, and who holds it in words. */
+export interface HolderRow {
+  readonly label: Label;
+  readonly value: string;
 }
 
 /**
- * Mounts the onboarding summary.
- *
- * Layout: the page head with the progress bar and the next step, then
- * the stepper beside four cards: the checklist, the steps with Complete
- * onboarding, the signatories and the activation. The four reads start
- * at once, and each card draws as soon as the reads it needs answer. A
- * failed read shows in the cards that need it, each with Try again, and
- * the other cards still draw. The page alert stays for refusals of what
- * the person did.
+ * The signatory card rows: one row "Financial and legal signatory" when
+ * one person holds both roles, else one row per role. A holder reads as
+ * "You", the name, or "A team member"; never an account or a handle.
  */
-export function mount(signal?: AbortSignal): void {
-  const leave = signal ?? new AbortController().signal;
-  const { main, alert } = frame({ title: t.label("onboarding.summary.title"), alertId: "onboarding-error" });
-  let nav = stepNav("summary", null);
-  let progress = progressBox(null);
-  const nextBox = h("div", { class: "ui-page-next" });
-  // The heading that `frame` made moves into the page head, under its eyebrow.
-  const h1 = main.getElementsByTagName("h1")[0];
-  const title = h("div", {}, [h("span", { class: "ui-eyebrow" }, [t.label("onboarding.summary.eyebrow")])]);
-  if (h1 !== undefined) title.append(h1);
-  const head = h("div", { class: "ui-page-head" }, [title, h("div", { class: "ui-page-head__side" }, [progress, nextBox])]);
-  main.prepend(head);
-
-  const checklistBox = h("div", { id: "checklist-box" });
-  const stepsBox = h("div", { id: "summary-steps-box" });
-  const signatoryBox = h("div", { id: "signatory-box" });
-  const activation = h("div", { id: "activation-box" });
-  const outcome = h("p", { id: "onboarding-complete-outcome", role: "status", class: "fstp-status" });
-  const complete = h("button", { id: "onboarding-complete", type: "button", class: buttonClass("primary") }, [
-    t.label("onboarding.summary.complete"),
-  ]);
-  const stepsCard = card({
-    id: "summary-steps",
-    title: t.label("onboarding.summary.steps"),
-    titleId: "summary-title",
-    description: t.label("onboarding.summary.intro"),
-    body: [stepsBox],
-    footer: [complete, outcome],
+export function holderRows(rows: readonly SignatoryRow[], admins: readonly AdminRow[], names: Names): HolderRow[] {
+  const who = (account: string): Label => personName(account, admins, names, "member", true);
+  const holders = [...new Set(rows.map((r) => r.account))];
+  const only = holders.length === 1 && missingSignatories(rows).length === 0 ? holders[0] : undefined;
+  if (only !== undefined) return [{ label: t.label("onboarding.review.both_roles_label"), value: who(only) }];
+  return SIGNATORY_ROLES.map((role) => {
+    const held = rows.filter((r) => r.role === role).map((r) => who(r.account));
+    return { label: roleName(role), value: held.length === 0 ? t.label("onboarding.review.no_holder") : held.join(", ") };
   });
-  main.append(
-    h("div", { class: "ui-wizard" }, [
-      nav,
-      h("div", {}, [
-        card({ id: "summary-checklist", body: [checklistBox] }),
-        stepsCard,
-        card({ id: "summary-signatories", body: [signatoryBox] }),
-        card({ id: "summary-activation", body: [activation] }),
-      ]),
-    ]),
-  );
+}
 
-  const words = sectionWords();
-  const draw = async (): Promise<boolean> => {
-    const reads = startReads();
-    const reload = async (): Promise<void> => {
-      await draw();
-    };
-    // The stepper, the progress bar and the next step follow the steps read.
-    void reads.steps().then((r) => {
-      if (leave.aborted || r.value === null) return;
-      const statuses = statusesOf(r.value);
-      const fresh = stepNav("summary", statuses);
-      nav.replaceWith(fresh);
-      nav = fresh;
-      const p = progressBox(statuses);
-      progress.replaceWith(p);
-      progress = p;
-      const next = nextOpenStep(statuses);
-      nextBox.replaceChildren(
-        next === null
-          ? badge(t.label("onboarding.summary.steps_done"), "success")
-          : linkButton(PATHS.step(next), t.label("onboarding.summary.continue", { name: stepName(next) }), "primary", {
-              id: "summary-continue",
-            }),
-      );
+/**
+ * The signatory card of an active organisation: rows like the saved
+ * details, with one Change button on the right that shows the tools to
+ * grant or end a role below. `open` keeps the tools open across a redraw.
+ */
+function holderCard(
+  alert: HTMLElement,
+  admins: readonly AdminRow[],
+  holders: readonly SignatoryRow[],
+  names: Names,
+  open: { value: boolean },
+  reload: () => Promise<void>,
+): HTMLElement[] {
+  const tools = signatorySection(alert, admins, holders, reload, false, names);
+  tools.hidden = !open.value;
+  const toggle = h("button", {
+    type: "button", id: "signatory-tools", class: "review-toggle",
+    "aria-expanded": String(open.value), "aria-controls": tools.id,
+  }, [t.label("onboarding.review.change")]);
+  toggle.setAttribute("aria-label", t.label("onboarding.review.signatories_change"));
+  toggle.addEventListener("click", () => {
+    open.value = !open.value;
+    tools.hidden = !open.value;
+    toggle.setAttribute("aria-expanded", String(open.value));
+  });
+  const rows = holderRows(holders, admins, names).map((r, i) => h("div", {}, [
+    h("dt", {}, [r.label]),
+    h("dd", {}, [r.value]),
+    h("dd", { class: "review-saved-change" }, i === 0 ? [toggle] : []),
+  ]));
+  return [h("dl", { id: "summary-signatories", class: "review-saved" }, rows), tools];
+}
+
+/**
+ * The signatory row: the holders in words and a Change button that shows
+ * the tools to grant or end a role below it. `open` keeps the tools open
+ * across a redraw.
+ */
+function signatoryRow(
+  alert: HTMLElement,
+  admins: readonly AdminRow[],
+  holders: readonly SignatoryRow[],
+  names: Names,
+  open: { value: boolean },
+  reload: () => Promise<void>,
+): HTMLElement[] {
+  const tools = signatorySection(alert, admins, holders, reload, false, names);
+  tools.hidden = !open.value;
+  const toggle = h("button", {
+    type: "button", id: "signatory-tools", class: "review-toggle",
+    "aria-expanded": String(open.value), "aria-controls": tools.id,
+  }, [t.label("onboarding.review.signatories_change")]);
+  toggle.addEventListener("click", () => {
+    open.value = !open.value;
+    tools.hidden = !open.value;
+    toggle.setAttribute("aria-expanded", String(open.value));
+  });
+  return [h("p", { id: "summary-signatories", class: "review-holders" }, [holdersLine(holders, admins, names), " ", toggle]), tools];
+}
+
+/** `card`, marked as the signatory card of an active organisation. */
+function signatoriesCard(card: HTMLElement): HTMLElement {
+  card.classList.add("review-signatories");
+  return card;
+}
+
+/** A kit section that keeps the bordered look of the setup pages. */
+function portalCard(id: string | undefined, titleId: string, title: string, body: readonly HTMLElement[]): HTMLElement {
+  const card = section({ ...(id === undefined ? {} : { id }), titleId, title, body });
+  card.classList.add("portal-card");
+  return card;
+}
+
+/** The setup steps of an active organisation, as a quiet read-only list: every step was validated to activate. */
+function stepsDone(): HTMLElement {
+  const done = (): HTMLElement => badge({ tone: "success", text: t.label("onboarding.stage.status.done") });
+  return portalCard("onboarding-steps", "onboarding-steps-title", t.label("onboarding.nav"), [
+    h("ol", { class: "onboarding-rows" }, STAGES.map((stage) => quietRow(t.label(`onboarding.stage.${stage}`), done(), { "data-stage": stage, "data-status": "done" }))),
+  ]);
+}
+
+/** The done state of an active organisation: who requested and who approved it, and the way on. */
+function doneSection(view: ActivationView, admins: readonly AdminRow[], names: Names, complete: HTMLElement, outcome: HTMLElement): HTMLElement {
+  const parts: HTMLElement[] = [
+    // One line: who requested activation and who approved it, by name.
+    h("p", { id: "activation-state", "data-state": view.state }, [stateText(view, admins, names, true)]),
+  ];
+  if (view.completed) {
+    parts.push(button({ kind: "link", href: "/app/", label: t.label("onboarding.review.home"), variant: "primary" }));
+  } else {
+    parts.push(h("p", { id: "activation-done" }, [t.label("onboarding.checklist.active_incomplete")]));
+    complete.removeAttribute("disabled");
+    parts.push(complete);
+  }
+  parts.push(outcome);
+  const done = section({ id: "activation", titleId: "activation-title", title: t.label("onboarding.summary.active_title"), body: parts });
+  done.classList.add("review-done", "review-action");
+  return done;
+}
+
+/** Cache a successful read for this draw. A failed section can retry independently. */
+function share<T>(load: () => Promise<Read<T>>): () => Promise<Read<T>> {
+  let reading: Promise<Read<T>> | null = null;
+  return () => {
+    reading ??= load().then((result) => {
+      if ("error" in result) reading = null;
+      return result;
+    }, (error: unknown) => {
+      reading = null;
+      throw error;
     });
-    const parts = await Promise.all([
-      loadSection(checklistBox, {
-        signal: leave,
-        words,
-        lines: 6,
-        load: async (why) => {
-          const [steps, admins, rows, view] = [
-            await take(reads.steps, why),
-            await take(reads.admins, why),
-            await take(reads.signatories, why),
-            await take(reads.activation, why),
-          ];
-          return steps === null || admins === null || rows === null || view === null ? null : { steps, admins, rows, view };
-        },
-        render: (d) => [checklistSection(alert, d.admins, d.rows, statusesOf(d.steps), d.view, reload)],
-      }),
-      loadSection(stepsBox, {
-        signal: leave,
-        words,
-        lines: 9,
-        load: (why) => take(reads.steps, why),
-        render: (steps) => [stepRows(statusesOf(steps))],
-      }),
-      loadSection(signatoryBox, {
-        signal: leave,
-        words,
-        lines: 4,
-        load: async (why) => {
-          const admins = await take(reads.admins, why);
-          const rows = admins === null ? null : await take(reads.signatories, why);
-          return admins === null || rows === null ? null : { admins, rows };
-        },
-        render: (d) => [signatorySection(alert, d.admins, d.rows, reload)],
-      }),
-      loadSection(activation, {
-        signal: leave,
-        words,
-        lines: 3,
-        load: async (why) => {
-          const admins = await take(reads.admins, why);
-          const rows = admins === null ? null : await take(reads.signatories, why);
-          const view = rows === null ? null : await take(reads.activation, why);
-          return admins === null || rows === null || view === null ? null : { admins, rows, view };
-        },
-        render: (d) => [activationSection(alert, d.admins, d.view, d.rows, reload)],
-      }),
-    ]);
-    return parts.every((p) => p !== null);
+    return reading;
   };
-  complete.addEventListener(
-    "click",
-    busy(complete, async () => {
+}
+
+/** Reads used only by the checklist keep successful values when another read needs a retry. */
+function cached<T>(load: (why: HTMLElement) => Promise<T | null>): (why: HTMLElement) => Promise<T | null> {
+  let value: T | null = null;
+  return async (why) => value ??= await load(why);
+}
+
+function startReads() {
+  const activation = cached(loadActivation);
+  const steps = share(readSteps);
+  return {
+    steps: async (why: HTMLElement) => {
+      const result = await steps();
+      if ("value" in result) return result.value;
+      report(why, result.error);
+      return null;
+    },
+    // One vault-charged read per view, shared with the other setup pages (H-07).
+    admins: cached(async (why) => {
+      const o = await adminList();
+      if (o.kind !== "done") {
+        if (o.kind === "refused" && o.rule === "H-07") why.textContent = t.label("onboarding.read.limited");
+        else report(why, o);
+        return null;
+      }
+      return readAdmins(o.body);
+    }),
+    signatories: cached(loadSignatories),
+    activation,
+    // One member read per view, for the display names (SA-11). The cell
+    // refuses it until activation, so before that the page reads none
+    // and uses the plain fallbacks, as it does when the read fails.
+    names: cached(async (why) => (await activation(why))?.state === "active" ? memberNames() : new Map()),
+  };
+}
+
+/**
+ * The page. With `complete`, the organisation is active and the page is
+ * the complete page: "Onboarding complete", the done state, the steps as
+ * a quiet list, the signatories and the saved details.
+ */
+export function mount(signal?: AbortSignal, complete = false): void {
+  const leave = signal ?? new AbortController().signal;
+  const { main, alert } = frame({ title: t.label(complete ? "onboarding.summary.complete_title" : "onboarding.stage.review"), alertId: "onboarding-error" });
+  main.classList.add("review-page");
+  const intro = h("p", { class: "portal-intro" }, [t.label("onboarding.stage.intro.review")]);
+  const checklistBox = h("div", { id: "checklist-box" });
+  const savedBox = h("div", { id: "saved-box" });
+  const back = h("a", { href: questionPath("legal"), id: "onboarding-back", class: "question-back" }, [t.label("onboarding.back")]);
+  // The complete page has no question to go back to.
+  main.append(intro, checklistBox, savedBox, ...(complete ? [] : [back]));
+  // Kept across redraws, so a person sees the result of their own click.
+  const outcome = h("p", { id: "onboarding-complete-outcome", role: "status", class: "fstp-status" });
+  const completeButton = button({
+    kind: "action",
+    id: "onboarding-complete",
+    label: t.label("onboarding.summary.complete"),
+    variant: "primary",
+    onFailure: () => report(alert, { kind: "failed", reason: "network" }),
+    onPress: async () => {
       hush(alert);
       outcome.removeAttribute("data-outcome");
       outcome.textContent = "";
+      // Completion is recorded first: completing never activates (SoD-18).
       const o = await call("tenant.complete", [], {}, anyObject);
       if (report(alert, o)) return;
       outcome.setAttribute("data-outcome", "completed");
       outcome.textContent = t.label("onboarding.summary.completed");
       await draw();
-    }),
-  );
-  void (async () => {
-    if (!(await draw()) || leave.aborted) return;
-    main.setAttribute("data-ready", "true");
-  })();
+    },
+  });
+
+  const words = sectionWords();
+  const toolsOpen = { value: false };
+  const markReady = (part: HTMLElement): void => {
+    part.setAttribute("data-loaded", "true");
+    if (savedBox.hasAttribute("data-loaded") && checklistBox.hasAttribute("data-loaded")) main.setAttribute("data-ready", "true");
+  };
+  const draw = async (): Promise<void> => {
+    main.removeAttribute("data-ready");
+    savedBox.removeAttribute("data-loaded");
+    checklistBox.removeAttribute("data-loaded");
+    const reads = startReads();
+    await Promise.all([
+      loadSection(savedBox, {
+        signal: leave, words, lines: 4,
+        load: async (why) => {
+          const [steps, legal] = await Promise.all([reads.steps(why), legalRead()]);
+          return steps === null ? null : { steps, legal };
+        },
+        render: ({ steps, legal }) => {
+          markReady(savedBox);
+          // The saved details, with a way back to each question.
+          const values = (step: "organisation" | "domains_and_email" | "inference", key: string): string => {
+            const v = steps.get(step)?.values?.[key];
+            return typeof v === "string" ? v : "";
+          };
+          const details: Detail[] = [
+            { label: t.label("onboarding.review.legal_name"), value: legal?.["legal_name"] ?? "", question: "name" },
+            { label: t.label("onboarding.review.address"), value: legal?.["address"] ?? "", question: "address" },
+            { label: t.label("onboarding.review.data_protection_contact"), value: values("organisation", "data_protection_contact"), question: "privacy" },
+            { label: t.label("onboarding.review.sending_domain"), value: values("domains_and_email", "sending_domain"), question: "domain" },
+            { label: t.label("onboarding.review.primary"), value: values("inference", "primary"), question: "model" },
+          ];
+          const saved = details.filter((d) => d.value !== "").map((d) => h("div", {}, [
+            h("dt", {}, [d.label]),
+            h("dd", {}, [d.value]),
+            h("dd", { class: "review-saved-change" }, [h("a", { href: complete ? `${questionPath(d.question)}?${CHANGE_PARAM}=1` : questionPath(d.question), class: "review-change", "aria-label": t.label("onboarding.review.change_named", { what: d.label }) }, [t.label("onboarding.review.change")])]),
+          ]));
+          return saved.length === 0 ? [] : [portalCard(undefined, "review-saved-title", t.label("onboarding.stage.review_settings"), [
+            h("dl", { class: "review-saved" }, saved),
+          ])];
+        },
+      }),
+      loadSection(checklistBox, {
+        signal: leave, words, lines: 6,
+        load: async (why) => {
+          const [steps, admins, rows, view, names] = await Promise.all([
+            reads.steps(why), reads.admins(why), reads.signatories(why), reads.activation(why), reads.names(why),
+          ]);
+          return steps === null || admins === null || rows === null || view === null || names === null
+            ? null
+            : { steps, admins, rows, view, names };
+        },
+        render: ({ steps, admins, rows: holders, view, names }) => {
+          if (view.state === "active") {
+            // The done state first: the checklist and the setup wording no longer apply.
+            intro.hidden = true;
+            back.remove();
+            const heading = main.querySelector("h1");
+            if (heading !== null) heading.textContent = t.label("onboarding.summary.complete_title");
+            // Later changes to the organisation live under its settings: a quiet line at the end.
+            if (document.getElementById("activation-settings") === null) {
+              main.append(h("p", { id: "activation-settings", class: "review-settings" }, [
+                t.label("onboarding.complete.settings_lead"), " ",
+                h("a", { href: "/app/#home-org" }, [t.label("onboarding.complete.settings")]),
+              ]));
+            }
+            markReady(checklistBox);
+            return [
+              doneSection(view, admins, names, completeButton, outcome),
+              stepsDone(),
+              signatoriesCard(portalCard("review-needs", "review-signatories-title", t.label("onboarding.signatory.title"),
+                holderCard(alert, admins, holders, names, toolsOpen, draw))),
+            ];
+          }
+          intro.hidden = false;
+          const statuses = statusesOf(steps);
+          const { rows } = checklist({ admins, signatories: holders, statuses, activation: view });
+          const passed = (need: Need): boolean => rows.some((r) => r.item === need && r.done);
+          // Completion needs the details and both identities (SoD-07); activation also needs the signatories.
+          const ready = passed("steps") && passed("verified");
+          const invited = admins.length > 1;
+
+          // The checklist: one row per need, a pill, and the way forward when it is not met.
+          const items = NEEDS.map((need) => {
+            const ok = passed(need);
+            const li = h("li", { "data-item": need, "data-done": String(ok) }, [
+              h("div", { class: "review-need" }, [
+                h("span", {}, [t.label(`onboarding.review.need.${need}`)]),
+                badge({ tone: ok ? "success" : "neutral", text: t.label(ok ? "onboarding.checklist.done" : "onboarding.checklist.todo") }),
+              ]),
+            ]);
+            if (!ok && need === "steps") {
+              const resume = resumeAt(statuses, invited);
+              if (resume !== null) li.append(h("a", { href: questionPath(resume) }, [t.label("onboarding.review.continue_setup")]));
+            }
+            if (!ok && need === "second_admin") {
+              li.append(h("p", { class: "question-note" }, [t.label("onboarding.review.invite_first")]));
+              li.append(h("a", { href: questionPath("invite") }, [t.label("onboarding.review.invite")]));
+            }
+            if (!ok && need === "verified") {
+              li.append(h("p", { class: "question-note" }, [t.label("onboarding.review.verify_wait")]));
+              const refs = references(admins, alert);
+              if (refs !== null) li.append(refs);
+            }
+            if (need === "signatories") li.append(...signatoryRow(alert, admins, holders, names, toolsOpen, draw));
+            return li;
+          });
+
+          // The one action the state allows: complete first, then request.
+          const action = activationSection(alert, admins, view, holders, ready, draw, names);
+          action.classList.add("review-action");
+          if (!view.completed) {
+            completeButton.toggleAttribute("disabled", !ready);
+            const before = action.querySelector("#activation-request, #activation-approve, #activation-outcome");
+            action.insertBefore(completeButton, before);
+          }
+          action.append(outcome);
+          markReady(checklistBox);
+          return [
+            portalCard("review-needs", "review-needs-title", t.label("onboarding.review.needs_title"), [
+              h("ul", { id: "activation-checklist" }, items),
+            ]),
+            action,
+          ];
+        },
+      }),
+    ]);
+  };
+  void draw();
 }

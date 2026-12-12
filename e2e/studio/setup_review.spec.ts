@@ -7,7 +7,7 @@
  * - r_pg_01_r_nf_03_m1_clicks_from_sign_in_to_the_review_previews: on
  *   the front door, the presenter chooses the "programme_setup" scene and
  *   signs in as programme manager M1 with one click. M1 clicks
- *   "Programme set-up of programme N" on the home page. The overview
+ *   "Programme editor" under the programme name on the home page. The overview
  *   shows all 11 steps validated, none locked (R-PG-01). M1 clicks
  *   "11. Review: validated" and the review page shows the final report
  *   with no failure and its three previews: the Guide for Applicants, the
@@ -75,8 +75,8 @@ test.describe('programme set-up scene', () => {
       await page.waitForURL((u) => u.origin === cell.origin && u.pathname === HOME);
       await settle(page);
 
-      // Home, then "Programme set-up of programme N".
-      await page.locator('main').getByRole('link', { name: /^Programme editor of programme \d+$/ }).first().click();
+      // Home, then "Programme editor" under the programme name.
+      await page.locator('main').getByRole('link', { name: /^Programme editor(: .+)?$/ }).first().click();
       await page.waitForURL((u) => /^\/app\/programmes\/\d+\/studio$/.test(u.pathname));
       await settle(page);
       await expect(page.locator('main h1')).toHaveText('Programme editor');
@@ -91,8 +91,10 @@ test.describe('programme set-up scene', () => {
       await expect(page.locator('#studio-report')).toHaveAttribute('data-gate', 'clean');
       problems.push(...(await structureProblems(page, 'set-up overview')), ...(await contrastBothThemes(page, 'set-up overview')));
 
-      // "11. Review: validated", then the report and the three previews.
-      await stepsNav(page).getByRole('link', { name: '11. Review: validated' }).click();
+      // Step 11, Review, marked done, then the report and the three previews.
+      const review = stepsNav(page).locator('li[data-step="review"] a');
+      await expect(review).toContainText('Done');
+      await review.click();
       await page.waitForURL((u) => /^\/app\/programmes\/\d+\/creator\/review$/.test(u.pathname));
       await settle(page);
       await expect(page.locator('main[data-ready="true"]')).toHaveCount(1);

@@ -287,3 +287,24 @@ export function reinstateBody(reason: string): Record<string, string> | null {
   const r = reason.trim();
   return r === "" ? null : { reason: r };
 }
+
+/**
+ * The name to show for each account of a `team.list` reply: its display
+ * name, else its email, by account id (R-NF-04: people by name, never by
+ * account number). A row with neither, or a reply of another shape, adds
+ * nothing.
+ */
+export function teamNames(v: unknown): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  if (typeof v !== "object" || v === null) return out;
+  const rows = (v as { rows?: unknown }).rows;
+  if (!Array.isArray(rows)) return out;
+  for (const r of rows as unknown[]) {
+    if (typeof r !== "object" || r === null) continue;
+    const { account, display_name: name, email } = r as { account?: unknown; display_name?: unknown; email?: unknown };
+    if (typeof account !== "string" || !DECIMAL_ID.test(account) || out.has(account)) continue;
+    const shown = typeof name === "string" && name.trim() !== "" ? name.trim() : typeof email === "string" && email !== "" ? email : null;
+    if (shown !== null) out.set(account, shown);
+  }
+  return out;
+}

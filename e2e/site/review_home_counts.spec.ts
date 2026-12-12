@@ -77,7 +77,8 @@ test.describe('review: home counts and the profile', () => {
   test('r_lg_04_review_profile_session_start_is_a_date', async ({ person, request }) => {
     const seeded = await seed(request, 'stage1');
     const page = await enrolToHome(person, seeded.cell.origin, seeded.s.people.r1.invite_url);
-    await page.locator('aside a[data-nav="profile"]').first().click();
+    await page.locator('[data-user-menu]').click();
+    await page.locator('header a[data-nav="profile"]').first().click();
     await page.waitForURL((u) => u.pathname === '/app/me');
     const row = page.locator('#sessions-list tr').first();
     await expect(row).toBeVisible();
@@ -86,4 +87,34 @@ test.describe('review: home counts and the profile', () => {
       expect(c, 'no session cell shows a raw microsecond count').not.toMatch(/^\d{13,}$/);
     }
   });
+});
+
+/** R-PR-08, R-NF-03: late review work adds Operations without taking keyboard focus. */
+test('r_nf_03_payment_review_preserves_sidebar_focus', async ({ person, request }) => {
+  const seeded = await seed(request, 'stage1');
+  const page = await enrolToHome(person, seeded.cell.origin, seeded.s.people.r1.invite_url);
+  const count = page.waitForRequest('**/api/v1/me/payment-queue');
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/api/v1/me/payment-queue', async (route) => {
+    await hold;
+    await route.fulfill({ json: [{ task: 'review', request: {
+      request: '1', proposal: '1', status: 'UNDER_REVIEW', kind: 'milestone',
+      submission_checks: true, acceptance_checks: true, lines: [],
+    } }] });
+  });
+  await page.goto(seeded.cell.origin + '/app/me');
+  await count;
+  const sidebar = page.locator('aside');
+  const focused = sidebar.locator('a[data-nav="assignments"]');
+  const operations = sidebar.locator('a[data-nav="operations"]');
+  try {
+    await expect(operations).toHaveCount(0);
+    await focused.focus();
+    await expect(focused).toBeFocused();
+  } finally {
+    release();
+  }
+  await expect(operations).toBeVisible();
+  await expect(focused).toBeFocused();
 });

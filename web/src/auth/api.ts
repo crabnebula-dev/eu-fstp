@@ -21,7 +21,7 @@ export interface Reply {
 
 const JSON_TYPE = 'application/json';
 
-async function send(method: 'GET' | 'POST' | 'DELETE', path: string, body?: Json): Promise<Reply> {
+async function send(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: Json): Promise<Reply> {
   const headers: Record<string, string> = {};
   const init: RequestInit = {
     method,
@@ -63,6 +63,11 @@ export function get(path: string): Promise<Reply> {
 /** `POST path` with canonical JSON `body`. */
 export function post(path: string, body: Json): Promise<Reply> {
   return send('POST', path, body);
+}
+
+/** Stores the signed-in account's theme preference. */
+export async function saveTheme(theme: string): Promise<boolean> {
+  return ok(await send('PUT', '/api/v1/me/theme', { theme }));
 }
 
 /** `DELETE path`, with no body. */

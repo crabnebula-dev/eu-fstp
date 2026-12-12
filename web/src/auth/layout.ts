@@ -5,18 +5,12 @@
 
 import { clear, h } from './dom.js';
 import { fillFunding } from './funding.js';
-import { createI18n } from './i18n.js';
-import { AUTH_EN, type AuthMessageId } from './messages.en.js';
+import type { AuthMessageId } from './messages.en.js';
+import { i18n, t } from './labels.js';
+export { i18n, t } from './labels.js';
 import { LANDING_META, homeOf } from './next.js';
+import { tenantBrand } from './tenant.js';
 import { Failure, type FailureCode } from './webauthn.js';
-
-/** The catalogue of the auth pages. */
-export const i18n = createI18n<AuthMessageId>(AUTH_EN);
-
-/** A message of the auth catalogue. */
-export function t(id: AuthMessageId, args?: Readonly<Record<string, string>>): string {
-  return i18n.label(id, args);
-}
 
 /** The page paths of the cell origin (design section 8.7 reading). */
 export const PATHS = {
@@ -41,13 +35,14 @@ const LEGAL_LINKS: readonly (readonly [AuthMessageId, string, string])[] = [
   ['footer.accessibility', 'accessibility_statement', '/legal/accessibility'],
   ['footer.imprint', 'imprint', '/legal/imprint'],
   ['footer.terms', 'terms_of_use', '/legal/terms'],
+  ['footer.data_act', 'data_act_information', '/legal/data-act'],
 ];
 
 /** The footer's links to the legal pages, one paragraph each, then the platform attribution. */
 export function legalFooterParts(): HTMLElement[] {
   return [
     ...LEGAL_LINKS.map(([id, key, href]) => h('p', {}, [h('a', { href, 'data-mandatory': key }, [t(id)])])),
-    h('p', {}, [t('footer.attribution')]),
+    h('p', { id: 'footer-attribution' }, [t('footer.attribution')]),
   ];
 }
 
@@ -57,23 +52,6 @@ const PUBLIC_LINKS: readonly (readonly [AuthMessageId, string])[] = [
   ['top.signin', PATHS.login],
   ['top.signup', PATHS.signup],
 ];
-
-/**
- * The tenant's logo on the sign-in pages (ADR-030): the light and the
- * dark image from the stable paths, which answer the current logo or
- * 404. An image that does not load is removed, so a tenant with no logo
- * keeps the platform mark. Each image is decorative beside the name.
- */
-function tenantLogo(): HTMLElement[] {
-  const mark = h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, ['F']);
-  const images = (['light', 'dark'] as const).map((mode) => {
-    const img = h('img', { class: `brand-logo brand-logo--${mode}`, src: `/brand/logo/${mode}`, alt: '' });
-    img.addEventListener('error', () => img.remove());
-    img.addEventListener('load', () => mark.remove());
-    return img;
-  });
-  return [mark, ...images];
-}
 
 /**
  * The PublicLayout around `main`, once per document (lane m4/site
@@ -100,7 +78,8 @@ function chrome(main: HTMLElement): void {
   ];
   const header = h('header', { class: 'site-header' }, [
     h('div', { class: 'topbar' }, [
-      h('a', { class: 'brand', href: '/app/' }, [...tenantLogo(), h('span', {}, [t('top.brand')])]),
+      // ADR-030: the tenant's logo, else its name, else the platform mark.
+      h('a', { class: 'brand', href: '/app/' }, tenantBrand(t('top.brand'), null)),
       ...links,
     ]),
   ]);
@@ -108,15 +87,20 @@ function chrome(main: HTMLElement): void {
   // fragment (`main.ts`), and the top bar holds three links and a
   // landmark before `main` (WCAG 2.2 SC 2.4.1 by landmarks).
   main.before(header);
+  main.after(authFooter());
+}
+
+/** Legal links and programme funding on the auth pages. */
+export function authFooter(): HTMLElement {
   const footer = h('footer', { class: 'site-footer' }, [
     h('div', { class: 'inner' }, [
       // ADR-037: links to the legal pages.
       ...legalFooterParts(),
     ]),
   ]);
-  main.after(footer);
   // ADR-034: the funding card of each active programme (I-69).
   void fillFunding(footer);
+  return footer;
 }
 
 /** The live regions of a page. */

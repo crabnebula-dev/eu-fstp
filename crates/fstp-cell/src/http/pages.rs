@@ -229,6 +229,16 @@ impl Pages {
         if !assets.values().any(|a| a.content_type == CSS) {
             return Err(PagesError::Missing("a stylesheet"));
         }
+        assets.insert(
+            "ui.css".to_owned(),
+            Asset {
+                content_type: CSS,
+                body: include_bytes!("../../../../web/src/site/ui.css").to_vec(),
+            },
+        );
+        if assets.len() > MAX_ASSETS {
+            return Err(PagesError::TooMany);
+        }
         Ok(Pages { shell, assets })
     }
 

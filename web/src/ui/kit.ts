@@ -3,108 +3,19 @@
 // the tag and attribute allowlists and puts text in through
 // `textContent` only. `site/ui.css` styles them under the `ui-` prefix.
 //
+// The typed components live in `button.ts`, `feedback.ts`, `form.ts`,
+// `layout.ts` and `list.ts`. This module holds the progress, loading
+// and stepper parts.
+//
 // The rules of `site/ui.css` hold here too: a state is never shown by
-// colour alone, so a badge, a callout and a step always carry their
-// text, and focus is always visible.
+// colour alone, so a step always carries its text, and focus is always
+// visible.
 //
 // A component takes its words from the caller. It holds no catalogue,
 // so every feature keeps its own labels and terminology overrides.
 
 import { type Child, h, safeUrl } from "../core/dom.js";
-
-/** The tone of a badge, a callout or a step mark. */
-export type Tone = "success" | "warning" | "error" | "info" | "neutral";
-
-/** The look of a button or a button-styled link. */
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
-
-/** The classes of a button or a link styled as one. */
-export function buttonClass(variant: ButtonVariant): string {
-  return `ui-button ui-button--${variant}`;
-}
-
-/** A `button` with `text`. Its `type` is `button` unless `attrs` says otherwise. */
-export function button(
-  text: string,
-  variant: ButtonVariant,
-  attrs: Readonly<Record<string, string | boolean>> = {},
-): HTMLElement {
-  return h("button", { type: "button", ...attrs, class: buttonClass(variant) }, [text]);
-}
-
-/**
- * A same-origin link styled as a button, or a plain `span` when `href`
- * is not a safe URL, so a bad path never becomes a link.
- */
-export function linkButton(
-  href: string,
-  text: string,
-  variant: ButtonVariant,
-  attrs: Readonly<Record<string, string>> = {},
-): HTMLElement {
-  const safe = safeUrl(href);
-  return safe === null
-    ? h("span", { ...attrs, class: buttonClass(variant) }, [text])
-    : h("a", { ...attrs, href: safe, class: buttonClass(variant) }, [text]);
-}
-
-/** A small label that names a state in words, toned by `tone`. */
-export function badge(text: string, tone: Tone, attrs: Readonly<Record<string, string>> = {}): HTMLElement {
-  return h("span", { ...attrs, class: `ui-badge ui-badge--${tone}` }, [text]);
-}
-
-/** A boxed message. Its role, if any, comes from `attrs`. */
-export function callout(tone: Tone, children: readonly Child[], attrs: Readonly<Record<string, string>> = {}): HTMLElement {
-  return h("div", { ...attrs, class: `ui-callout ui-callout--${tone}` }, children);
-}
-
-/** What `card` builds. */
-export interface CardOptions {
-  readonly id?: string;
-  /** More classes after `ui-card`, such as a feature hook. */
-  readonly extraClass?: string;
-  /** The heading. With it, the section is labelled by the heading. */
-  readonly title?: string;
-  /** The heading's id. Defaults to `<id>-title` when `id` is given. */
-  readonly titleId?: string;
-  /** The heading level. Defaults to `h2`. */
-  readonly level?: "h2" | "h3";
-  /** One line under the heading. */
-  readonly description?: string;
-  /** Elements beside the heading, such as a badge. */
-  readonly aside?: readonly Child[];
-  readonly body: readonly Child[];
-  /** The action row at the bottom of the card. */
-  readonly footer?: readonly Child[];
-}
-
-/** A `section` with a border, a heading, its body and an optional action row. */
-export function card(opts: CardOptions): HTMLElement {
-  const attrs: Record<string, string> = { class: opts.extraClass === undefined ? "ui-card" : `ui-card ${opts.extraClass}` };
-  if (opts.id !== undefined) attrs["id"] = opts.id;
-  const head: HTMLElement[] = [];
-  if (opts.title !== undefined) {
-    const titleId = opts.titleId ?? (opts.id === undefined ? undefined : `${opts.id}-title`);
-    const hAttrs: Record<string, string> = { class: "ui-card__title" };
-    if (titleId !== undefined) {
-      hAttrs["id"] = titleId;
-      attrs["aria-labelledby"] = titleId;
-    }
-    const top: Child[] = [h(opts.level ?? "h2", hAttrs, [opts.title])];
-    if (opts.aside !== undefined && opts.aside.length > 0) {
-      top.push(h("div", { class: "ui-card__aside" }, opts.aside));
-    }
-    head.push(h("div", { class: "ui-card__head" }, top));
-    if (opts.description !== undefined) {
-      head.push(h("p", { class: "ui-card__description" }, [opts.description]));
-    }
-  }
-  const parts: HTMLElement[] = [...head, h("div", { class: "ui-card__body" }, opts.body)];
-  if (opts.footer !== undefined && opts.footer.length > 0) {
-    parts.push(h("div", { class: "ui-card__footer" }, opts.footer));
-  }
-  return h("section", attrs, parts);
-}
+import type { Tone } from "./types.js";
 
 /**
  * A progress bar with its words: a native `progress` labelled by the
@@ -153,12 +64,14 @@ export interface StepperItem {
   /** The value of `data-step`. */
   readonly key: string;
   readonly name: string;
-  /** The status in words, always shown. */
+  /** The status in words, included in the accessible name. */
   readonly status: string;
   readonly state: StepState;
   /** The step's page, or null when it cannot be opened. */
   readonly href: string | null;
   readonly current: boolean;
+  /** The number in the mark, when it is not the step's place in the list. */
+  readonly number?: number;
   /** More attributes for the `li`, such as `data-status`. */
   readonly attrs?: Readonly<Record<string, string>>;
 }
@@ -181,26 +94,53 @@ export function stepTone(s: StepState): Tone {
   }
 }
 
+/** A heading of `stepper` over some of its steps. */
+export interface StepperGroup {
+  readonly title: string;
+  readonly keys: readonly string[];
+  /** More attributes for the group's `li`, such as `data-group`. */
+  readonly attrs?: Readonly<Record<string, string>>;
+}
+
+/** How `stepper` lays its steps out. */
+export interface StepperOptions {
+  readonly id: string;
+  /** The `nav`'s accessible name. */
+  readonly label: string;
+  /** A note after the steps, such as why the later ones are locked. */
+  readonly note?: Child;
+  /**
+   * `list` (the default) stacks the steps with their status below each
+   * name. `bar` puts them on one line with the status for assistive
+   * technology only, and needs `compact`: below 1024 px the line gives
+   * way to a progress bar with that text, such as "Stage 3 of 7".
+   */
+  readonly layout?: "list" | "bar";
+  readonly compact?: { readonly done: number; readonly total: number; readonly text: string };
+  /**
+   * Steps under headings: each group is an item with its `h2` and the
+   * steps whose keys it lists, in the order of `items`.
+   */
+  readonly groups?: readonly StepperGroup[];
+}
+
 /**
- * A vertical list of numbered steps in a `nav`. Each step shows its
- * number, its name and its status in words. A step that can be opened is
- * a link, and the current one carries `aria-current="page"`. `extra`
- * items, such as a summary link, follow the steps.
+ * Numbered steps in a `nav`. Each step shows its number, its name and its
+ * status in words. A step that can be opened is a link, and the current
+ * one carries `aria-current="page"`. A `note`, such as why the later
+ * steps are locked, follows them.
  */
-export function stepper(
-  items: readonly StepperItem[],
-  opts: { readonly id: string; readonly label: string; readonly extra?: readonly HTMLElement[] },
-): HTMLElement {
+export function stepper(items: readonly StepperItem[], opts: StepperOptions): HTMLElement {
   const lis = items.map((it, i) => {
     const content: Child[] = [
       h("span", { class: `ui-step__mark ui-step__mark--${stepTone(it.state)}`, "aria-hidden": "true" }, [
-        it.state === "done" ? "✓" : String(i + 1),
+        it.state === "done" ? "✓" : String(it.number ?? i + 1),
       ]),
       h("span", { class: "ui-step__text" }, [
         h("span", { class: "ui-step__name" }, [it.name]),
         // The name reads "Name: status" to assistive technology.
         h("span", { class: "fstp-visually-hidden" }, [": "]),
-        h("span", { class: "ui-step__status" }, [it.status]),
+        h("span", { class: it.state === "locked" && !it.current ? "sr-only" : "ui-step__status" }, [it.status]),
       ]),
     ];
     const safe = it.href === null ? null : safeUrl(it.href);
@@ -211,42 +151,23 @@ export function stepper(
     const cls = `ui-step ui-step--${it.state}${it.current ? " ui-step--current" : ""}`;
     return h("li", { ...(it.attrs ?? {}), "data-step": it.key, class: cls }, [inner]);
   });
-  return h("nav", { id: opts.id, class: "ui-stepper", "aria-label": opts.label }, [
-    h("ol", {}, [...lis, ...(opts.extra ?? [])]),
+  const bar = opts.layout === "bar";
+  const compact = bar && opts.compact !== undefined
+    ? [h("div", { class: "ui-stepper__compact" }, [progressBar(opts.compact.done, opts.compact.total, opts.compact.text, `${opts.id}-compact`)])]
+    : [];
+  return h("nav", { id: opts.id, class: bar ? "ui-stepper ui-stepper--bar" : "ui-stepper", "aria-label": opts.label }, [
+    h("ol", {}, [...grouped(items, lis, opts.groups), ...(opts.note === undefined ? [] : [h("li", { class: "ui-stepper__note" }, [opts.note])])]),
+    ...compact,
   ]);
 }
 
-/** One row of `linkRows`. */
-export interface LinkRow {
-  readonly href: string;
-  readonly text: string;
-  /** More attributes for the link, such as `data-work`. */
-  readonly attrs?: Readonly<Record<string, string>>;
-  /** More attributes for the `li`. */
-  readonly itemAttrs?: Readonly<Record<string, string>>;
-}
-
-/**
- * A list of links, one per row, each row a whole click target with its
- * text. A row whose `href` is not a safe URL shows its text without a
- * link, so a bad path never becomes one.
- */
-export function linkRows(rows: readonly LinkRow[], attrs: Readonly<Record<string, string>> = {}): HTMLElement {
-  return h(
-    "ul",
-    { ...attrs, class: "ui-links" },
-    rows.map((r) => {
-      const safe = safeUrl(r.href);
-      const inner =
-        safe === null
-          ? h("span", { ...(r.attrs ?? {}), class: "ui-links__item" }, [r.text])
-          : h("a", { ...(r.attrs ?? {}), href: safe, class: "ui-links__item" }, [r.text]);
-      return h("li", { ...(r.itemAttrs ?? {}) }, [inner]);
-    }),
+/** The step items as they are, or under their group headings. */
+function grouped(items: readonly StepperItem[], lis: readonly HTMLElement[], groups: readonly StepperGroup[] | undefined): HTMLElement[] {
+  if (groups === undefined) return [...lis];
+  return groups.map((g) =>
+    h("li", { ...(g.attrs ?? {}), class: "ui-stepper__group" }, [
+      h("h2", {}, [g.title]),
+      h("ol", {}, lis.filter((_, i) => g.keys.includes(items[i]?.key ?? ""))),
+    ]),
   );
-}
-
-/** A row of small facts, such as a state badge and an id, with gaps between them. */
-export function metaLine(children: readonly Child[], attrs: Readonly<Record<string, string>> = {}): HTMLElement {
-  return h("p", { ...attrs, class: "ui-meta" }, children);
 }

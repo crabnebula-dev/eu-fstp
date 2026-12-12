@@ -393,6 +393,16 @@ fn esc(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// A delivery phase such as `IN_DOUBT` in words, such as `In doubt`.
+fn phase_words(phase: &str) -> String {
+    let lower = phase.replace('_', " ").to_lowercase();
+    let mut chars = lower.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 fn phase_of(m: &Mail, o: &[u8; 16]) -> String {
     let Some(r) = m.log.head(o) else {
         return "QUEUED".to_owned();
@@ -448,44 +458,34 @@ fn rows(inner: &Arc<Inner>, email: Option<&str>) -> String {
         if email.is_some_and(|e| e != i.to) {
             continue;
         }
-        let (when, link, subject) = match sink_index(demo, i, m.base) {
+        let (link, subject) = match sink_index(demo, i, m.base) {
             Some(n) => {
                 let s = demo.sink.messages();
-                let msg = s.get(n);
                 (
-                    msg.map_or(0, |x| x.at_unix_ms),
                     format!(
-                        "<a href=\"/demo/mail/{n}\" target=\"_blank\" rel=\"noopener\">raw message</a>"
+                        "<a href=\"/demo/mail/{n}\" target=\"_blank\" rel=\"noopener\">Raw message</a>"
                     ),
-                    msg.map(|x| subject_of(&x.data)).unwrap_or_default(),
+                    s.get(n).map(|x| subject_of(&x.data)).unwrap_or_default(),
                 )
             }
-            None => (0, String::new(), String::new()),
+            None => (String::new(), String::new()),
         };
         let who = i
             .to_account
             .and_then(crate::scenario::persona_label)
             .unwrap_or(&i.to);
         out.push_str(&format!(
-            "<li data-demo-mail data-phase=\"{p}\">{subject} to {who}, template {t}, event {e}, delivery <strong>{p}</strong>, sink time {when} ms {link}</li>\n",
+            "<li data-demo-mail data-phase=\"{p}\" data-template=\"{t}\" data-event=\"{e}\">{subject} to {who}. <strong class=\"badge badge--neutral\" data-glyph>{state}</strong> {link}</li>\n",
             p = esc(phase),
+            state = esc(&phase_words(phase)),
             subject = esc(&subject),
             who = esc(who),
             t = esc(&i.template),
-            e = esc(&hex(&i.event[..6])),
+            e = esc(&hex(i.event.get(..6).unwrap_or_default())),
             link = link,
         ));
     }
     out
-}
-
-/// The mail list of one person for the front door.
-pub(crate) fn person_html(inner: &Arc<Inner>, email: &str) -> String {
-    let r = rows(inner, Some(email));
-    if r.is_empty() {
-        return String::new();
-    }
-    format!("<ul class=\"person-mail\">\n{r}</ul>\n")
 }
 
 /// The mail section of the front door: every message, and the fault buttons.
@@ -507,8 +507,14 @@ pub(crate) fn section_html(inner: &Arc<Inner>) -> String {
                 .as_ref()
                 .filter(|m| same_state(&m.inner, inner))
                 .map(|m| {
+                    let entries = if m.seen == 1 { "entry" } else { "entries" };
+                    let composed = if m.items.len() == 1 {
+                        "message"
+                    } else {
+                        "messages"
+                    };
                     format!(
-                        "{} ledger entries followed ({} skipped), {} messages composed",
+                        "Followed {} ledger {entries} and skipped {}. Composed {} {composed}.",
                         m.seen,
                         m.skipped,
                         m.items.len()
@@ -523,12 +529,30 @@ pub(crate) fn section_html(inner: &Arc<Inner>) -> String {
         )
     });
     let body = if all.is_empty() {
-        "<p>No dispatcher mail yet. Outcome notices, copy requests and corrigenda appear here.</p>\n".to_owned()
+        "<p>No dispatcher mail yet. Outcome notices, copy requests and corrections appear here.</p>\n".to_owned()
     } else {
-        format!("<ul id=\"demo-mail\">\n{all}</ul>\n")
+        format!("<ul id=\"demo-mail\" class=\"message-list\">\n{all}</ul>\n")
+    };
+    let invitations: String = lock(&inner.auth)
+        .all_messages()
+        .iter()
+        .rev()
+        .filter(|mail| mail.kind == "admin_invitation")
+        .map(|mail| format!(
+            "<li><a href=\"{}\" target=\"_blank\" rel=\"noopener\">Open administrator invitation for {}</a></li>",
+            esc(&mail.link), esc(&mail.to),
+        ))
+        .collect();
+    let invite_list = if invitations.is_empty() {
+        "<p class=\"muted\">No administrator invitation yet.</p>".to_owned()
+    } else {
+        format!("<ul class=\"message-list\">{invitations}</ul>")
     };
     format!(
-        "<h2>Mail through the dispatcher</h2>\n<p>The real timeline task and dispatcher send to the test sink over TLS. A message holds ids, times and a link only (I-27).</p>\n<p class=\"muted\" id=\"demo-mail-status\">{stats}</p>\n{note}{body}<p>Sink faults, once each: <a href=\"/demo/mail/fault?kind=refuse451\">Refuse the next message (451)</a> | <a href=\"/demo/mail/fault?kind=drop\">Drop the connection after DATA</a> | <a href=\"/demo/mail/fault?kind=lose_reply\">Accept, then lose the reply</a></p>\n"
+        "<section class=\"card demo-section\" aria-labelledby=\"admin-invitations\"><h2 id=\"admin-invitations\">Administrator invitations collected by the demo</h2>{invite_list}</section>\n\
+<section class=\"card demo-section\" aria-labelledby=\"dispatcher-mail\"><h2 id=\"dispatcher-mail\">Mail through the dispatcher</h2>\n\
+<p class=\"muted\">Notices go through the real dispatcher to a test mail server. A message holds ids, times and a link only.</p>\n\
+<p class=\"muted\" id=\"demo-mail-status\">{stats}</p>\n{note}{body}</section>\n"
     )
 }
 

@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { CREATOR_STEPS, type Report, type ReportResult, type ProposalRow } from "../src/creator/model.js";
+import { CREATOR_STEPS, activationGate, activationSummaryKey, type Report, type ReportResult, type ProposalRow } from "../src/creator/model.js";
 import { readMyRoles, type MyRoles } from "../src/home/model.js";
 import {
   STUDIOS,
@@ -28,9 +28,14 @@ import {
   callsPanel,
   impactPanel,
   importsPanel,
+  allStepsDone,
+  continueControl,
+  lockedNote,
   nextControl,
+  resumeStep,
   studioNav,
 } from "../src/studio/view.js";
+import { h } from "../src/core/dom.js";
 import { FakeElement, asFake, freshDom, sinkUses } from "./support/fakedom.js";
 import { assert, eq, forAll, show, test } from "./support/harness.js";
 import { WEB_DIR } from "./support/paths.js";
@@ -41,7 +46,7 @@ import { WEB_DIR } from "./support/paths.js";
 
 /** A report row about `field`, or about no field when `field` is null. */
 function row(severity: "failure" | "warning", field: string | null, check = "FieldUnset", acknowledged = false): ReportResult {
-  return { check, severity, acknowledged, key: `${check}:${field ?? "-"}`, field, step: null, values: [] };
+  return { check, severity, acknowledged, key: `${check}:${field ?? "-"}`, field, step: null, values: [], rule: null };
 }
 
 function rep(results: readonly ReportResult[]): Report {
@@ -84,8 +89,9 @@ function links(root: unknown): FakeElement[] {
 
 /**
  * R-PG-01, `SPEC/12-journey-ui.md` section 8.2: the five studios group
- * the 11 creator steps in their order, each step exactly once, with the
- * plain heading first and the studio name as the secondary line.
+ * the 11 creator steps in their order, each step exactly once, under a
+ * plain heading. The studio code names are an internal grouping and
+ * never reach the page.
  */
 test("r_pg_01_studio_groups_match_section_8_2", () => {
   eq(
@@ -105,7 +111,7 @@ test("r_pg_01_studio_groups_match_section_8_2", () => {
     "the creator steps stay the source of truth, in order",
   );
   freshDom();
-  const nav = asFake(studioNav("7", stepStates(rep([])), "money"));
+  const nav = asFake(studioNav("7", stepStates(rep([]))));
   eq(nav.localName, "nav", "a nav landmark");
   eq(nav.getAttribute("aria-label"), "Set-up steps", "named as the design names it");
   const headings = nav.descendants().filter((e) => e.localName === "h2").map((e) => e.textContent);
@@ -120,24 +126,17 @@ test("r_pg_01_studio_groups_match_section_8_2", () => {
     ],
     "the plain headings lead",
   );
-  const secondary = byAttr(nav, "class", "voyage-label").map((e) => e.textContent);
-  eq(
-    secondary,
-    [
-      "Studio: Surveying the territory",
-      "Studio: Border rules",
-      "Studio: Instruments",
-      "Studio: Support and crew",
-      "Studio: Charter seal",
-    ],
-    "the studio names as the secondary line",
-  );
+  eq(byAttr(nav, "class", "voyage-label").length, 0, "no secondary studio line");
+  for (const name of ["Studio", "Surveying the territory", "Border rules", "Charter seal", "Planning Studio"]) {
+    assert(!nav.textContent.includes(name), `no studio code name "${name}" on the page`);
+  }
   eq(
     byAttr(nav, "data-step").map((e) => e.getAttribute("data-step")),
     CREATOR_STEPS.map((s) => s.id),
     "one li[data-step] per step",
   );
-  eq(byAttr(nav, "aria-current", "step").length, 1, "the current step is marked once");
+  eq(byAttr(nav, "data-condition", "valid").filter((e) => e.localName === "li").length, CREATOR_STEPS.length, "each step carries its condition");
+  eq(byAttr(nav, "class", "ui-step__status").length, CREATOR_STEPS.length, "one status in words per step");
   eq(sinkUses, [], "no HTML sink reached");
 });
 
@@ -188,24 +187,35 @@ test("r_pg_01_studio_step_opens_only_after_its_validation", () => {
     "without the report only step 1 opens",
   );
 
-  // The page: a locked step holds no link, is not focusable and says why.
+  // The page: a locked step holds no link and is not focusable. Why the
+  // later steps are locked is said once, under the list.
   freshDom();
   const states = stepStates(rep([row("failure", "identity.name")]));
-  const nav = asFake(studioNav("7", states, "identity"));
+  const nav = asFake(studioNav("7", states));
   const eligibility = byAttr(nav, "data-step", "eligibility")[0];
   assert(eligibility !== undefined, "step 3 is listed");
   eq(links(eligibility).length, 0, "a locked step holds no link");
   eq(eligibility.getAttribute("data-locked"), "true", "marked locked");
-  assert(eligibility.textContent.includes("Opens when step 2 validates."), `the reason: ${eligibility.textContent}`);
+  const why = byAttr(nav, "data-note", "locked");
+  eq(why.length, 1, "one line says why the later steps are locked");
+  eq(why[0]?.textContent, "Later steps are locked until step 2, Programme identity, is done.", "the reason");
+  assert(!eligibility.textContent.includes("step 2"), `no reason repeated per row: ${eligibility.textContent}`);
   eq(
     eligibility.descendants().filter((e) => e.hasAttribute("tabindex")).length,
     0,
     "a locked step is not focusable",
   );
   const identity = byAttr(nav, "data-step", "identity")[0];
-  assert(identity !== undefined && identity.textContent.includes("has failures"), "the step names its failures");
+  assert(identity !== undefined && identity.textContent.includes("To finish"), "the step says it has work left");
   const funder = byAttr(nav, "data-step", "funder")[0];
   eq(links(funder)[0]?.getAttribute("href"), "/app/programmes/7/creator/funder", "an open step links its page");
+  // One Continue resumes at the first open step that has not validated.
+  eq(resumeStep(states)?.id, "identity", "Continue resumes at step 2");
+  const go = asFake(continueControl("7", states) ?? h("span", {}));
+  eq(go.getAttribute("id"), "studio-continue", "the one primary");
+  eq(go.getAttribute("href"), "/app/programmes/7/creator/identity", "to step 2");
+  eq(resumeStep(stepStates(null))?.id, "funder", "without a report, step 1");
+  eq(lockedNote(stepStates(rep([]))), null, "nothing locked, no line");
 
   const next = asFake(nextControl("7", "identity", states));
   eq(next.localName === "a" || links(next).length > 0, false, "no next link while the step has failures");
@@ -231,7 +241,7 @@ test("i66_studio_failures_block_activation_and_warnings_need_acknowledgement", (
   const failed = activationPanel("7", rep([row("failure", "money.p05_recipient_cap", "CapAboveCeiling", true)]), "draft");
   eq(request(failed).length, 0, "a failure leaves no request control, acknowledged or not");
   eq(asFake(failed).getAttribute("data-gate"), "failures", "the gate says why");
-  assert(asFake(failed).textContent.includes("(I-66)"), asFake(failed).textContent);
+  assert(asFake(failed).textContent.includes("Activation is blocked"), asFake(failed).textContent);
 
   const warned = activationPanel("7", rep([row("warning", "evaluation.p02_threshold", "P39AboveP03")]), "draft");
   eq(request(warned).length, 0, "an unacknowledged warning leaves no request control");
@@ -264,7 +274,7 @@ test("i67_studio_activation_names_the_second_approver_and_offers_no_choice", () 
     const panel = asFake(activationPanel("7", rep([]), status));
     eq(panel.getAttribute("data-status"), status, "the status from the draft read");
     eq(panel.getElementsByTagName("select").length, 0, `${status}: no approver select`);
-    assert(panel.textContent.includes("(I-67)"), `${status}: ${panel.textContent}`);
+    assert(panel.textContent.includes(status === "active" ? "The programme is active." : "did not build this draft"), `${status}: ${panel.textContent}`);
   }
   eq(byAttr(activationPanel("7", rep([]), "active"), "data-action", "request-activation").length, 0, "no request once active");
 });
@@ -290,7 +300,7 @@ test("r_pc_03_studio_warns_before_saving_call_text_p01_or_p09_after_approval", (
     const note = afterApprovalNote(k, "active");
     assert(note !== null, `a note for ${k}`);
     const text = asFake(note).textContent;
-    assert(text.includes("returns") && text.includes("DRAFT"), text);
+    assert(text.includes("returns") && text.includes("to draft"), text);
     eq(asFake(note).getAttribute("data-note"), "returns-to-draft", "marked for the e2e contract");
   }
   eq(afterApprovalNote("evaluation.p01_criteria", "draft"), null, "no call exists before activation");
@@ -346,13 +356,13 @@ test("r_pc_03_studio_drafter_sees_no_approve_control", () => {
   freshDom();
   const forDrafter = asFake(callsPanel(drafter, "7", published === null ? [] : [published]));
   eq(byAttr(forDrafter, "data-action", "approve-call").length, 0, "no approve control for a drafter");
-  assert(forDrafter.textContent.includes("(R-PC-03)"), forDrafter.textContent);
+  assert(forDrafter.textContent.includes("did not draft a call"), forDrafter.textContent);
   const forPm = asFake(callsPanel(pm, "7", published === null ? [] : [published]));
   eq(byAttr(forPm, "data-action", "approve-call").length, 1, "the approve control for a programme manager");
   const listed = byAttr(forPm, "data-call", "3")[0];
   assert(listed !== undefined, "the call is listed");
   eq(listed.getAttribute("data-state"), "PUBLISHED", "its state");
-  assert(listed.textContent.includes("PUBLISHED") && listed.textContent.includes("not open"), listed.textContent);
+  assert(listed.textContent.includes("published") && !listed.textContent.includes("PUBLISHED") && listed.textContent.includes("not open"), listed.textContent);
 });
 
 // ---------------------------------------------------------------------------
@@ -383,7 +393,7 @@ test("i65_studio_names_imported_values_awaiting_confirmation", () => {
   const waiting = byAttr(panel, "data-awaiting");
   eq(waiting.map((e) => e.getAttribute("data-awaiting")), ["money.p05_recipient_cap", "funder.action_number"], "named by field");
   assert(waiting[0]?.textContent.includes("Cap per recipient") === true, show(waiting[0]?.textContent));
-  assert(panel.textContent.includes("(I-65)"), panel.textContent);
+  assert(panel.textContent.includes("programme manager confirms"), panel.textContent);
   eq(
     links(panel).map((l) => l.getAttribute("href")),
     ["/app/programmes/7/creator/imports"],
@@ -409,10 +419,10 @@ test("r_pg_04_i12_studio_shows_affected_calls_and_the_next_call_rule", () => {
   freshDom();
   const listed = asFake(impactPanel(["3", "10"], (c) => `Call ${c}`));
   eq(byAttr(listed, "data-affected").map((e) => e.getAttribute("data-affected")), ["3", "10"], "each affected call");
-  assert(listed.textContent.includes("(I-12)") && listed.textContent.includes("next call"), listed.textContent);
+  assert(listed.textContent.includes("stay as they were") && listed.textContent.includes("next call"), listed.textContent);
   const none = asFake(impactPanel([], (c) => `Call ${c}`));
   eq(byAttr(none, "data-affected").length, 0, "no call");
-  assert(none.textContent.includes("(I-12)"), "the frozen rule still shows");
+  assert(none.textContent.includes("next call"), "the frozen rule still shows");
   const unknown = asFake(impactPanel(null, (c) => `Call ${c}`));
   eq(unknown.getAttribute("data-impact"), "unavailable", "an unanswered read is not an empty list");
 });
@@ -471,4 +481,30 @@ test("r_pg_01_creator_bundle_reads_only_the_generated_operation_table", () => {
   }
   assert(seen.has(join(src, "studio", "pages.ts")), "the walk reaches the studio pages");
   eq(extra, [], "generated names beyond OPERATIONS in the creator bundle");
+});
+
+/** R-NF-03: with every step done, the overview leads to review the programme instead of naming a step to continue. */
+test("r_nf_03_studio_all_steps_done_leads_to_review", () => {
+  freshDom();
+  const done = stepStates(rep([]));
+  eq(allStepsDone(done), true, "a report with no failure: every step done");
+  const go = asFake(continueControl("7", done) ?? h("span", {}));
+  eq(go.textContent, "Every step is done. Review the programme", "the review wording");
+  eq(allStepsDone(stepStates(null)), false, "without a report, steps are left");
+  eq(allStepsDone([]), false, "no steps is not done");
+});
+
+/**
+ * I-66, R-NF-04: the review page says in words what still blocks
+ * activation. An acknowledged warning no longer counts, so the line
+ * never reads as zero warnings beside a listed warning.
+ */
+test("i66_review_summary_says_what_blocks_activation_in_words", () => {
+  const key = (rs: readonly { severity: "failure" | "warning"; acknowledged?: boolean }[]): string =>
+    activationSummaryKey(activationGate(rs.map((r) => ({ severity: r.severity, acknowledged: r.acknowledged === true }))));
+  eq(key([{ severity: "failure" }, { severity: "warning" }]), "creator.review.summary_failures", "a failure comes first");
+  eq(key([{ severity: "failure", acknowledged: true }]), "creator.review.summary_failures", "an acknowledged failure still blocks");
+  eq(key([{ severity: "warning" }]), "creator.review.summary_warnings", "an open warning asks for acknowledgement");
+  eq(key([{ severity: "warning", acknowledged: true }]), "creator.review.summary_ready", "an acknowledged warning blocks nothing");
+  eq(key([]), "creator.review.summary_ready", "an empty report blocks nothing");
 });

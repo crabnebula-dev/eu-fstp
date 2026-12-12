@@ -25,6 +25,7 @@ import { createI18n, type I18n, type Label } from "../core/i18n.js";
 import { VALIDATORS } from "../gen/api.js";
 import { JOURNEY_LABELS } from "./messages.en.js";
 import { type RouteTree, readRouteTree } from "./tree.js";
+import { dayWords, instantWords } from "../ui/format.js";
 
 /** A formal state name of the proposal state machine (I-96). */
 export type StateName =
@@ -699,7 +700,8 @@ function shape(e: DiaryEntry): Pick<LogEntry, "badge" | "glyph" | "body" | "foot
     case "deadline_set": {
       const t = param(e, "time");
       const iso = t === null ? null : isoOf(t);
-      const body = iso === null ? [sentence] : [sentence, msg("journey.diary.deadline_at", { time: iso.slice(0, 16).replace("T", " ") })];
+      const words = iso === null ? null : instantWords(Date.parse(iso));
+      const body = words === null ? [sentence] : [sentence, msg("journey.diary.deadline_at", { time: words })];
       return { ...plain, badge: msg("journey.diary.kind.deadline_set"), glyph: GLYPHS.stopwatch, body };
     }
     case "notice_sent":
@@ -736,6 +738,7 @@ function shape(e: DiaryEntry): Pick<LogEntry, "badge" | "glyph" | "body" | "foot
       const amount = param(e, "amount");
       if (amount !== null) {
         // R-JV-12: the canonical ADR-006 string, unchanged.
+        // R-JV-12: journey output keeps the canonical ADR-006 string.
         body.push(msg("journey.diary.amount", { amount }));
       }
       return {
@@ -770,7 +773,7 @@ function logEntry(e: DiaryEntry): LogEntry {
       kind: e.kind,
       badge: s.badge,
       glyph: GLYPHS.erased,
-      body: Object.freeze([msg("journey.diary.erased", { date: dayOf(erased.erasedOn), reason })]),
+      body: Object.freeze([msg("journey.diary.erased", { date: dayWords(dayOf(erased.erasedOn)) ?? dayOf(erased.erasedOn), reason })]),
       footnote: msg("journey.diary.erased_note"),
       at: e.at,
       erased: true,

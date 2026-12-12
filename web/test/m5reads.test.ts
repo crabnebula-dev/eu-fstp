@@ -10,7 +10,7 @@ import { mountPostGrant } from "../src/grant/routes.js";
 import { decodeDetermination, decodeGrantList, decodeLineReview, decodeOverview, decodeReportProgrammes, decodeToSign } from "../src/grant/models.js";
 import type { PageEnv } from "../src/reviewer/kit.js";
 import { VALIDATORS } from "../src/gen/api.js";
-import { assert, test } from "./support/harness.js";
+import { assert, eq, test } from "./support/harness.js";
 import { fakeDocument, freshDom, FakeElement } from "./support/fakedom.js";
 
 const g = globalThis as unknown as Record<string, unknown>;
@@ -147,7 +147,7 @@ test("r_pr_07_payment_form_fills_the_cells_available_amount", async () => {
   if (select === null || amount === null || fill === null) {
     return;
   }
-  assert(text().includes("450.00"), `the available amount is shown: ${text().slice(0, 600)}`);
+  assert(text().includes("€450 available"), `the available amount is shown: ${text().slice(0, 600)}`);
   select.value = "9";
   fill.click();
   assert(amount.value === "450.00", `filled ${amount.value}`);
@@ -168,7 +168,7 @@ test("r_ng_03_reviewer_reaches_the_determination_form_by_clicking", async () => 
   assert(sent.includes("GET /grants/3/determination"), sent.join(", "));
   const t = text();
   assert(t.includes("Determine the grant amount"), `the determination form: ${t.slice(0, 400)}`);
-  assert(t.includes("1000.00") && t.includes("NEGOTIATION"), "plan total and state");
+  assert(t.includes("€1,000") && t.includes("NEGOTIATION"), "plan total and state");
   assert(!t.includes("Payment requests"), "no payment link on the reviewer view");
   const plan = fakeDocument.getElementById("grant-determine-plan") as unknown as { value: string } | null;
   assert(plan?.value === "6", `the plan is filled: ${plan?.value ?? "none"}`);
@@ -220,8 +220,9 @@ test("r_pr_08_reviewer_reaches_the_line_review_by_clicking", async () => {
   assert(sent.includes("GET /grants/3/payment-requests"), "the payment status is asked first");
   assert(sent.includes("GET /grants/3/payment-requests/9/line-review"), sent.join(", "));
   const t = text();
-  assert(t.includes("Payment request for milestone 7"), `the request label: ${t.slice(0, 400)}`);
-  assert(t.includes("Reference 9"), "the muted reference");
+  assert(t.includes("Payment request") && !t.includes("milestone 7"), `the request label: ${t.slice(0, 400)}`);
+  assert(fakeDocument.getElementById("pay-reference")?.getAttribute("data-reference") === "9", "the reference, kept out of the text");
+  assert(!t.includes("Reference 9"), "no raw reference");
   assert(t.includes("https://forge.example/synthetic/repo") && t.includes("MIT") && t.includes("SYNTHETIC DELIVERY REPORT"), "the evidence");
   assert(t.includes("Line review"), "the line review section");
   assert(fakeDocument.getElementById("pay-review-form-11") !== null, "the decision form of line 11");
@@ -238,7 +239,8 @@ function links(): Array<[string, string]> {
 }
 
 const REPORT_PROGRAMMES = [
-  { id: "1", name: "Programme 1" },
+  { id: "1", name: "Synthetic Calls" },
+  // A programme whose draft holds no name comes back as "Programme N".
   { id: "2", name: "Programme 2" },
 ];
 
@@ -254,7 +256,7 @@ test("r_rp_03_report_programmes_decoder_reads_ids_and_names", () => {
 /**
  * R-RP-03, R-NF-03: the Financial signatory holds a tenant-wide role and no programme binding.
  * Its operations page links the funder reports of each programme `report.programmes` names,
- * so nobody types a programme number. The number form stays as a fallback.
+ * so nobody types a programme number, and the page offers no number box.
  */
 test("r_rp_03_signatory_operations_page_links_each_programmes_reports", async () => {
   prepare("/app/operations");
@@ -266,11 +268,13 @@ test("r_rp_03_signatory_operations_page_links_each_programmes_reports", async ()
   for (const p of ["1", "2"]) {
     const found = l.find(([href]) => href === `/app/programmes/${p}/reports`);
     assert(found !== undefined, `programme ${p} is linked: ${JSON.stringify(l)}`);
-    assert(found?.[1] === `Open the funder reports of programme ${p}`, JSON.stringify(found));
+    // R-NF-04: by the saved name, never the number.
+    assert(found?.[1] === `Open the funder reports of ${p === "1" ? "Synthetic Calls" : "an untitled programme"}`, JSON.stringify(found));
   }
   const t = text();
   assert(!t.includes("your programme"), "a tenant-wide role has no programme of its own");
-  assert(t.includes("Open the reports of another programme by its number"), "the number form stays as a fallback");
+  assert(!t.includes("by its number"), "no number form");
+  eq(fakeDocument.body.getElementsByTagName("input").length, 0, "no text box");
 });
 
 /** R-RP-03: with one programme and no binding in it, the link still names the programme without "your". */
@@ -280,7 +284,7 @@ test("r_rp_03_single_programme_without_binding_uses_the_plain_label", async () =
   await mountPostGrant(env({ "GET /me/payment-queue": [], "GET /me/grants": [], "GET /me/report-programmes": [REPORT_PROGRAMMES[0]] }, sent), "/app/operations");
   await settle();
   const found = links().find(([href]) => href === "/app/programmes/1/reports");
-  assert(found?.[1] === "Open the funder reports of programme 1", JSON.stringify(found));
+  assert(found?.[1] === "Open the funder reports of Synthetic Calls", JSON.stringify(found));
 });
 
 /** R-AC-01: when the cell refuses `report.programmes`, the page shows no report link it was not given. */
@@ -291,7 +295,8 @@ test("r_ac_01_refused_report_programmes_links_no_reports", async () => {
   await settle();
   assert(sent.includes("GET /me/report-programmes"), sent.join(", "));
   assert(!links().some(([href]) => href.endsWith("/reports")), JSON.stringify(links()));
-  assert(text().includes("Open the reports of another programme by its number"), "the number form remains");
+  assert(fakeDocument.getElementById("ops-reports-no-programme") !== null, "it says there is no programme to report on");
+  eq(fakeDocument.body.getElementsByTagName("input").length, 0, "and offers no number box");
 });
 
 /** R-PR-08, SoD-12 (decided by Daniel on 2026-11-13): the line review page links the grant overview, which the assigned reviewer now reads after NEGOTIATION. */
@@ -301,5 +306,5 @@ test("r_pr_08_sod_12_line_review_links_the_grant_overview", async () => {
   await mountPostGrant(env({ "GET /grants/3/payment-requests/9/line-review": LINE_REVIEW }, sent), "/app/grants/3/payments/9");
   await settle();
   const found = links().find(([href]) => href === "/app/grants/3");
-  assert(found?.[1] === "Grant overview of proposal 3", JSON.stringify(links()));
+  assert(found?.[1] === "Grant overview", JSON.stringify(links()));
 });

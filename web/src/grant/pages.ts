@@ -8,29 +8,11 @@
 // Every action shows only to the role that holds it. The cell decides
 // each action again, so a refusal shows its rule and nothing else.
 
+import { moneyWords, stateWords } from "../ui/format.js";
 import { h, type Child } from "../core/dom.js";
 import type { I18n } from "../core/i18n.js";
 import { frame, guarded, idRoute, list, isAssignmentSummary, readOp, type JudgingPage } from "../reviewer/kit.js";
-import {
-  GRANT_PATHS,
-  act,
-  actionButton,
-  anyObject,
-  badge,
-  buttonEl,
-  can,
-  facts,
-  formEl,
-  isVaultUrl,
-  labels,
-  link,
-  onSubmit,
-  rolesOrNull,
-  section,
-  textField,
-  type Frame,
-  type PageEnv,
-} from "./kit.js";
+import { GRANT_PATHS, act, anyObject, badge, can, facts, isVaultUrl, labels, link, rolesOrNull, type Frame, type PageEnv } from "./kit.js";
 import {
   decodeGrantList,
   decodeDetermination,
@@ -48,6 +30,11 @@ import {
   type ToSignRow,
 } from "./models.js";
 import { isStateTag } from "../reviewer/kit.js";
+import { emptyState } from "../ui/feedback.js";
+import { button } from "../ui/button.js";
+import { formEl, inlineField, onSubmit, textField } from "../ui/form.js";
+import { card } from "../ui/layout.js";
+import { linkRows, missingValue } from "../ui/list.js";
 
 // ---------------------------------------------------------------------------
 // The list of grants
@@ -61,7 +48,7 @@ interface Row {
 }
 
 function stateBadge(t: I18n, state: string): HTMLElement {
-  return badge(isStateTag(state) ? t.label(`kit.state.${state}`) : state, state);
+  return badge(isStateTag(state) ? stateWords(state) : state, state);
 }
 
 function rowsOf(t: I18n, group: string, rows: readonly Row[]): HTMLElement {
@@ -133,9 +120,12 @@ async function mountHub(env: PageEnv): Promise<void> {
     }
     const s = await readOp(env, "contract.awaiting_me", {}, (v): v is readonly ToSignRow[] => decodeToSign(v) !== null);
     const toSign = s.ok ? (decodeToSign(s.data) ?? []) : [];
-    const input = textField("grant-open-number", t.label("grant.hub.open_label"), { inputmode: "numeric" });
-    const submit = buttonEl("grant-open-submit", "submit", t.label("grant.hub.open_submit"));
-    const form = formEl("grant-open-form", [input.root, submit]);
+    const none = mine.length + board.length + assigned.length === 0;
+    // Under the empty state's words "Proposal number" is enough; under a list the label says what the field does.
+    const input = textField({ id: "grant-open-number", label: t.label(none ? "grant.hub.open_label" : "grant.hub.open_by_number"), autocomplete: "off", extra: { inputmode: "numeric" } });
+    const submit = button({ kind: "submit", id: "grant-open-submit", label: t.label("grant.hub.open_submit"), variant: "primary" });
+    // The field and its button share one row and one height (inlineField).
+    const form = formEl("grant-open-form", [inlineField(input, submit)]);
     form.addEventListener("submit", (ev) => {
       ev.preventDefault();
       const v = input.control.value.trim();
@@ -158,10 +148,13 @@ async function mountHub(env: PageEnv): Promise<void> {
         body.push(rowsOf(t, grp, rows));
       }
     }
-    if (mine.length + board.length + assigned.length === 0) {
-      body.push(h("p", { id: "grant-hub-none" }, [t.label("grant.hub.none")]));
+    // One block: with no grant the field is the empty state's action;
+    // with grants it is a quiet row under the lists.
+    if (none) {
+      body.push(emptyState({ icon: "hand-coins", title: t.label("grant.hub.none_title"), text: t.label("grant.hub.none"), actions: [form], attrs: { id: "grant-hub-none" } }));
+    } else {
+      body.push(h("div", { id: "grant-open" }, [form]));
     }
-    body.push(h("details", { id: "grant-open-details", class: "card" }, [h("summary", {}, [t.label("grant.hub.open_by_number")]), form]));
     f.show(body);
   });
 }
@@ -171,13 +164,13 @@ async function mountHub(env: PageEnv): Promise<void> {
 // ---------------------------------------------------------------------------
 
 function deductionRows(t: I18n, n: number): { readonly root: HTMLElement; readonly amount: HTMLInputElement; readonly reason: HTMLInputElement } {
-  const a = textField(`grant-deduction-amount-${String(n)}`, t.label("grant.determine.deduction_amount", { n: String(n) }), { inputmode: "decimal" });
-  const r = textField(`grant-deduction-reason-${String(n)}`, t.label("grant.determine.deduction_reason", { n: String(n) }));
+  const a = textField({ id: `grant-deduction-amount-${String(n)}`, label: t.label("grant.determine.deduction_amount", { n: String(n) }), autocomplete: "off", extra: { inputmode: "decimal" } });
+  const r = textField({ id: `grant-deduction-reason-${String(n)}`, label: t.label("grant.determine.deduction_reason", { n: String(n) }), autocomplete: "off" });
   return { root: h("div", { class: "fstp-field-group" }, [a.root, r.root]), amount: a.control, reason: r.control };
 }
 
 function determineSection(env: PageEnv, t: I18n, f: Frame, o: { readonly proposal: string; readonly agreedPlan: string | null }, reload: () => Promise<void>): HTMLElement {
-  const plan = textField("grant-determine-plan", t.label("grant.determine.plan"), { inputmode: "numeric", value: o.agreedPlan ?? "" });
+  const plan = textField({ id: "grant-determine-plan", label: t.label("grant.determine.plan"), autocomplete: "off", extra: { inputmode: "numeric", value: o.agreedPlan ?? "" } });
   const rows: ReturnType<typeof deductionRows>[] = [];
   const slot = h("div", { id: "grant-deductions" });
   const addRow = (): void => {
@@ -185,15 +178,15 @@ function determineSection(env: PageEnv, t: I18n, f: Frame, o: { readonly proposa
     rows.push(r);
     slot.append(r.root);
   };
-  const more = buttonEl("grant-determine-add", "button", t.label("grant.determine.add"));
+  const more = button({ kind: "plain", id: "grant-determine-add", label: t.label("grant.determine.add"), variant: "secondary" });
   more.addEventListener("click", () => {
     if (rows.length < 4) {
       addRow();
     }
   });
-  const submit = buttonEl("grant-determine-submit", "submit", t.label("grant.determine.submit"));
+  const submit = button({ kind: "submit", id: "grant-determine-submit", label: t.label("grant.determine.submit"), variant: "primary" });
   const form = formEl("grant-determine-form", [plan.root, slot, more, submit]);
-  onSubmit(f, form, submit, async () => {
+  onSubmit(form, submit, async () => {
     f.clearAlert();
     const typed = rows.filter((r) => r.amount.value.trim() !== "" || r.reason.value.trim() !== "");
     const built = determineBody(
@@ -211,8 +204,8 @@ function determineSection(env: PageEnv, t: I18n, f: Frame, o: { readonly proposa
     }
     await reload();
     f.status(t.label("grant.determine.done"));
-  });
-  return section("grant-determine", t.label("grant.determine.heading"), [h("p", {}, [t.label("grant.determine.intro")]), form]);
+  }, f.failed);
+  return card({ id: "grant-determine", titleId: "grant-determine-heading", title: t.label("grant.determine.heading"), body: [h("p", {}, [t.label("grant.determine.intro")]), form] });
 }
 
 function confirmSection(
@@ -223,7 +216,7 @@ function confirmSection(
   kind: "accept" | "approve",
   reload: () => Promise<void>,
 ): HTMLElement {
-  const b = actionButton(`grant-${kind}-submit`, t.label(`grant.${kind}.submit`), f, async () => {
+  const b = button({ kind: "action", id: `grant-${kind}-submit`, label: t.label(`grant.${kind}.submit`), variant: "secondary", onPress: async () => {
     f.clearAlert();
     if (o.determination === null) {
       return;
@@ -235,17 +228,17 @@ function confirmSection(
     }
     await reload();
     f.status(t.label(`grant.${kind}.done`));
-  });
+  }, onFailure: f.failed });
   b.className = "fstp-primary";
-  return section(`grant-${kind}`, t.label(`grant.${kind}.heading`), [h("p", {}, [t.label(`grant.${kind}.intro`)]), b]);
+  return card({ id: `grant-${kind}`, titleId: `grant-${kind}-heading`, title: t.label(`grant.${kind}.heading`), body: [h("p", {}, [t.label(`grant.${kind}.intro`)]), b] });
 }
 
 function closeSection(env: PageEnv, t: I18n, f: Frame, o: Overview, reload: () => Promise<void>): HTMLElement {
-  const ms = textField("grant-close-milestone", t.label("grant.close.milestone"), { inputmode: "numeric" });
-  const reason = textField("grant-close-reason", t.label("grant.close.reason"));
-  const submit = buttonEl("grant-close-submit", "submit", t.label("grant.close.submit"));
+  const ms = textField({ id: "grant-close-milestone", label: t.label("grant.close.milestone"), autocomplete: "off", extra: { inputmode: "numeric" } });
+  const reason = textField({ id: "grant-close-reason", label: t.label("grant.close.reason"), autocomplete: "off" });
+  const submit = button({ kind: "submit", id: "grant-close-submit", label: t.label("grant.close.submit"), variant: "primary" });
   const form = formEl("grant-close-form", [ms.root, reason.root, submit]);
-  onSubmit(f, form, submit, async () => {
+  onSubmit(form, submit, async () => {
     f.clearAlert();
     const body = closeBody(reason.control.value);
     const m = ms.control.value.trim();
@@ -260,15 +253,15 @@ function closeSection(env: PageEnv, t: I18n, f: Frame, o: Overview, reload: () =
     }
     await reload();
     f.status(t.label("grant.close.done"));
-  });
-  return section("grant-close", t.label("grant.close.heading"), [h("p", {}, [t.label("grant.close.intro")]), form]);
+  }, f.failed);
+  return card({ id: "grant-close", titleId: "grant-close-heading", title: t.label("grant.close.heading"), body: [h("p", {}, [t.label("grant.close.intro")]), form] });
 }
 
 function terminateSection(env: PageEnv, t: I18n, f: Frame, o: Overview, reload: () => Promise<void>): HTMLElement {
-  const reason = textField("grant-terminate-reason", t.label("grant.terminate.reason"));
-  const submit = buttonEl("grant-terminate-submit", "submit", t.label("grant.terminate.submit"));
-  const form = formEl("grant-terminate-form", [reason.root, submit]);
-  onSubmit(f, form, submit, async () => {
+  const reason = textField({ id: "grant-terminate-reason", label: t.label("grant.terminate.reason"), autocomplete: "off" });
+  const submit = button({ kind: "submit", id: "grant-terminate-submit", label: t.label("grant.terminate.submit"), variant: "danger" });
+  const form = formEl("grant-terminate-form", [inlineField(reason, submit)]);
+  onSubmit(form, submit, async () => {
     f.clearAlert();
     const body = reasonBody(reason.control.value);
     if (body === null) {
@@ -282,13 +275,13 @@ function terminateSection(env: PageEnv, t: I18n, f: Frame, o: Overview, reload: 
     }
     await reload();
     f.status(t.label("grant.terminate.done"));
-  });
-  return section("grant-terminate", t.label("grant.terminate.heading"), [h("p", {}, [t.label("grant.terminate.intro")]), form]);
+  }, f.failed);
+  return card({ id: "grant-terminate", titleId: "grant-terminate-heading", title: t.label("grant.terminate.heading"), body: [h("p", {}, [t.label("grant.terminate.intro")]), form] });
 }
 
 /** A vault ticket button: asks for the ticket and opens the vault page (I-17, I-86). */
 function vaultButton(env: PageEnv, t: I18n, f: Frame, id: string, op: string, o: Overview, labelId: string): HTMLButtonElement {
-  return actionButton(id, t.label(labelId), f, async () => {
+  return button({ kind: "action", id, label: t.label(labelId), variant: "secondary", onPress: async () => {
     f.clearAlert();
     const r = await act(env, op, { proposal: o.proposal }, {}, decodeRedirect);
     if (!r.ok) {
@@ -301,7 +294,7 @@ function vaultButton(env: PageEnv, t: I18n, f: Frame, id: string, op: string, o:
     }
     f.status(t.label("grant.bank.opening"));
     location.assign(r.data);
-  });
+  }, onFailure: f.failed });
 }
 
 function bankSection(env: PageEnv, t: I18n, f: Frame, o: Overview, lead: boolean, finance: boolean): HTMLElement {
@@ -315,16 +308,16 @@ function bankSection(env: PageEnv, t: I18n, f: Frame, o: Overview, lead: boolean
     buttons.push(vaultButton(env, t, f, "grant-bank-verify", "vault.bank.verify", o, "grant.bank.verify"));
     buttons.push(vaultButton(env, t, f, "grant-hardship-verify", "vault.hardship.verify", o, "grant.bank.hardship_verify"));
   }
-  return section("grant-bank", t.label("grant.bank.heading"), [
+  return card({ id: "grant-bank", titleId: "grant-bank-heading", title: t.label("grant.bank.heading"), body: [
     h("p", {}, [t.label("grant.bank.intro")]),
     h("div", { class: "fstp-actions" }, buttons),
-  ]);
+  ] });
 }
 
 async function mountGrant(env: PageEnv, params: Readonly<Record<string, string>>): Promise<void> {
   const t = labels(env);
   const proposal = params["proposal"] ?? "";
-  const f = frame(env, t, t.label("grant.title", { id: proposal }));
+  const f = frame(env, t, t.label("grant.title"));
   const render = async (): Promise<void> => {
     const r = await readOp(env, "grant.overview", { proposal }, (v): v is Overview => decodeOverview(v) !== null);
     if (!r.ok) {
@@ -360,29 +353,27 @@ async function mountGrant(env: PageEnv, params: Readonly<Record<string, string>>
     // A contract exists only after the amount was accepted and approved, so those actions are past.
     const amountOpen = negotiation && o.contract === null;
     const live = o.state === "GRANTED" || o.state === "IN_EXECUTION";
-    const plain = isStateTag(o.state) ? t.label(`kit.state.${o.state}`) : o.state;
+    const plain = isStateTag(o.state) ? stateWords(o.state) : o.state;
     const body: Child[] = [
       h("p", { id: "grant-state", "data-state": o.state }, [badge(plain, o.state)]),
       facts([
-        [t.label("grant.determination"), o.determination === null ? t.label("grant.determination_none") : h("span", {}, [t.label("grant.determination_set"), " ", h("span", { class: "text-sm", "data-reference": o.determination }, [t.label("grant.determination_ref", { id: o.determination })])])],
-        [t.label("grant.amount"), o.amount ?? "-"],
-        [t.label("grant.paid"), o.paid],
+        [t.label("grant.determination"), o.determination === null ? t.label("grant.determination_none") : h("span", { "data-reference": o.determination }, [t.label("grant.determination_set")])],
+        [t.label("grant.amount"), o.amount === null ? missingValue(t.label("grant.amount_none")) : (moneyWords(o.amount) ?? o.amount)],
+        [t.label("grant.paid"), moneyWords(o.paid) ?? o.paid],
         [t.label("grant.requests"), String(o.requests)],
       ]),
       h("nav", { "aria-label": t.label("grant.links") }, [
-        h(
-          "ul",
-          { class: "fstp-list" },
+        linkRows(
           reviewerOnly
             ? [
-                h("li", { id: "grant-reviewer-operations" }, [link(GRANT_PATHS.operations, t.label("grant.link_operations_review"))]),
-                h("li", {}, [link(GRANT_PATHS.hub, t.label("grant.link_hub"))]),
+                { href: GRANT_PATHS.operations, text: t.label("grant.link_operations_review"), itemAttrs: { id: "grant-reviewer-operations" } },
+                { href: GRANT_PATHS.hub, text: t.label("grant.link_hub") },
               ]
             : [
-                h("li", {}, [link(GRANT_PATHS.contract(proposal), t.label("grant.link_contract", { id: proposal }))]),
-                h("li", {}, [link(GRANT_PATHS.payments(proposal), t.label("grant.link_payments"))]),
-                h("li", {}, [link(`/app/proposals/${proposal}/progress`, t.label("grant.link_progress"))]),
-                h("li", {}, [link(GRANT_PATHS.hub, t.label("grant.link_hub"))]),
+                { href: GRANT_PATHS.contract(proposal), text: t.label("grant.link_contract") },
+                { href: GRANT_PATHS.payments(proposal), text: t.label("grant.link_payments") },
+                { href: `/app/proposals/${proposal}/progress`, text: t.label("grant.link_progress") },
+                { href: GRANT_PATHS.hub, text: t.label("grant.link_hub") },
               ],
         ),
       ]),
@@ -411,10 +402,10 @@ async function mountGrant(env: PageEnv, params: Readonly<Record<string, string>>
     // too, and the cell admits only the lead.
     if ((live && lead) || (o.state === "COMPLETED" && (lead || (!staff && !reviewerOnly)))) {
       body.push(
-        section("grant-visibility", t.label("grant.visibility.link"), [
+        card({ id: "grant-visibility", titleId: "grant-visibility-heading", title: t.label("grant.visibility.link"), body: [
           h("p", {}, [t.label("grant.visibility.note_platform")]),
           link(GRANT_PATHS.visibility(proposal), t.label("grant.visibility.link")),
-        ]),
+        ] }),
       );
     }
     f.show(body);
@@ -428,15 +419,15 @@ async function mountGrant(env: PageEnv, params: Readonly<Record<string, string>>
  * serves this view in NEGOTIATION only, and computes every amount (ADR-006).
  */
 function reviewerBody(env: PageEnv, t: I18n, f: Frame, v: DeterminationView, reload: () => Promise<void>): Child[] {
-  const plain = isStateTag(v.state) ? t.label(`kit.state.${v.state}`) : v.state;
+  const plain = isStateTag(v.state) ? stateWords(v.state) : v.state;
   return [
     h("p", { id: "grant-state", "data-state": v.state }, [badge(plain, v.state)]),
     h("p", {}, [t.label("grant.reviewer.intro")]),
     facts([
       [t.label("grant.reviewer.plan"), v.agreedPlan ?? "-"],
-      [t.label("grant.reviewer.plan_total"), v.planTotal ?? "-"],
-      [t.label("grant.determination"), v.determination === null ? t.label("grant.determination_none") : h("span", {}, [t.label("grant.determination_set"), " ", h("span", { class: "text-sm", "data-reference": v.determination }, [t.label("grant.determination_ref", { id: v.determination })])])],
-      [t.label("grant.reviewer.granted"), v.granted ?? "-"],
+      [t.label("grant.reviewer.plan_total"), v.planTotal === null ? "-" : (moneyWords(v.planTotal) ?? v.planTotal)],
+      [t.label("grant.determination"), v.determination === null ? t.label("grant.determination_none") : h("span", { "data-reference": v.determination }, [t.label("grant.determination_set")])],
+      [t.label("grant.reviewer.granted"), v.granted === null ? "-" : (moneyWords(v.granted) ?? v.granted)],
     ]),
     determineSection(env, t, f, v, reload),
     h("p", {}, [link(GRANT_PATHS.hub, t.label("grant.link_hub"))]),

@@ -14,15 +14,21 @@
 // creator pages; Discard closes it. Every element is built with `h`, so
 // no string reaches an HTML parser (ADR-014).
 
-import { frame, run, showFailure, type Frame } from "../applicant/ui.js";
+import { dayWords as formatDay } from "../ui/format.js";
+import { dayTime, frame, run, showFailure, type Frame } from "../applicant/ui.js";
+import { dayOf as calendarDay } from "../applicant/wire.js";
 import type { Failure } from "../applicant/client.js";
 import { createApi, type ApiClient, type ApiOutcome } from "../core/api.js";
-import { h } from "../core/dom.js";
+import { type Child, h } from "../core/dom.js";
 import { createI18n, type I18n, type Label } from "../core/i18n.js";
 import { anyObject, call as command } from "../creator/ops.js";
 import { OPERATIONS, VALIDATORS } from "../gen/api.js";
 import { MAILBOX_LABELS } from "./messages.en.js";
 import { type MailMessage, type Mailbox, MAILBOX_PATHS, dayOf, labelArgs, messageKey, readMailbox, split } from "./model.js";
+import { programmeNames } from "../home/titles.js";
+import { button } from "../ui/button.js";
+import { type EmptyStateOptions, countBadge, emptyState } from "../ui/feedback.js";
+import { type ResourceItemProps, resourceList } from "../ui/list.js";
 
 let catalogue: I18n | null = null;
 
@@ -92,41 +98,64 @@ export function mailboxCount(): Promise<number | null> {
   return counted;
 }
 
-/** One message as a list item. A notice shows its read mark, and an unread one a button to mark it read (MB-Q1, ADR-020). */
-function item(m: MailMessage, reload: () => void): HTMLElement {
-  const meta: string[] = [];
-  const since = dayOf(m.since);
-  if (since !== null) {
-    meta.push(mailboxLabel("mailbox.since", { day: since }));
+/** A day of a message, such as its since or due day, in words with `key` around it, or null. */
+function dayWords(micros: string | null, key: string): HTMLElement | null {
+  const day = calendarDay(dayOf(micros));
+  if (day === null) {
+    return null;
   }
-  const due = dayOf(m.due);
-  if (due !== null) {
-    meta.push(mailboxLabel("mailbox.due", { day: due }));
+  const time = dayTime(day);
+  time.textContent = mailboxLabel(key, { day: time.textContent ?? day.text });
+  return time;
+}
+
+/**
+ * One message as a row: its link, its days in words under it, and for a
+ * notice its read mark on the right and, while unread, a button to
+ * mark it read (MB-Q1, ADR-020).
+ */
+function item(m: MailMessage, reload: () => void, fail: () => void, names: ReadonlyMap<string, string>): ResourceItemProps {
+  const meta: Child[] = [];
+  for (const d of [dayWords(m.since, "mailbox.since"), dayWords(m.due, "mailbox.due")]) {
+    if (d === null) {
+      continue;
+    }
+    if (meta.length > 0) {
+      meta.push(" · ");
+    }
+    meta.push(d);
   }
-  const what: (HTMLElement | string)[] = [h("a", { href: m.href, "data-mail-link": m.kind }, [mailboxLabel(messageKey(m), labelArgs(m, MAILBOX_LABELS[messageKey(m)] ?? ""))])];
-  if (m.read !== null) {
-    what.push(" ", h("span", { class: m.read ? "badge" : "badge badge--info", "data-read": String(m.read) }, [mailboxLabel(m.read ? "mailbox.read" : "mailbox.unread")]));
-  }
-  const kids: HTMLElement[] = [h("p", { class: "mailbox-what" }, what)];
-  if (meta.length > 0) {
-    kids.push(h("p", { class: "fstp-meta" }, [meta.join(" · ")]));
-  }
+  const title = mailboxLabel(messageKey(m), labelArgs(m, MAILBOX_LABELS[messageKey(m)] ?? "", names, mailboxLabel("mailbox.programme.unnamed")));
+  const actions: HTMLElement[] = [];
   if (m.read === false) {
-    const b = h("button", { type: "button", class: "btn btn--secondary", "data-mark-read": m.id }, [mailboxLabel("mailbox.mark_read")]) as HTMLButtonElement;
-    b.addEventListener("click", () => {
-      b.disabled = true;
-      void command("me.mailbox.mark_read", [], { message: m.id }, anyObject).then((o) => {
+    const b = button({
+      kind: "action",
+      variant: "secondary",
+      size: "small",
+      label: mailboxLabel("mailbox.mark_read"),
+      data: { "data-mark-read": m.id },
+      onPress: async () => {
+        const o = await command("me.mailbox.mark_read", [], { message: m.id }, anyObject);
         if (o.kind === "done") {
           reload();
         } else {
-          b.disabled = false;
+          fail();
         }
-      });
+      },
+      onFailure: fail,
     });
-    kids.push(h("p", {}, [b]));
+    actions.push(b);
   }
-  const cls = m.action ? "mailbox-item mailbox-item--work" : m.read === false ? "mailbox-item mailbox-item--unread" : "mailbox-item";
-  return h("li", { "data-mail": m.id, "data-kind": m.kind, class: cls }, kids);
+  return {
+    title,
+    href: m.href,
+    meta,
+    data: { "data-mail": m.id, "data-kind": m.kind },
+    ...(m.read === null
+      ? {}
+      : { badge: { tone: m.read ? "neutral" : "info", text: mailboxLabel(m.read ? "mailbox.read" : "mailbox.unread"), data: { "data-read": String(m.read) } } }),
+    actions,
+  };
 }
 
 /** Mounts the mailbox page. */
@@ -135,6 +164,9 @@ export function mountMailbox(): void {
   f.main.append(h("p", { class: "muted" }, [mailboxLabel("mailbox.intro")]));
   const body = h("div", { id: "mailbox-body" }, []);
   f.main.append(body);
+  const fail = (): void => {
+    f.alerts.show([mailboxLabel("mailbox.mark_failed")]);
+  };
   const render = (): void => {
     run(f, async () => {
       const r = await readMyMailbox();
@@ -142,20 +174,28 @@ export function mountMailbox(): void {
         showFailure(f, r.failure);
         return;
       }
+      const names = await programmeNames();
       const { work, notices } = split(r.value);
+      const open = r.value.open;
       const unread = notices.filter((m) => m.read === false).length;
+      const rows = (m: MailMessage): ResourceItemProps => item(m, render, fail, names);
+      const noWork: EmptyStateOptions = { icon: "inbox", title: mailboxLabel("mailbox.empty_title"), text: mailboxLabel("mailbox.empty"), attrs: { id: "mailbox-empty" } };
+      const noNotices: EmptyStateOptions = { icon: "bell", title: mailboxLabel("mailbox.no_notices_title"), text: mailboxLabel("mailbox.no_notices") };
       body.replaceChildren(
         h("section", { id: "mailbox-work", "aria-labelledby": "mailbox-work-title" }, [
-          h("h2", { id: "mailbox-work-title" }, [mailboxLabel("mailbox.work"), " ", h("span", { class: "badge badge--info", "data-open": String(r.value.open) }, [String(r.value.open)])]),
-          work.length === 0
-            ? h("p", { id: "mailbox-empty" }, [mailboxLabel("mailbox.empty")])
-            : h("ul", { id: "mailbox-list", class: "fstp-list" }, work.map((m) => item(m, render))),
+          h("h2", { id: "mailbox-work-title" }, [
+            mailboxLabel("mailbox.work"),
+            countBadge({ count: open, label: mailboxLabel("mailbox.open_count", { count: String(open) }), data: { "data-open": String(open) } }),
+          ]),
+          // The empty state keeps its own id rather than the list's.
+          work.length === 0 ? emptyState(noWork) : resourceList({ id: "mailbox-list", label: mailboxLabel("mailbox.work"), items: work, item: rows, empty: noWork }),
         ]),
         h("section", { id: "mailbox-notices", "aria-labelledby": "mailbox-notices-title" }, [
-          h("h2", { id: "mailbox-notices-title" }, [mailboxLabel("mailbox.notices"), " ", h("span", { class: "badge", "data-unread": String(unread) }, [mailboxLabel("mailbox.unread_count", { count: String(unread) })])]),
-          notices.length === 0
-            ? h("p", {}, [mailboxLabel("mailbox.no_notices")])
-            : h("ul", { id: "mailbox-notice-list", class: "fstp-list" }, notices.map((m) => item(m, render))),
+          h("h2", { id: "mailbox-notices-title" }, [
+            mailboxLabel("mailbox.notices"),
+            countBadge({ count: unread, label: mailboxLabel("mailbox.unread_count", { count: String(unread) }), data: { "data-unread": String(unread) } }),
+          ]),
+          notices.length === 0 ? emptyState(noNotices) : resourceList({ id: "mailbox-notice-list", label: mailboxLabel("mailbox.notices"), items: notices, item: rows, empty: noNotices }),
         ]),
       );
     });
@@ -213,8 +253,7 @@ function back(): HTMLElement {
 }
 
 function say(f: Frame, key: string): void {
-  f.alert.textContent = mailboxLabel(key);
-  f.alert.hidden = false;
+  f.alerts.show([mailboxLabel(key)]);
 }
 
 /** Mounts the page of pending action `id`. */
@@ -240,7 +279,7 @@ export function mountPendingAction(id: string): void {
       h("dt", {}, [mailboxLabel("pending.op")]),
       h("dd", { id: "pending-op" }, [a.op]),
       h("dt", {}, [mailboxLabel("pending.expires")]),
-      h("dd", {}, [dayOf(a.expires) ?? a.expires]),
+      h("dd", {}, [((d) => (d === null ? a.expires : (formatDay(d) ?? d)))(dayOf(a.expires))]),
       h("dt", {}, [mailboxLabel("pending.status")]),
       h("dd", {}, [status]),
     ]);

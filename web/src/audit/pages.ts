@@ -16,22 +16,13 @@
 // - ADR-007: a text appears by its id only. Every server value is shown
 //   as text through `h`, so no string reaches an HTML parser (ADR-014).
 
+import { instantWords, microsToMs, nameWords } from "../ui/format.js";
 import { h, type Child } from "../core/dom.js";
 import type { I18n, Label } from "../core/i18n.js";
-import {
-  frame,
-  guarded,
-  idRoute,
-  pageI18n,
-  readOp,
-  selectEl,
-  type Answer,
-  type Frame,
-  type JudgingPage,
-  type PageEnv,
-} from "../reviewer/kit.js";
+import { frame, guarded, idRoute, pageI18n, readOp, type Answer, type Frame, type JudgingPage, type PageEnv } from "../reviewer/kit.js";
 import { myRoles } from "../home/session.js";
 import { AUDIT_LABELS } from "./messages.en.js";
+import { emptyState } from "../ui/feedback.js";
 import {
   KIND_LABELS,
   filterRows,
@@ -41,12 +32,12 @@ import {
   kindsOf,
   readsUnmasks,
   shortHash,
-  utcMinute,
   type AuditLog,
   type AuditRow,
   type Outcomes,
   type Unmasks,
 } from "./model.js";
+import { selectEl } from "../ui/form.js";
 
 /** The unmask records of a caller whose roles may not read them: never asked for. */
 const NOT_ASKED: Answer<Unmasks> = Object.freeze({
@@ -60,30 +51,34 @@ function labelOr(t: I18n, id: string, fallback: string, args?: Readonly<Record<s
 }
 
 function time(t: I18n, micros: string): string {
-  return utcMinute(micros) ?? t.label("audit.time_unknown");
+  const ms = microsToMs(micros);
+  return (ms === null ? null : instantWords(ms)) ?? t.label("audit.time_unknown");
 }
 
-/** The words of a record kind, or its record name. */
+/** The words of a record kind, or its record name as a plain phrase (R-NF-04). */
 export function kindText(t: I18n, kind: string): string {
   const id = KIND_LABELS[kind];
-  return id === undefined ? kind : labelOr(t, id, kind);
+  const phrase = nameWords(kind) || kind;
+  return id === undefined ? phrase : labelOr(t, id, phrase);
 }
 
 function roleText(t: I18n, role: string): string {
   return labelOr(t, `audit.role.${role}`, role);
 }
 
+/** The actor by role. The account number stays in the row data, never in the text. */
 function actorCell(t: I18n, r: AuditRow): string {
-  const role = roleText(t, r.actor_role);
-  return r.actor === null ? role : t.label("audit.actor", { role, account: r.actor });
+  return roleText(t, r.actor_role);
 }
 
+/** The kind of object in words. Its number stays in `data-object`, for a person who checks the ledger. */
 function objectCell(t: I18n, r: AuditRow): string {
-  return r.object_type === null || r.object === null ? "" : t.label("audit.object", { type: r.object_type, id: r.object });
+  return r.object_type === null || r.object === null ? "" : labelOr(t, `audit.object.${r.object_type}`, nameWords(r.object_type) || r.object_type);
 }
 
 function textsCell(t: I18n, r: AuditRow): string {
-  return r.texts.length === 0 ? t.label("audit.no_texts") : r.texts.map((id) => t.label("audit.text_ref", { id })).join(", ");
+  if (r.texts.length === 0) return t.label("audit.no_texts");
+  return r.texts.length === 1 ? t.label("audit.texts.one") : t.label("audit.texts.many", { count: String(r.texts.length) });
 }
 
 function th(text: Label): HTMLElement {
@@ -94,7 +89,9 @@ function th(text: Label): HTMLElement {
 export function entriesTable(t: I18n, shown: readonly AuditRow[], total: number): HTMLElement {
   const caption =
     shown.length === total
-      ? t.label("audit.caption", { count: String(total) })
+      ? total === 1
+        ? t.label("audit.caption_one")
+        : t.label("audit.caption", { count: String(total) })
       : t.label("audit.caption_filtered", { count: String(shown.length), total: String(total) });
   return h("table", { id: "audit-table" }, [
     h("caption", {}, [caption]),
@@ -112,7 +109,7 @@ export function entriesTable(t: I18n, shown: readonly AuditRow[], total: number)
       "tbody",
       {},
       shown.map((r) =>
-        h("tr", { "data-seq": r.seq, "data-kind": r.kind }, [
+        h("tr", { "data-seq": r.seq, "data-kind": r.kind, ...(r.actor === null ? {} : { "data-actor": r.actor }), ...(r.object === null ? {} : { "data-object": r.object }), "data-texts": r.texts.join(" ") }, [
           h("td", {}, [time(t, r.at)]),
           h("td", {}, [kindText(t, r.kind)]),
           h("td", {}, [actorCell(t, r)]),
@@ -128,7 +125,7 @@ export function entriesTable(t: I18n, shown: readonly AuditRow[], total: number)
 /** The entries section: the event type filter and the table. */
 function entriesSection(t: I18n, log: AuditLog): HTMLElement {
   if (log.entries.length === 0) {
-    return h("section", { id: "audit-entries" }, [h("p", {}, [t.label("audit.none")])]);
+    return h("section", { id: "audit-entries" }, [emptyState({ icon: "clipboard-list", title: t.label("audit.none_title"), text: t.label("audit.none") })]);
   }
   const options: Child[] = [h("option", { value: "" }, [t.label("audit.filter.all")])];
   for (const k of kindsOf(log.entries)) {
@@ -153,7 +150,7 @@ export function unmasksSection(t: I18n, u: Unmasks): HTMLElement {
     h("p", { class: "fstp-hint" }, [t.label("audit.unmasks.intro")]),
   ];
   if (u.unmasks.length === 0) {
-    body.push(h("p", {}, [t.label("audit.unmasks.none")]));
+    body.push(emptyState({ title: t.label("audit.unmasks.none_title"), text: t.label("audit.unmasks.none") }));
   } else {
     body.push(
       h("table", { id: "audit-unmasks" }, [
@@ -195,11 +192,11 @@ export function outcomesSection(t: I18n, o: Outcomes): HTMLElement {
     h("p", { class: "fstp-hint" }, [t.label("audit.outcomes.intro")]),
   ];
   if (o.outcomes.length === 0) {
-    body.push(h("p", {}, [t.label("audit.outcomes.none")]));
+    body.push(emptyState({ title: t.label("audit.outcomes.none_title"), text: t.label("audit.outcomes.none") }));
   } else {
     body.push(
       h("table", { id: "audit-outcomes" }, [
-        h("caption", {}, [t.label("audit.outcomes.caption", { count: String(o.outcomes.length) })]),
+        h("caption", {}, [o.outcomes.length === 1 ? t.label("audit.outcomes.caption_one") : t.label("audit.outcomes.caption", { count: String(o.outcomes.length) })]),
         h("thead", {}, [
           h("tr", {}, [
             th(t.label("audit.col.time")),
@@ -214,7 +211,7 @@ export function outcomesSection(t: I18n, o: Outcomes): HTMLElement {
           o.outcomes.map((r) =>
             h("tr", { "data-seq": r.seq }, [
               h("td", {}, [time(t, r.at)]),
-              h("td", {}, [r.query]),
+              h("td", { "data-query": r.query }, [labelOr(t, `audit.query.${r.query}`, nameWords(r.query) || r.query)]),
               h("td", {}, [r.holds ? t.label("audit.yes") : t.label("audit.no")]),
               h("td", { class: "hash", "data-hash": r.digest, title: r.digest }, [shortHash(r.digest)]),
             ]),
@@ -229,9 +226,11 @@ export function outcomesSection(t: I18n, o: Outcomes): HTMLElement {
 async function mountAuditLog(env: PageEnv, params: Readonly<Record<string, string>>): Promise<void> {
   const programme = params["programme"] ?? "";
   const t = pageI18n(env, AUDIT_LABELS);
-  const f: Frame = frame(env, t, t.label("audit.title", { programme }));
+  // R-NF-04: the programme by its saved name, never by its number.
+  const roles = await myRoles();
+  const name = (roles.kind === "roles" ? roles.roles.names.get(programme) : undefined) ?? t.label("audit.programme.this");
+  const f: Frame = frame(env, t, t.label("audit.title", { name }));
   await guarded(f, async () => {
-    const roles = await myRoles();
     const asksUnmasks = readsUnmasks(roles.kind === "roles" ? roles.roles : null, programme);
     const [log, unmasks, outcomes] = await Promise.all([
       readOp(env, "audit.entries", { programme }, isAuditLog),

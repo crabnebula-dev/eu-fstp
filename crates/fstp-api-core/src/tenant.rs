@@ -668,7 +668,10 @@ impl SignatoryList {
 
 /// `tenant.get_activation`: the activation of the organisation (SoD-18).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ActivationView(pub(crate) Activation);
+pub struct ActivationView {
+    pub(crate) state: Activation,
+    pub(crate) onboarding_complete: bool,
+}
 
 /// The JSON of an activation: its state, its request and the requesting
 /// and approving admins, each `null` where the state has none.
@@ -710,6 +713,8 @@ pub struct StepView {
     /// For the Agreements step of a SaaS cell: the versions the control
     /// plane recorded as accepted.
     accepted: Option<AgreementVersions>,
+    pub(crate) dkim_selector: Option<String>,
+    pub(crate) dns_records: Option<crate::port::DomainRecords>,
 }
 
 impl StepView {
@@ -729,6 +734,8 @@ impl StepView {
             values,
             outcome,
             accepted,
+            dkim_selector: None,
+            dns_records: None,
         }
     }
 }
@@ -836,6 +843,23 @@ fn agreements_json(a: AgreementVersions) -> Value {
     Value::Object(o)
 }
 
+fn txt_check_json(check: &crate::port::TxtCheck) -> Value {
+    use crate::port::TxtCheck;
+    let (status, observed): (&str, &[String]) = match check {
+        TxtCheck::Found(values) => ("found", values),
+        TxtCheck::NotFound => ("not_found", &[]),
+        TxtCheck::WrongValue(values) => ("wrong_value", values),
+        TxtCheck::Unchecked => ("unchecked", &[]),
+    };
+    let mut row = Object::new();
+    let _ = row.insert("status", Value::from(status));
+    let _ = row.insert(
+        "observed",
+        Value::Array(observed.iter().cloned().map(Value::String).collect()),
+    );
+    Value::Object(row)
+}
+
 impl fstp_json::ToJson for TenantView {
     fn to_json(&self) -> Value {
         let mut o = Object::new();
@@ -845,6 +869,20 @@ impl fstp_json::ToJson for TenantView {
                 let _ = o.insert("status", Value::from(status_name(v.status)));
                 let _ = o.insert("revision", Value::String(v.revision.raw().to_string()));
                 let _ = o.insert("values", v.values.clone().unwrap_or(Value::Null));
+                if let Some(selector) = &v.dkim_selector {
+                    let _ = o.insert("dkim_selector", Value::from(selector.as_str()));
+                }
+                if let Some(records) = &v.dns_records {
+                    let mut dns = Object::new();
+                    for (name, row) in [
+                        ("spf", &records.spf),
+                        ("dkim", &records.dkim),
+                        ("dmarc", &records.dmarc),
+                    ] {
+                        let _ = dns.insert(name, txt_check_json(row));
+                    }
+                    let _ = o.insert("dns_records", Value::Object(dns));
+                }
                 let outcome = v
                     .outcome
                     .and_then(outcome_name)
@@ -872,7 +910,10 @@ impl fstp_json::ToJson for TenantView {
                     .collect();
                 let _ = o.insert("signatories", Value::from(rows));
             }
-            TenantView::Activation(ActivationView(a)) => activation_json(*a, &mut o),
+            TenantView::Activation(view) => {
+                activation_json(view.state, &mut o);
+                let _ = o.insert("onboarding_complete", Value::Bool(view.onboarding_complete));
+            }
             TenantView::BrandingCheck(failing) => {
                 let names: Vec<Value> = failing.iter().map(|p| Value::String(p.name())).collect();
                 let _ = o.insert("accepted", Value::Bool(failing.is_empty()));
@@ -979,14 +1020,24 @@ pub(crate) fn samples() -> Vec<TenantView> {
             dpa: 1,
             sub_processors: 1,
         });
-        out.push(TenantView::Step(StepView::new(
+        let mut view = StepView::new(
             step,
             *status,
             TenantRevision::from_raw(7),
             values_json(values, contact),
             Some(*outcome),
             accepted,
-        )));
+        );
+        if step == OnboardingStep::DomainsAndEmail {
+            use crate::port::{DomainRecords, TxtCheck};
+            view.dkim_selector = Some("relay".into());
+            view.dns_records = Some(DomainRecords {
+                spf: TxtCheck::Found(vec!["v=spf1 -all".into()]),
+                dkim: TxtCheck::NotFound,
+                dmarc: TxtCheck::WrongValue(vec!["v=DMARC1; p=invalid".into()]),
+            });
+        }
+        out.push(TenantView::Step(view));
     }
     for status in statuses {
         out.push(TenantView::Step(StepView::new(
@@ -1054,7 +1105,10 @@ pub(crate) fn samples() -> Vec<TenantView> {
             approved_by: a(2),
         },
     ] {
-        out.push(TenantView::Activation(ActivationView(activation)));
+        out.push(TenantView::Activation(ActivationView {
+            state: activation,
+            onboarding_complete: true,
+        }));
     }
     out.push(TenantView::BrandingCheck(fstp_brand::PairSet::EMPTY));
     out.push(TenantView::BrandingCheck(

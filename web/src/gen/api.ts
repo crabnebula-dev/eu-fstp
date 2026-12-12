@@ -5336,6 +5336,13 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
         },
       } }, optional: false },
       "drafts": { schema: { kind: "array", items: { kind: "id" } }, optional: false },
+      "programmes": { schema: { kind: "array", items: {
+        kind: "object",
+        fields: {
+          "programme": { schema: { kind: "id" }, optional: false },
+          "name": { schema: { kind: "string" }, optional: false },
+        },
+      } }, optional: false },
       "signatories": { schema: { kind: "array", items: { kind: "enum", values: ["financial_signatory", "legal_signatory"] } }, optional: false },
     },
   },
@@ -5372,12 +5379,14 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
   "tenant.list_admins": {
     kind: "object",
     fields: {
+      "invitation_open": { schema: { kind: "bool" }, optional: false },
       "admins": { schema: { kind: "array", items: {
         kind: "object",
         fields: {
           "account": { schema: { kind: "id" }, optional: false },
           "handle": { schema: { kind: "string" }, optional: false },
           "verified": { schema: { kind: "bool" }, optional: false },
+          "current": { schema: { kind: "bool" }, optional: false },
         },
       } }, optional: false },
     },
@@ -5402,6 +5411,7 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
       "request": { schema: { kind: "nullable", inner: { kind: "id" } }, optional: false },
       "requested_by": { schema: { kind: "nullable", inner: { kind: "id" } }, optional: false },
       "approved_by": { schema: { kind: "nullable", inner: { kind: "id" } }, optional: false },
+      "onboarding_complete": { schema: { kind: "bool" }, optional: false },
     },
   },
   "tenant.branding.check": {
@@ -5552,6 +5562,33 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
   "tenant.get_step": {
     kind: "object",
     fields: {
+      "dkim_selector": { schema: { kind: "string" }, optional: true },
+      "dns_records": { schema: {
+        kind: "object",
+        fields: {
+          "spf": { schema: {
+            kind: "object",
+            fields: {
+              "status": { schema: { kind: "enum", values: ["found", "not_found", "wrong_value", "unchecked"] }, optional: false },
+              "observed": { schema: { kind: "array", items: { kind: "string" } }, optional: false },
+            },
+          }, optional: false },
+          "dkim": { schema: {
+            kind: "object",
+            fields: {
+              "status": { schema: { kind: "enum", values: ["found", "not_found", "wrong_value", "unchecked"] }, optional: false },
+              "observed": { schema: { kind: "array", items: { kind: "string" } }, optional: false },
+            },
+          }, optional: false },
+          "dmarc": { schema: {
+            kind: "object",
+            fields: {
+              "status": { schema: { kind: "enum", values: ["found", "not_found", "wrong_value", "unchecked"] }, optional: false },
+              "observed": { schema: { kind: "array", items: { kind: "string" } }, optional: false },
+            },
+          }, optional: false },
+        },
+      }, optional: true },
       "step": { schema: { kind: "enum", values: ["organisation", "agreements", "branding", "domains_and_email", "identity", "inference", "payments", "channels", "administrators"] }, optional: false },
       "status": { schema: { kind: "enum", values: ["locked", "open", "saved", "validated", "skipped", "unavailable"] }, optional: false },
       "revision": { schema: { kind: "id" }, optional: false },
@@ -5590,6 +5627,33 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
   "tenant.save_step": {
     kind: "object",
     fields: {
+      "dkim_selector": { schema: { kind: "string" }, optional: true },
+      "dns_records": { schema: {
+        kind: "object",
+        fields: {
+          "spf": { schema: {
+            kind: "object",
+            fields: {
+              "status": { schema: { kind: "enum", values: ["found", "not_found", "wrong_value", "unchecked"] }, optional: false },
+              "observed": { schema: { kind: "array", items: { kind: "string" } }, optional: false },
+            },
+          }, optional: false },
+          "dkim": { schema: {
+            kind: "object",
+            fields: {
+              "status": { schema: { kind: "enum", values: ["found", "not_found", "wrong_value", "unchecked"] }, optional: false },
+              "observed": { schema: { kind: "array", items: { kind: "string" } }, optional: false },
+            },
+          }, optional: false },
+          "dmarc": { schema: {
+            kind: "object",
+            fields: {
+              "status": { schema: { kind: "enum", values: ["found", "not_found", "wrong_value", "unchecked"] }, optional: false },
+              "observed": { schema: { kind: "array", items: { kind: "string" } }, optional: false },
+            },
+          }, optional: false },
+        },
+      }, optional: true },
       "step": { schema: { kind: "enum", values: ["organisation", "agreements", "branding", "domains_and_email", "identity", "inference", "payments", "channels", "administrators"] }, optional: false },
       "status": { schema: { kind: "enum", values: ["locked", "open", "saved", "validated", "skipped", "unavailable"] }, optional: false },
       "revision": { schema: { kind: "id" }, optional: false },
@@ -6254,7 +6318,10 @@ export const PAGES: readonly PageRow[] = [
   { pattern: "/app/invitation", need: { kind: "anyone" }, values: {}, listed: null },
   { pattern: "/app/connect", need: { kind: "anyone" }, values: {}, listed: null },
   { pattern: "/app/admin/approvals", need: { kind: "reads", reads: ["admin.approvals"] }, values: {}, listed: null },
+  { pattern: "/app/admin/onboarding", need: { kind: "reads", reads: ["tenant.get_activation"] }, values: {}, listed: null },
   { pattern: "/app/admin/onboarding/summary", need: { kind: "reads", reads: ["tenant.get_activation"] }, values: {}, listed: null },
+  { pattern: "/app/admin/onboarding/stages/{stage}", need: { kind: "reads", reads: ["tenant.get_activation"] }, values: { stage: ["invite", "organisation", "email", "platform", "team", "review"] }, listed: null },
+  { pattern: "/app/admin/onboarding/questions/{question}", need: { kind: "reads", reads: ["tenant.get_activation"] }, values: { question: ["verify", "invite", "name", "address", "privacy", "signers", "agreed", "domain", "records", "identity", "provider", "model", "fallbacks", "platform", "financial", "legal"] }, listed: null },
   { pattern: "/app/admin/onboarding/{step}", need: { kind: "reads", reads: ["tenant.get_step"] }, values: { step: ["organisation", "agreements", "branding", "domains_and_email", "identity", "inference", "payments", "channels", "administrators"] }, listed: null },
   { pattern: "/app/admin/settings/{param}", need: { kind: "reads", reads: ["tenant.settings"] }, values: { param: ["p20", "p69", "p70", "p71", "p72", "p74"] }, listed: null },
   { pattern: "/app/admin/branding", need: { kind: "reads", reads: ["tenant.settings"] }, values: {}, listed: null },

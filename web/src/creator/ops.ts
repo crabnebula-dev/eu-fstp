@@ -127,6 +127,7 @@ export function anyObject(v: unknown): boolean {
  * M4 design section 15.0), lists each as `P-05 60000.01`.
  */
 function refusedText(rule: string | null, values: Readonly<Record<string, string>> | undefined): string {
+  if (rule === "H-07") return t.label("outcome.verify_limit");
   const base = refusalOf(rule, values);
   // Daniel, 2026-11-14: with many roles, a refusal says which roles the
   // person acts in, so a page opened in the wrong role is plain to see.
@@ -143,12 +144,12 @@ function refusalOf(rule: string | null, values: Readonly<Record<string, string>>
     return t.label("outcome.refused");
   }
   if (values === undefined) {
-    return t.label("outcome.refused_rule", { rule });
+    return t.label("outcome.refused_rule");
   }
-  const named = Object.entries(values)
-    .map(([id, v]) => `${id} ${v}`)
-    .join(", ");
-  return t.label("outcome.refused_values", { rule, values: named });
+  if (rule === "I-50" && values["P-05"] && values["P-58"]) {
+    return t.label("outcome.cap", { cap: values["P-05"], ceiling: values["P-58"] });
+  }
+  return t.label("outcome.refused_values");
 }
 
 /**

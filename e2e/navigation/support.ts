@@ -94,9 +94,11 @@ export type WorkKind =
 /** The element ids and attributes of the contract above. */
 export const NAV_UI = {
   home: '#home',
-  work: '#home-work',
+  // Before activation (ADR-021) the work of a tenant admin is the setup
+  // notice's onboarding link; afterwards, the work cards.
+  work: ':is(#home-work, #home-setup-admin)',
   workItem: '#home-work li',
-  workLink: (kind: WorkKind): string => `#home-work a[data-work="${kind}"]`,
+  workLink: (kind: WorkKind): string => `:is(#home-work, #home-setup-admin) a[data-work="${kind}"]`,
   noRole: '#home-no-role',
   navHome: 'nav a[data-nav="home"]',
   navAccount: 'nav a[data-nav="account"]',
@@ -310,12 +312,24 @@ export async function expectHome(p: Person, why: string): Promise<void> {
   await expect(p.page.locator(NAV_UI.home), `${why}: the home page shows ${NAV_UI.home}`).toBeVisible();
 }
 
+/**
+ * Opens the header Account menu, where the account link lives, unless
+ * it is open already. Pages without the menu are left as they are.
+ */
+export async function openAccountMenu(page: Page): Promise<void> {
+  const menu = page.locator('[data-user-menu]').first();
+  if ((await menu.count()) === 0) return;
+  const open = await menu.evaluate((el) => el.parentElement?.hasAttribute('open') === true);
+  if (!open) await menu.click();
+}
+
 /** The page has visible links to the home page and to the account page. */
 export async function expectNav(p: Person, where: string, links: ReadonlyArray<'home' | 'account'> = ['home', 'account']): Promise<void> {
   for (const which of links) {
     const sel = which === 'home' ? NAV_UI.navHome : NAV_UI.navAccount;
     const path = which === 'home' ? HOME : ACCOUNT;
-    const a = p.page.locator(sel).first();
+    if (which === 'account') await openAccountMenu(p.page);
+    const a = p.page.locator(`${sel}:visible`).first();
     await expect(a, `${where}: a visible link to the ${which} page (${sel})`).toBeVisible();
     const href = (await a.getAttribute('href')) ?? '';
     expect(new URL(href, p.page.url()).href, `${where}: the ${which} link opens ${path}`).toBe(`${p.origin}${path}`);
@@ -407,11 +421,12 @@ export async function reach(p: Person, work: Work, who: string): Promise<void> {
 export async function accountRoundTrip(p: Person, who: string): Promise<void> {
   const page = p.page;
   await expectNav(p, `${who}, ${HOME}`);
-  await clickAway(page, page.locator(NAV_UI.navAccount).first(), HOME);
+  await openAccountMenu(page);
+  await clickAway(page, page.locator(`${NAV_UI.navAccount}:visible`).first(), HOME);
   await expect(page, `${who}: the account link opens ${ACCOUNT}`).toHaveURL((u) => u.pathname === ACCOUNT);
   await expect(page.locator(UI.account.sessions)).toBeVisible();
   await expectNav(p, `${who}, ${ACCOUNT}`, ['home']);
-  await clickAway(page, page.locator(NAV_UI.navHome).first(), ACCOUNT);
+  await clickAway(page, page.locator(`${NAV_UI.navHome}:visible`).first(), ACCOUNT);
   await expect(page, `${who}: the account page's home link leads home`).toHaveURL((u) => u.pathname === HOME);
   await settle(page);
 }

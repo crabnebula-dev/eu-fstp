@@ -380,10 +380,12 @@ export function ageOf(micros: bigint): { readonly label: string; readonly n: str
   return { label: "system.age.days", n: (hours / 24n).toString() };
 }
 
-/** `YYYY-MM-DD` of an instant in UTC microseconds. */
+/** The UTC day of an instant in microseconds, in words such as "1 November 2026". */
 export function dayOf(micros: bigint): string {
   const d = new Date(Number(micros / 1000n));
-  return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : micros.toString();
+  if (!Number.isFinite(d.getTime())) return micros.toString();
+  const iso = d.toISOString().slice(0, 10);
+  return dayWords(iso) ?? iso;
 }
 
 function row(id: RowId, light: Light, kind: string, params: Record<string, string> = {}, actor: Actor | null = null, tell: string | null = null): Row {
@@ -578,4 +580,5 @@ export function hostNext(r: SystemReply): { readonly text: string; readonly acto
   if (r.host === null || r.host.next === "nothing") return null;
   const actor: Actor = r.host.next === "web_admins" ? "you" : "host";
   return { text: `system.next.${r.host.next}`, actor };
-}
+}import { dayWords } from "../../ui/format.js";
+

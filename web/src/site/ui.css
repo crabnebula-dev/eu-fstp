@@ -18,22 +18,29 @@ html { background: var(--color-surface-0); }
 main :where(p, ul, ol, dl, table, fieldset, form) { margin-bottom: var(--space-4); }
 main li { margin-bottom: var(--space-1); }
 
+/* A plain button: the card colour, a hairline, the text colour. The
+   brand fill is kept for submits and primary actions, so a page has one
+   strong action and the rest stay quiet. Older pages use `.btn` from
+   the token sheet; the rules after this one give it the same size and
+   a quiet secondary style, and leave its other variants alone. */
 button {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
-  min-height: var(--target-min);
+  min-height: var(--space-9);
   padding: 0 var(--space-4);
-  border: 2px solid var(--color-brand);
+  border: 1px solid var(--color-surface-3);
   border-radius: var(--radius-md);
-  background: var(--color-surface-0);
-  color: var(--color-brand-text);
-  font: inherit; font-weight: var(--weight-medium);
+  background: var(--color-surface-1);
+  color: var(--color-text-1);
+  box-shadow: var(--shadow-1);
+  font: inherit; font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--weight-medium);
   cursor: pointer;
 }
-button:hover { background: var(--color-state-info-bg); }
-button[type="submit"], .fstp-primary, button.btn--primary {
+button:hover { background: var(--color-surface-2); border-color: var(--color-border-strong); }
+.btn { min-height: var(--space-9); border-width: 1px; font-size: var(--text-sm); line-height: var(--leading-sm); }
+button[type="submit"], .fstp-primary, .btn--primary {
   background: var(--color-brand); border-color: var(--color-brand); color: var(--color-on-brand);
 }
-button[type="submit"]:hover, .fstp-primary:hover, button.btn--primary:hover {
+button[type="submit"]:hover, .fstp-primary:hover, .btn--primary:hover {
   background: var(--color-brand-hover); border-color: var(--color-brand-hover);
 }
 button:disabled, button[aria-disabled="true"] { cursor: not-allowed; opacity: 0.7; }
@@ -52,6 +59,11 @@ input[type="date"], input[type="url"], input[type="time"], input:not([type]), se
 input[type="checkbox"], input[type="radio"] { width: 1.25rem; height: 1.25rem; accent-color: var(--color-brand); }
 [aria-invalid="true"] { border-color: var(--color-state-error-text); border-width: 3px; }
 fieldset { margin-bottom: var(--space-4); }
+/* A group inside a group is a plain section, not a second box. */
+fieldset fieldset { border: 0; border-radius: 0; padding: 0; }
+/* Label and value pairs: the labels take at most two fifths, and a long value wraps. */
+dl.facts { grid-template-columns: fit-content(40%) minmax(0, 1fr); }
+dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 legend { padding: 0 var(--space-1); }
 
 details > summary { cursor: pointer; font-weight: var(--weight-bold); min-height: var(--target-min); display: flex; align-items: center; }
@@ -60,19 +72,20 @@ details > summary { cursor: pointer; font-weight: var(--weight-bold); min-height
 /* The fields, hints, errors and lists of the feature pages            */
 /* ------------------------------------------------------------------ */
 
-.fstp-field, .fstp-control, .fstp-group { margin-bottom: var(--space-5); }
-.fstp-field > label, .fstp-control > label { display: block; margin-bottom: var(--space-1); }
+.fstp-field, .ui-field, .fstp-control, .fstp-group { margin-bottom: var(--space-5); }
+.fstp-field > label, .ui-field > label, .fstp-control > label { display: block; margin-bottom: var(--space-1); }
 .fstp-group .fstp-group { margin-top: var(--space-4); }
-.fstp-choice, .fstp-check {
+.fstp-choice, .ui-choice, .fstp-check {
   display: flex; align-items: flex-start; gap: var(--space-2);
   min-height: var(--target-min); padding: var(--space-2) 0;
 }
-.fstp-choice label, .fstp-check label { font-weight: var(--weight-regular); margin: 0; }
-.fstp-hint, .fstp-meta, .fstp-note { display: block; color: var(--color-text-2); font-size: var(--text-sm); }
+.fstp-choice[hidden], .ui-choice[hidden] { display: none; }
+.fstp-choice label, .ui-choice label, .fstp-check label { font-weight: var(--weight-regular); margin: 0; }
+.fstp-hint, .ui-field__hint, .fstp-meta, .fstp-note { display: block; color: var(--color-text-2); font-size: var(--text-sm); }
 .fstp-text { white-space: pre-wrap; }
 .fstp-list { padding-left: var(--space-6); }
 .fstp-list > li { margin-bottom: var(--space-3); }
-.fstp-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin: var(--space-4) 0; }
+.fstp-actions, .ui-button-group { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin: var(--space-4) 0; }
 .fstp-items { padding-left: var(--space-6); }
 /* The application, read-only (`applicant/application.ts`): each answer under its question. */
 .fstp-answers dt { font-weight: var(--weight-bold); margin-top: var(--space-4); }
@@ -81,12 +94,20 @@ details > summary { cursor: pointer; font-weight: var(--weight-bold); min-height
 /*
  * Field help (SA-13, R-NF-03): the "i" button beside a field's label and
  * the help region under it. The glyph is generated here, so the button's
- * only name is its aria-label. The button is 28px across (WCAG 2.5.8).
+ * only name is its aria-label. On phones its touch target is at least 44px.
  * Its border uses brand text, 3:1 or more on the page in both themes,
  * and the expanded state is a brand fill with its on-brand glyph.
  */
-label:has(+ .fstp-info) { display: inline-block; margin: 0 var(--space-2) var(--space-1) 0; vertical-align: middle; }
+/* The label runs inline, so the button follows its last word. A word
+   joiner after the label forbids a line break before the button. */
+label:has(+ .fstp-info) { display: inline; margin: 0; }
+label:has(+ .fstp-info)::after { content: "\2060"; }
+label + .fstp-info { margin: 0 0 var(--space-1) var(--space-2); }
+label:has(+ .fstp-info) ~ :is(input, select, textarea, .ui-money, .fstp-with-unit) { margin-top: var(--space-1); }
 legend > .fstp-info { margin-left: var(--space-2); }
+/* The last word of a label or legend and its "i" button never part. */
+.fstp-label-end { white-space: nowrap; }
+.fstp-label-end > .fstp-info { margin-left: var(--space-2); }
 button.fstp-info {
   display: inline-grid; place-items: center; vertical-align: middle;
   width: 1.75rem; height: 1.75rem; min-height: 0; padding: 0;
@@ -107,29 +128,30 @@ button.fstp-info[aria-expanded="true"] { background: var(--color-brand); border-
 }
 .fstp-help > p { margin: 0; }
 .fstp-help[hidden] { display: none; }
-.fstp-check:has(> .fstp-info) { flex-wrap: wrap; }
+.fstp-check:has(> .fstp-info, > .fstp-help) { flex-wrap: wrap; }
 .fstp-check:has(> .fstp-info) > label { max-width: calc(100% - 5rem); }
+.fstp-check > label { flex: 1 1 0; }
 .fstp-check > .fstp-help { flex-basis: 100%; }
 
-.fstp-field-error, .fstp-error {
+.fstp-field-error, .fstp-error, .ui-field__error {
   display: block; color: var(--color-state-error-text);
   font-weight: var(--weight-bold); font-size: var(--text-sm); margin-top: var(--space-1);
 }
-.fstp-field-error:empty, .fstp-error:empty { display: none; }
+.fstp-field-error:empty, .fstp-error:empty, .ui-field__error:empty, .ui-field__error[hidden] { display: none; }
 
 /* The alert region of a page: an error callout with its text. */
-.fstp-alert {
+.fstp-alert, .ui-alert {
   border: 1px solid var(--color-state-error-border); border-left-width: 6px;
   border-radius: var(--radius-md);
   background: var(--color-state-error-bg); color: var(--color-text-1);
   padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4);
   font-weight: var(--weight-bold);
 }
-.fstp-alert::before { content: "\2715\00A0"; color: var(--color-state-error-text); }
-.fstp-alert:empty, .fstp-alert[hidden] { display: none; }
+.fstp-alert::before, .ui-alert::before { content: "\2715\00A0"; color: var(--color-state-error-text); }
+.fstp-alert:empty, .fstp-alert[hidden], .ui-alert:empty, .ui-alert[hidden] { display: none; }
 
 /* A status line: the outcome of a save, spoken politely. */
-.fstp-status:not(:empty) {
+.fstp-status:not(:empty), .ui-status:not(:empty) {
   border: 1px solid var(--color-state-info-border); border-left-width: 6px;
   border-radius: var(--radius-md);
   background: var(--color-state-info-bg); color: var(--color-text-1);
@@ -138,13 +160,13 @@ button.fstp-info[aria-expanded="true"] { background: var(--color-brand); border-
 #page-status:empty { display: none; }
 
 /* An error summary that links to each field in error. */
-.fstp-summary, .fstp-error-summary {
+.fstp-summary, .ui-error-summary {
   border: 3px solid var(--color-state-error-text);
   border-radius: var(--radius-md);
   background: var(--color-surface-0);
   padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4);
 }
-.fstp-summary[hidden], .fstp-error-summary[hidden] { display: none; }
+.fstp-summary[hidden], .ui-error-summary[hidden] { display: none; }
 
 /* ------------------------------------------------------------------ */
 /* Dialogs: the step-up and its confirmation                           */
@@ -180,17 +202,12 @@ dialog::backdrop { background: rgb(15 23 42 / 60%); }
 }
 .fstp-footer p, .fstp-footer li { margin-bottom: var(--space-2); }
 
-#proposal-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
+p#proposal-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
 
 main table { display: block; overflow-x: auto; }
 @media (min-width: 52rem) { main table { display: table; } }
 
 .card :where(h2, h3) { margin-top: 0; }
-.card-list { list-style: none; padding: 0; }
-.card-list > li { margin-bottom: var(--space-4); }
-
-.stat-row { display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); list-style: none; padding: 0; }
-.stat-row > li { background: var(--color-surface-1); border: 1px solid var(--color-surface-3); border-radius: var(--radius-lg); padding: var(--space-4); }
 
 .on-this-page ul { display: flex; flex-wrap: wrap; gap: var(--space-4); list-style: none; padding: 0; }
 .on-this-page a { display: inline-flex; align-items: center; min-height: var(--target-min); }
@@ -224,8 +241,8 @@ main h1:focus-visible { outline: var(--focus-outline); outline-offset: var(--foc
 }
 
 /* The profile link of the sidebar foot shows at every width. */
-.sidebar .sidebar-account { display: list-item; list-style: none; }
-.topbar-nav .topbar-tools { margin: 0; }
+
+
 
 /* ------------------------------------------------------------------ */
 /* The programme set-up wizard and its progress page                  */
@@ -234,38 +251,12 @@ main h1:focus-visible { outline: var(--focus-outline); outline-offset: var(--foc
 
 .wizard { display: grid; gap: var(--space-6); grid-template-columns: minmax(0, 1fr) 17rem; align-items: start; }
 @media (max-width: 60rem) { .wizard { grid-template-columns: 1fr; } }
-.stage-bar { list-style: none; padding: 0; margin: var(--space-4) 0 var(--space-6); display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0; }
-.stage-bar > li { position: relative; text-align: center; font-size: var(--text-sm); line-height: var(--leading-sm); padding: 0 var(--space-1); }
-.stage-bar > li::after { content: ""; position: absolute; top: 1.125rem; left: calc(50% + 1.25rem); right: calc(-50% + 1.25rem); border-top: 3px dashed var(--color-journey-upcoming); }
-.stage-bar > li:last-child::after { display: none; }
-.stage-bar > li.is-done::after { border-top-style: solid; border-top-color: var(--color-journey-complete); }
-.stage-bar a, .stage-bar .stage-static { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); min-height: var(--target-min); color: var(--color-text-1); text-decoration: none; }
-.stage-bar a:hover .stage-name { text-decoration: underline; }
-.stage-mark { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 50%; border: 2px solid var(--color-journey-upcoming); background: var(--color-surface-0); font-weight: var(--weight-bold); }
-.is-done .stage-mark { border-color: var(--color-journey-complete); color: var(--color-journey-complete); background: var(--color-journey-complete-fill); }
-.is-current .stage-mark { border-color: var(--color-brand); background: var(--color-brand); color: var(--color-on-brand); box-shadow: 0 0 0 3px var(--color-surface-0), 0 0 0 5px var(--color-brand); }
-.is-current .stage-name { font-weight: var(--weight-bold); }
-.is-upcoming .stage-mark { border-style: dashed; color: var(--color-text-2); }
-.is-upcoming .stage-name { color: var(--color-text-2); }
-@media (max-width: 40rem) {
-  .stage-bar { grid-template-columns: 1fr; gap: var(--space-1); }
-  .stage-bar > li { text-align: left; }
-  .stage-bar > li::after { display: none; }
-  .stage-bar a, .stage-bar .stage-static { flex-direction: row; min-height: var(--target-min); }
-  .stage-mark { width: 2rem; height: 2rem; }
-}
 .summary { position: sticky; top: var(--space-4); }
-.summary h2 { font-size: var(--text-xl); line-height: var(--leading-xl); margin: 0 0 var(--space-3); }
-.summary section { border-top: 1px solid var(--color-surface-3); padding-top: var(--space-3); margin-top: var(--space-3); }
-.summary h3 { font-size: var(--text-base); line-height: var(--leading-base); margin: 0 0 var(--space-1); display: flex; justify-content: space-between; gap: var(--space-2); }
-.summary h3 a { font-size: var(--text-sm); font-weight: var(--weight-regular); }
-.summary dl { display: grid; grid-template-columns: 1fr; gap: 0; margin: 0; font-size: var(--text-sm); line-height: var(--leading-sm); }
-.summary dt { color: var(--color-text-2); }
-.summary dd { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
-.summary .not-set { color: var(--color-text-2); font-size: var(--text-sm); margin: 0; }
-.sum-mark { font-weight: var(--weight-bold); margin-right: var(--space-1); }
-.step-block { border: 1px solid var(--color-surface-3); border-radius: var(--radius-lg); padding: var(--space-4) var(--space-5); margin-bottom: var(--space-4); background: var(--color-surface-0); }
-.step-block > h3 { margin-top: 0; }
+.summary h2 { font-size: var(--text-base); line-height: var(--leading-base); margin: 0 0 var(--space-1); }
+.summary > p { margin: 0 0 var(--space-2); color: var(--color-text-2); }
+.summary .ui-resource-item__title { font-weight: var(--weight-medium); }
+.summary .ui-rows__meta { overflow-wrap: anywhere; }
+[data-review-card] .not-set { color: var(--color-text-2); font-size: var(--text-sm); margin: 0; }
 .row-2 { display: grid; gap: 0 var(--space-4); grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
 .check-list { list-style: none; padding: 0; margin: 0; }
 .check-list li { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; padding: var(--space-2) 0; border-bottom: 1px solid var(--color-surface-3); }
@@ -282,6 +273,10 @@ main h1:focus-visible { outline: var(--focus-outline); outline-offset: var(--foc
 .status-table td { vertical-align: top; white-space: normal; }
 .table-wrap { overflow-x: auto; }
 .team-table td, .status-table td { overflow-wrap: anywhere; }
+/* A row name such as "Line 1" stays on one line. */
+.status-table tbody th { white-space: nowrap; }
+/* The ranking's proposal column holds a title and a summary, so it keeps room to read. */
+.ranking-proposal { min-width: 14rem; }
 
 /* ------------------------------------------------------------------ */
 /* The legal pages behind the footer (ADR-037). Tokens only, so both   */
@@ -326,10 +321,8 @@ main h1:focus-visible { outline: var(--focus-outline); outline-offset: var(--foc
 /* state also has its words: a badge, a step and a callout hold text.  */
 /* ------------------------------------------------------------------ */
 
-.ui-page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-6); }
+.ui-page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-6); padding-bottom: var(--space-4); border-bottom: 1px solid var(--color-surface-3); }
 .ui-page-head h1 { margin: 0; }
-.ui-page-hint:not(:empty) { margin-bottom: var(--space-6); }
-.ui-eyebrow { display: block; color: var(--color-text-3); font-size: var(--text-sm); font-weight: var(--weight-medium); margin-bottom: var(--space-1); }
 .ui-page-head h1 { font-size: var(--text-2xl); line-height: var(--leading-2xl); font-weight: 600; letter-spacing: -0.02em; }
 .ui-page-head .ui-progress { flex: 0 1 18rem; }
 
@@ -344,67 +337,56 @@ main h1:focus-visible { outline: var(--focus-outline); outline-offset: var(--foc
 .ui-button:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-offset); }
 .ui-button--primary, button.ui-button--primary { background: var(--color-brand); border-color: var(--color-brand); color: var(--color-on-brand); }
 .ui-button--primary:hover, button.ui-button--primary:hover { background: var(--color-brand-hover); border-color: var(--color-brand-hover); color: var(--color-on-brand); text-decoration: none; }
-.ui-button--secondary, button.ui-button--secondary { background: var(--color-surface-0); border-color: var(--color-border-strong); color: var(--color-text-1); box-shadow: var(--shadow-1); }
-.ui-button--secondary:hover, button.ui-button--secondary:hover { background: var(--color-surface-2); text-decoration: none; }
+.ui-button--secondary, button.ui-button--secondary { background: var(--color-surface-1); border-color: var(--color-surface-3); color: var(--color-text-1); box-shadow: var(--shadow-1); }
+.ui-button--secondary:hover, button.ui-button--secondary:hover { background: var(--color-surface-2); border-color: var(--color-border-strong); text-decoration: none; }
 .ui-button--ghost, button.ui-button--ghost { background: transparent; border-color: transparent; color: var(--color-text-2); }
 .ui-button--ghost:hover, button.ui-button--ghost:hover { background: var(--color-surface-2); color: var(--color-text-1); text-decoration: none; }
 .ui-button--danger, button.ui-button--danger { background: var(--color-danger); border-color: var(--color-danger); color: var(--color-on-danger); }
 .ui-button[aria-busy="true"] { cursor: progress; opacity: 0.8; }
+.ui-button[hidden] { display: none; }
 .ui-button[aria-disabled="true"], .ui-button:disabled { cursor: not-allowed; opacity: 0.6; }
 
-/* Badges: a small label with the state in words. */
+/* Badges: a small outlined label with the state in words, no fill. */
 .ui-badge {
   display: inline-flex; align-items: center; gap: var(--space-1);
-  padding: 0 var(--space-2); min-height: 1.375rem;
-  border: 1px solid; border-radius: var(--radius-md);
+  padding: 0 var(--space-2); min-height: 1.25rem;
+  border: 1px solid; border-radius: 999px; background: transparent;
   font-size: var(--text-xs); line-height: var(--leading-xs); font-weight: var(--weight-medium); white-space: nowrap;
 }
-.ui-badge--success { background: var(--color-state-success-bg); border-color: var(--color-state-success-border); color: var(--color-state-success-text); }
-.ui-badge--warning { background: var(--color-state-warning-bg); border-color: var(--color-state-warning-border); color: var(--color-state-warning-text); }
-.ui-badge--error { background: var(--color-state-error-bg); border-color: var(--color-state-error-border); color: var(--color-state-error-text); }
-.ui-badge--info { background: var(--color-state-info-bg); border-color: var(--color-state-info-border); color: var(--color-state-info-text); }
-.ui-badge--neutral { background: var(--color-state-neutral-bg); border-color: var(--color-state-neutral-border); color: var(--color-state-neutral-text); }
+.ui-badge--success { border-color: var(--color-state-success-border); color: var(--color-state-success-text); }
+.ui-badge--warning { border-color: var(--color-state-warning-border); color: var(--color-state-warning-text); }
+.ui-badge--error { border-color: var(--color-state-error-border); color: var(--color-state-error-text); }
+.ui-badge--info { border-color: var(--color-state-info-border); color: var(--color-state-info-text); }
+.ui-badge--neutral { border-color: var(--color-state-neutral-border); color: var(--color-text-2); }
 
-/* Cards. */
+/* Cards: a hairline box on the page colour, no shadow. One inset,
+   space-5, for every part, so the text of a card shares one edge. */
 .ui-card {
   background: var(--color-surface-0);
-  border: 1px solid var(--color-surface-3); border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-1);
-  margin-bottom: var(--space-6);
+  border: 1px solid var(--color-surface-3); border-radius: var(--radius-md);
+  margin-bottom: var(--space-5);
 }
-.ui-card__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-5) var(--space-6) 0; }
+.ui-card__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-4) var(--space-5) 0; }
 .ui-card__title { margin: 0; font-size: var(--text-base); line-height: var(--leading-base); font-weight: 600; letter-spacing: -0.01em; }
 h3.ui-card__title { font-size: var(--text-base); line-height: var(--leading-base); }
 .ui-card__aside { display: flex; align-items: center; gap: var(--space-2); }
-.ui-card__description { margin: var(--space-1) 0 0; padding: 0 var(--space-6); color: var(--color-text-3); font-size: var(--text-sm); line-height: var(--leading-sm); }
-.ui-card__body { padding: var(--space-5) var(--space-6); }
+.ui-card__description { margin: var(--space-1) 0 0; padding: 0 var(--space-5); color: var(--color-text-3); font-size: var(--text-sm); line-height: var(--leading-sm); }
+.ui-card__body { padding: var(--space-4) var(--space-5) var(--space-5); }
+/* Rows inside a card run from edge to edge, as in a list. */
+.ui-card__body > .ui-rows { margin: 0 calc(-1 * var(--space-5)); border-top: 1px solid var(--color-surface-3); }
+.ui-card__body > .ui-rows:last-child { margin-bottom: calc(-1 * var(--space-5)); }
+.ui-card__body > .ui-rows > li { padding: var(--space-3) var(--space-5); }
 .ui-card__body > :last-child { margin-bottom: 0; }
 .ui-card__body h3 { font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 600; margin: var(--space-5) 0 var(--space-2); }
 .ui-card__body h3:first-child { margin-top: 0; }
 .ui-card__footer {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3);
-  padding: var(--space-4) var(--space-6);
+  padding: var(--space-3) var(--space-5);
   border-top: 1px solid var(--color-surface-3);
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
 }
-.ui-card__footer .ui-spacer { flex: 1; }
-.ui-card__footer .fstp-status:not(:empty) { margin: 0; flex-basis: 100%; }
+.ui-card__footer :is(.fstp-status, .ui-status):not(:empty) { margin: 0; flex-basis: 100%; }
 
-/* Forms inside the kit: one column, quieter borders, clear focus. */
-.ui-form input[type="text"], .ui-form input[type="email"], .ui-form input:not([type]), .ui-form select {
-  min-height: var(--space-9); padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-strong); border-radius: var(--radius-md);
-  font-size: var(--text-sm); background: var(--color-surface-0); box-shadow: var(--shadow-1);
-}
-.ui-form textarea { padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border-strong); border-radius: var(--radius-md); font-size: var(--text-sm); }
-.ui-form :where(input, select, textarea):focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
-.ui-form fieldset { border: 0; padding: 0; margin: 0 0 var(--space-5); }
-.ui-form legend { font-weight: var(--weight-medium); font-size: var(--text-sm); padding: 0; margin-bottom: var(--space-2); }
-.ui-form .fstp-check { padding: var(--space-2) var(--space-3); border: 1px solid var(--color-surface-3); border-radius: var(--radius-md); margin-bottom: var(--space-2); align-items: center; }
-.ui-form .fstp-check:has(input:checked) { border-color: var(--color-text-1); background: var(--color-surface-1); }
-.ui-form .fstp-check:has(input:disabled) { opacity: 0.7; }
-.ui-form .fstp-control > label { font-weight: var(--weight-medium); font-size: var(--text-sm); }
-.ui-form .fstp-hint { font-size: var(--text-sm); color: var(--color-text-3); }
 
 /* Callouts. */
 .ui-callout {
@@ -426,12 +408,12 @@ h3.ui-card__title { font-size: var(--text-base); line-height: var(--leading-base
 .ui-progress__label { margin: 0 0 var(--space-1); font-size: var(--text-xs); color: var(--color-text-3); font-weight: var(--weight-medium); }
 .ui-progress progress {
   display: block; width: 100%; height: 0.375rem;
-  appearance: none; border: 0; border-radius: var(--radius-pill);
+  appearance: none; border: 0; border-radius: 999px;
   background: var(--color-surface-3); overflow: hidden;
 }
-.ui-progress progress::-webkit-progress-bar { background: var(--color-surface-3); border-radius: var(--radius-pill); }
-.ui-progress progress::-webkit-progress-value { background: var(--color-text-1); border-radius: var(--radius-pill); }
-.ui-progress progress::-moz-progress-bar { background: var(--color-text-1); border-radius: var(--radius-pill); }
+.ui-progress progress::-webkit-progress-bar { background: var(--color-surface-3); border-radius: 999px; }
+.ui-progress progress::-webkit-progress-value { background: var(--color-text-1); border-radius: 999px; }
+.ui-progress progress::-moz-progress-bar { background: var(--color-text-1); border-radius: 999px; }
 
 /* Loading placeholders. */
 .ui-skeleton { display: grid; gap: var(--space-3); padding: var(--space-1) 0; }
@@ -446,6 +428,9 @@ h3.ui-card__title { font-size: var(--text-base); line-height: var(--leading-base
 /* The stepper: numbered steps down the side of a wizard. */
 .ui-stepper ol { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-1); }
 .ui-stepper li { margin: 0; }
+/* Steps under group headings, as the programme editor lists them. */
+.ui-stepper > ol:has(> .ui-stepper__group) { gap: var(--space-5); }
+.ui-stepper__group > h2 { font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--color-text-2); font-weight: var(--weight-medium); margin: 0 0 var(--space-2); }
 .ui-step__body {
   display: flex; align-items: center; gap: var(--space-3);
   min-height: var(--space-10); padding: var(--space-1) var(--space-2);
@@ -470,40 +455,48 @@ a.ui-step__body:focus-visible { outline: var(--focus-outline); outline-offset: 0
 .ui-step--current .ui-step__status { color: var(--color-text-2); }
 /* text-3 holds 4.5:1 on surface-0 only, so the current step (on its fill) keeps text-2. */
 .ui-step--locked:not(.ui-step--current) .ui-step__name { color: var(--color-text-3); }
-.ui-stepper .ui-stepper__extra { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--color-surface-3); }
-
-/* A wizard: the stepper on the side, the step beside it. */
-.ui-wizard { display: grid; gap: var(--space-8); grid-template-columns: 15rem minmax(0, 1fr); align-items: start; }
-.ui-wizard > .ui-stepper { position: sticky; top: calc(var(--topbar-height) + var(--space-4)); }
-.ui-wizard > * { min-width: 0; }
 @media (max-width: 56rem) {
-  .ui-wizard { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
-  .ui-wizard > .ui-stepper { position: relative; top: 0; overflow-x: auto; padding-bottom: var(--space-2); }
   .ui-stepper ol { grid-auto-flow: column; grid-auto-columns: max-content; }
-  .ui-stepper .ui-stepper__extra { margin: 0; padding: 0; border: 0; }
 }
-
-/* A grid of cards. */
-.ui-grid { display: grid; gap: 0 var(--space-6); grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
-@media (max-width: 64rem) { .ui-grid { grid-template-columns: 1fr; } }
+/* The bar: the steps on one line, the status words for assistive
+   technology only. Below 1024 px a progress bar with "Stage n of m"
+   stands in for the line. */
+.ui-stepper--bar { margin: 0 0 var(--space-6); }
+.ui-stepper--bar ol { display: flex; gap: var(--space-1); }
+.ui-stepper--bar li { flex: 0 1 auto; min-width: 0; }
+.ui-stepper--bar .ui-step__body { gap: var(--space-1); padding-inline: var(--space-1); min-height: var(--target-min); font-size: var(--text-sm); }
+.ui-stepper--bar .ui-step__text { min-width: 0; }
+.ui-stepper--bar .ui-step__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-stepper--bar .ui-step__status {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.ui-stepper__compact { display: none; }
+@media (max-width: 1023px) {
+  .ui-stepper--bar ol { display: none; }
+  .ui-stepper__compact { display: block; }
+}
 
 /* A list of rows with a status at the end. */
 .ui-rows { list-style: none; padding: 0; margin: 0; }
 .ui-rows > li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) 0; font-size: var(--text-sm); margin: 0; border-bottom: 1px solid var(--color-surface-3); }
 .ui-rows > li:last-child { border-bottom: 0; }
-.ui-rows__main { display: flex; flex-direction: column; min-width: 0; }
+/* The name takes the free width, so a badge and the actions sit together on the right. */
+.ui-rows__main { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 .ui-rows__meta { font-size: var(--text-sm); color: var(--color-text-3); }
 .ui-rows a { color: var(--color-text-1); font-weight: var(--weight-medium); text-decoration: none; }
 .ui-rows a:hover { text-decoration: underline; }
-.ui-page-head__side { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-4); }
-.ui-page-head__side .ui-progress { width: 16rem; }
-.ui-card__result { padding: 0 var(--space-6); }
-.ui-card__result .fstp-status:not(:empty) { margin: var(--space-4) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-surface-3); border-radius: var(--radius-md); background: var(--color-surface-1); font-size: var(--text-sm); }
-.ui-card__result .fstp-status[data-outcome="validated"], .ui-card__result .fstp-status[data-outcome="skipped"] {
-  border-color: var(--color-state-success-border); background: var(--color-state-success-bg); color: var(--color-state-success-text);
-}
-.ui-step-next:not(:empty) { margin: 0 0 var(--space-5); }
-.ui-card__result:not(:has(.fstp-status:not(:empty), .ui-step-next :is(a, span))) { display: none; }
+/* Facts one per row (kit `factRows`): the label and its state badge on one line, the fact under it, a muted detail last. */
+.ui-facts { list-style: none; margin: 0 0 var(--space-4); padding: 0; border-top: 1px solid var(--color-surface-3); }
+.ui-fact { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: var(--space-1) var(--space-3); margin: 0; padding: var(--space-3) 0; border-bottom: 1px solid var(--color-surface-3); }
+.ui-fact__label { font-weight: var(--weight-medium); color: var(--color-text-1); overflow-wrap: anywhere; }
+.ui-fact__badge { grid-column: 2; grid-row: 1; justify-self: end; }
+.ui-fact__value, .ui-fact__detail, .ui-fact__actions { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
+.ui-fact__value { color: var(--color-text-2); font-size: var(--text-sm); line-height: var(--leading-sm); }
+.ui-fact__detail { color: var(--color-text-3); font-size: var(--text-sm); line-height: var(--leading-sm); }
+.ui-fact__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
+.ui-button-group--end { justify-content: flex-end; }
+.ui-resource-item__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .ui-card__body section > h2:first-child { margin-top: 0; font-size: var(--text-base); line-height: var(--leading-base); font-weight: 600; }
 .ui-card__body section > h3:first-child { margin-top: 0; }
 .ui-card__body section > :last-child { margin-bottom: 0; }
@@ -511,49 +504,132 @@ a.ui-step__body:focus-visible { outline: var(--focus-outline); outline-offset: 0
 /* ------------------------------------------------------------------ */
 /* The app frame: top bar, sidebar and footer. These refine the token  */
 /* sheet's frame rules. One left edge runs from the brand mark down    */
-/* through the role line and the navigation.                           */
+/* through the role line and the navigation. The current page is a     */
+/* fill, the text colour and its weight, never the fill alone.         */
 /* ------------------------------------------------------------------ */
 
-.site-header--app { background: var(--color-surface-0); }
-.site-header--app .topbar { padding: 0 var(--space-5); }
-.site-header--app .brand { font-weight: 600; letter-spacing: -0.01em; }
-.site-header--app .brand-mark { width: 1.75rem; height: 1.75rem; border-radius: var(--radius-md); font-weight: 600; }
-.site-header--app .tool-link { font-size: var(--text-sm); color: var(--color-text-2); border-radius: var(--radius-md); }
-.site-header--app .tool-link:hover { color: var(--color-text-1); text-decoration: none; background: var(--color-surface-2); }
-
-.page-body:not(.page-body--public) > .sidebar { padding: var(--space-4) var(--space-2); }
-/* The role line: plain words under the brand, not a boxed chip. */
-.sidebar .role-chip {
-  display: block; margin: 0 0 var(--space-5); padding: 0 var(--space-3);
-  border: 0; border-radius: 0;
-  font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-3);
+/* The top bar: one row on the sidebar colour, a hairline under it. */
+.site-header--app { background: var(--color-sidebar-bg); border-bottom: 1px solid var(--color-surface-3); }
+.site-header--app .topbar { gap: var(--space-2) var(--space-3); padding: 0 var(--space-5); }
+.site-header--app .brand { gap: var(--space-3); font-size: var(--text-base); font-weight: 600; letter-spacing: -0.015em; }
+.site-header--app .brand-mark {
+  width: 1.75rem; height: 1.75rem; border-radius: var(--radius-md);
+  font-size: var(--text-sm); font-weight: 700; letter-spacing: -0.02em;
+  box-shadow: var(--shadow-1);
 }
-.sidebar-label { padding: 0 var(--space-3); font-weight: var(--weight-medium); color: var(--color-text-3); letter-spacing: 0.04em; }
-.sidebar .main-nav a,
-.sidebar-foot a {
-  border-left: 0; border-radius: var(--radius-md);
+.site-header--app .tool-link {
+  gap: var(--space-2); padding: 0 var(--space-3); border-radius: var(--radius-md);
+  font-size: var(--text-sm); color: var(--color-text-2);
+}
+.site-header--app .tool-link:hover { color: var(--color-text-1); text-decoration: none; background: var(--color-surface-2); }
+.site-header--app .tool-link[aria-current="page"] { font-weight: 600; color: var(--color-nav-active-text); background: var(--color-nav-active-bg); }
+/* On desktop the demo notice precedes the theme toggle. */
+.site-header--app .demo-notice { order: 1; }
+.site-header--app .theme-toggle {
+  order: 2; flex: none; margin: 0; padding: 0;
+  width: var(--target-min); min-width: var(--target-min); min-height: var(--target-min);
+  border: 0; border-radius: var(--radius-md); background: transparent; box-shadow: none; color: var(--color-text-2);
+}
+.site-header--app .theme-toggle:hover { color: var(--color-text-1); background: var(--color-surface-2); }
+
+/* The sidebar: who is signed in, the site navigation, then the account group. */
+.page-body:not(.page-body--public) > .sidebar { padding: var(--space-4) var(--space-2); }
+.sidebar-me { margin: 0 0 var(--space-4); }
+/* The role line on one line: a default avatar, then the roles, cut
+   with an ellipsis when long (the whole sentence is the tooltip). */
+.sidebar .role-chip {
+  position: relative; display: flex; align-items: center; gap: var(--space-2);
+  min-height: var(--space-8); margin: 0; padding: 0 var(--space-3);
+  border: 0; border-radius: 0; white-space: nowrap;
+  font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--weight-medium); color: var(--color-text-1);
+}
+/* The default avatar: a plain disc, and a head and shoulders cut from
+   a fill by a mask over it. Decoration only, so no image sits behind
+   any text. */
+.sidebar .role-chip::before {
+  content: ""; flex: none; width: 1.75rem; height: 1.75rem; border-radius: 50%;
+  background: var(--color-surface-2); border: 1px solid var(--color-surface-3);
+}
+.sidebar .role-chip::after {
+  content: ""; position: absolute; left: var(--space-3); top: 50%; width: 1.75rem; height: 1.75rem; transform: translateY(-50%);
+  border-radius: 50%; background: var(--color-text-3);
+  -webkit-mask: radial-gradient(circle at 50% 38%, #000 0 17%, transparent 18%), radial-gradient(ellipse 34% 26% at 50% 92%, #000 0 98%, transparent 100%);
+  mask: radial-gradient(circle at 50% 38%, #000 0 17%, transparent 18%), radial-gradient(ellipse 34% 26% at 50% 92%, #000 0 98%, transparent 100%);
+}
+.role-chip__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The person's name above their roles, when they set one; each line cut with an ellipsis. */
+.role-chip__who { display: flex; flex-direction: column; min-width: 0; }
+.role-chip__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.role-chip__name + .role-chip__text { font-size: var(--text-xs); line-height: var(--leading-xs); font-weight: var(--weight-regular); color: var(--color-text-2); }
+/* Phone navigation uses the larger touch target below. */
+.sidebar .main-nav a {
+  gap: var(--space-3); min-height: var(--space-9); border-left: 0; border-radius: var(--radius-md);
   font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--color-text-2);
 }
-.sidebar .main-nav li + li { margin-top: 2px; }
+.sidebar .main-nav li { position: relative; }
+.sidebar .main-nav li + li { margin-top: 1px; }
+.sidebar .main-nav a:hover { background: var(--color-surface-2); color: var(--color-text-1); text-decoration: none; }
+.sidebar .main-nav a[aria-current="page"] { font-weight: 600; color: var(--color-nav-active-text); background: var(--color-nav-active-bg); }
+.sidebar .main-nav a[aria-current="page"]::before {
+  content: ""; position: absolute; left: calc(-1 * var(--space-2)); top: var(--space-2); bottom: var(--space-2);
+  width: 4px; border-radius: var(--radius-sm); background: var(--color-nav-active-accent);
+}
+/* The account group: under the page links, drawn like them, after a hairline. */
+.sidebar .account-nav { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--color-surface-3); }
+.sidebar .account-nav .sidebar-label {
+  margin: 0 0 var(--space-1); padding: 0 var(--space-3);
+  font-size: var(--text-xs); line-height: var(--leading-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-text-2);
+}
+.sidebar .account-nav .sidebar-account { display: list-item; list-style: none; }
+.sidebar .account-nav ul + ul { margin-top: 1px; }
 /* While the roles load: rows the size of a link, so nothing moves when the links arrive. */
-.sidebar .main-nav .nav-placeholder { display: flex; align-items: center; min-height: var(--target-min); padding: 0 var(--space-3); }
+.sidebar .main-nav .nav-placeholder { display: flex; align-items: center; min-height: var(--space-9); padding: 0 var(--space-3); }
 .sidebar .main-nav .nav-placeholder .ui-skeleton__line { width: 7rem; }
 .sidebar .main-nav .nav-placeholder:nth-child(2n) .ui-skeleton__line { width: 5rem; }
 .sidebar .role-chip .ui-skeleton__line { display: inline-block; width: 9rem; height: var(--leading-xs); vertical-align: middle; }
-.sidebar .main-nav a:hover,
-.sidebar-foot a:hover { background: var(--color-surface-2); color: var(--color-text-1); text-decoration: none; }
-/* The current page: a fill, the text colour and its weight, so the
-   state never rests on the fill alone. */
-.sidebar .main-nav a[aria-current="page"],
-.sidebar-foot a[aria-current="page"] { font-weight: 600; color: var(--color-nav-active-text); background: var(--color-nav-active-bg); }
-.sidebar-foot { margin: var(--space-3) 0 0; }
-.sidebar .theme-toggle {
-  width: var(--space-9); min-width: var(--space-9); min-height: var(--space-9); margin: var(--space-2) var(--space-3) 0;
-  border-color: var(--color-surface-3); border-radius: var(--radius-md); background: var(--color-surface-0);
+
+/* Icons (ADR-014 "Icons"): line icons of 16px in the muted text
+   colour, before the label of each navigation link and top bar tool. */
+.ui-icon { flex: none; width: 1rem; height: 1rem; }
+.sidebar .main-nav a .ui-icon { color: var(--color-text-2); }
+.sidebar .main-nav a:hover .ui-icon, .sidebar .main-nav a[aria-current="page"] .ui-icon { color: var(--color-text-1); }
+.site-header--app .theme-toggle .ui-icon { width: 1.125rem; height: 1.125rem; }
+
+/* One left edge for the page and its footer: the page column starts
+   after the sidebar instead of floating in the middle of the window. */
+@media (min-width: 900px) {
+  .page-body:not(.page-body--public) > main { margin: 0; max-width: calc(var(--main-max) + 2 * var(--space-8)); padding-left: var(--space-8); padding-right: var(--space-8); }
+  body:has(.page-body:not(.page-body--public)) .fstp-footer,
+  body:has(.page-body:not(.page-body--public)) .site-footer { padding-left: calc(var(--sidebar-width) + var(--space-8)); }
 }
 
-/* The footer: one quiet row of links, the platform line at the end,
-   funding cards on a row of their own. */
+/* Phones and narrow windows: the top bar stays one row with the demo
+   notice under it, and the sidebar folds into two short rows, the
+   account links and a row of page links that scrolls sideways on its
+   own, so the page starts near the top of the screen. Mailbox and
+   Notifications show their icon alone; the words stay in the link for
+   assistive technology (font size 0, not hidden), and a dot marks
+   messages to act on. */
+@media (max-width: 899px) {
+  .site-header--app .topbar { gap: var(--space-1) var(--space-2); padding: var(--space-1) var(--space-3); }
+  .site-header--app .topbar-tools { gap: 0; }
+  .site-header--app .demo-notice { flex-basis: 100%; order: 10; margin: 0 0 var(--space-1); }
+  .page-body:not(.page-body--public) > .sidebar { padding: var(--space-2) var(--space-3); }
+  .sidebar-me { margin-bottom: var(--space-2); }
+  .sidebar .account-nav { display: flex; margin-top: var(--space-1); padding-top: 0; border-top: 0; overflow-x: auto; scrollbar-width: none; }
+  .sidebar .account-nav .sidebar-label { display: none; }
+  .sidebar .account-nav ul + ul { margin-top: 0; }
+  .sidebar .main-nav ul { flex-direction: row; overflow-x: auto; gap: var(--space-1); scrollbar-width: none; }
+  .sidebar .main-nav li { flex: none; }
+  .sidebar .main-nav li + li { margin-top: 0; }
+  .sidebar .main-nav a { white-space: nowrap; }
+  .sidebar .main-nav a[aria-current="page"]::before { left: var(--space-3); right: var(--space-3); top: auto; bottom: 0; width: auto; height: 3px; }
+  .sidebar .main-nav .nav-placeholder .ui-skeleton__line { width: 4rem; }
+}
+
+/* The footer, in rows: funding cards, then the approved-text notices
+   (funder visibility, AI disclosure; I-72, I-94) as muted lines, then
+   the links with the platform line at the end. */
 .fstp-footer {
   border-top: 1px solid var(--color-surface-3); background: var(--color-surface-0);
   padding: var(--space-5) var(--space-6); font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-3);
@@ -562,10 +638,29 @@ a.ui-step__body:focus-visible { outline: var(--focus-outline); outline-offset: 0
 /* Older frames put one p per element straight in the footer. */
 .fstp-footer > p { margin: 0; }
 .fstp-footer > p#footer-attribution { margin-left: auto; }
-.fstp-footer > ul { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); list-style: none; padding: 0; margin: 0; max-width: var(--main-max); }
+.fstp-footer > ul { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); list-style: none; padding: 0; margin: 0; }
 .fstp-footer > ul > li { margin: 0; }
-.fstp-footer > ul > li:has(.funding-cards, .funding-card, .eu-funding) { flex-basis: 100%; order: -1; margin-bottom: var(--space-2); }
+.fstp-footer > ul > li:has(.funding-cards, .funding-card) { flex-basis: 100%; order: -2; margin-bottom: var(--space-2); }
 .fstp-footer > ul > li:has([data-mandatory="platform_attribution"]) { margin-left: auto; }
+/* The notices: each on a line of its own above the links. */
+:is(.fstp-footer, .site-footer) li:has([data-mandatory^="funder_visibility"], [data-mandatory="ai_disclosure"]) {
+  flex-basis: 100%; order: -1; margin: 0; color: var(--color-text-3); font-size: var(--text-xs); line-height: var(--leading-xs);
+}
+/* A notice item that holds more than one element shows each on its own line. */
+:is(.fstp-footer, .site-footer) li:has([data-mandatory^="funder_visibility"], [data-mandatory="ai_disclosure"]) > span { display: block; }
+:is(.fstp-footer, .site-footer) li:has([data-mandatory^="funder_visibility"], [data-mandatory="ai_disclosure"]) > span + span { margin-top: var(--space-2); }
+/* The public footer: the same rows, inside its content column. */
+.site-footer .inner > ul { flex: 1 1 100%; align-items: center; gap: var(--space-2) var(--space-5); }
+.site-footer .inner > ul > li:has([data-mandatory="platform_attribution"]) { margin-left: auto; color: var(--color-text-2); }
+/* A legal page footer lines up with the legal text column. */
+body:has(.legal-page) .site-footer .inner { max-width: 52rem; }
+body:has(.legal-page) .site-footer nav ul { flex: 1 1 100%; align-items: center; gap: var(--space-2) var(--space-5); }
+body:has(.legal-page) .site-footer nav li:has([data-mandatory="platform_attribution"]) { margin-left: auto; color: var(--color-text-2); }
+@media (max-width: 599px) {
+  /* On a phone the platform line takes its own line, at the left. */
+  .fstp-footer > p#footer-attribution,
+  :is(.fstp-footer, .site-footer) li:has([data-mandatory="platform_attribution"]) { flex-basis: 100%; margin-left: 0 !important; }
+}
 .fstp-footer a { color: var(--color-text-2); text-decoration: none; }
 .fstp-footer a:hover { color: var(--color-text-1); text-decoration: underline; }
 .fstp-footer a:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-offset); border-radius: var(--radius-sm); }
@@ -579,137 +674,32 @@ a.ui-step__body:focus-visible { outline: var(--focus-outline); outline-offset: 0
     width: var(--sidebar-width); box-sizing: border-box;
     background: var(--color-sidebar-bg); border-right: 1px solid var(--color-surface-3);
   }
-  /* Under the page, not under the sidebar. */
-  .page-body:not(.page-body--public) ~ .fstp-footer { padding-left: calc(var(--sidebar-width) + var(--space-8)); }
+  /* Under the page, not under the sidebar: the footer content sits in
+     the main column, and the sidebar strip and its border run on through
+     the footer to the end of the page, with the footer hairline over the
+     main column only. */
+  body:has(.page-body:not(.page-body--public)) .fstp-footer {
+    padding-left: calc(var(--sidebar-width) + var(--space-8));
+    padding-right: max(var(--space-8), calc(100% - var(--sidebar-width) - var(--space-8) - var(--main-max)));
+    border-top: 0; position: relative; isolation: isolate;
+  }
+  /* Plain boxes, not background images, so no text sits on an image
+     (R-NF-03 contrast check): the sidebar strip, then the hairline. */
+  body:has(.page-body:not(.page-body--public)) .fstp-footer::before {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 0; z-index: -1;
+    width: var(--sidebar-width); box-sizing: border-box;
+    background: var(--color-sidebar-bg); border-right: 1px solid var(--color-surface-3);
+  }
+  body:has(.page-body:not(.page-body--public)) .fstp-footer::after {
+    content: ""; position: absolute; top: 0; left: var(--sidebar-width); right: 0; height: 1px;
+    background: var(--color-surface-3);
+  }
 }
 .ui-step__mark--summary { border-color: var(--color-border-strong); color: var(--color-text-2); background: var(--color-surface-0); font-size: var(--text-xs); }
-
-/* ------------------------------------------------------------------ */
-/* Compact frame and kit: thin borders, a quiet top bar, list-style    */
-/* cards, outlined labels. Tokens only, so both themes and tenant      */
-/* overrides follow (I-70, I-72). Each state keeps its words.          */
-/* ------------------------------------------------------------------ */
-
-/* The top bar: one line on the sidebar colour, with a hairline under it. */
-.site-header--app { background: var(--color-sidebar-bg); border-bottom: 1px solid var(--color-surface-3); }
-.site-header--app .topbar { gap: var(--space-2) var(--space-3); }
-.site-header--app .brand { font-size: var(--text-sm); }
-.site-header--app .brand-mark { width: 2rem; height: 2rem; border-radius: 50%; font-size: var(--text-sm); }
-.site-header--app .tool-link { padding: 0 var(--space-3); border: 1px solid transparent; }
-.site-header--app .tool-link:hover { border-color: var(--color-surface-3); background: var(--color-surface-0); }
-.site-header--app .tool-link[aria-current="page"] { color: var(--color-text-1); border-color: var(--color-surface-3); background: var(--color-surface-0); }
-
-/* The sidebar: the role line reads as the account block at the top. */
-.sidebar .role-chip {
-  display: flex; align-items: center; gap: var(--space-2);
-  margin: 0 0 var(--space-4); padding: 0 var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--color-surface-3);
-  font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--color-text-1); font-weight: var(--weight-medium);
-}
-/* A plain round mark in place of a picture: decoration, never text. */
-.sidebar .role-chip::before {
-  content: ""; flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%;
-  background: var(--color-surface-2); border: 1px solid var(--color-surface-3);
-}
-.sidebar-label { font-size: var(--text-xs); text-transform: none; letter-spacing: 0; }
-/* The current page: a bar at the start of the row as well as the fill and weight. */
-.sidebar .main-nav li, .sidebar-foot li { position: relative; }
-.sidebar .main-nav a[aria-current="page"]::before,
-.sidebar-foot a[aria-current="page"]::before {
-  content: ""; position: absolute; left: calc(-1 * var(--space-2)); top: var(--space-2); bottom: var(--space-2);
-  width: 4px; border-radius: var(--radius-sm); background: var(--color-nav-active-accent);
-}
-
-/* Cards: hairline border, no shadow, a tighter head. */
-.ui-card { border-radius: var(--radius-md); box-shadow: none; margin-bottom: var(--space-5); }
-.ui-card__head { padding: var(--space-4) var(--space-4) 0; }
-.ui-card__description { padding: 0 var(--space-4); }
-.ui-card__body { padding: var(--space-4); }
-.ui-card__footer { padding: var(--space-3) var(--space-4); }
-.ui-card__result { padding: 0 var(--space-4); }
-/* Rows inside a card run from edge to edge, as in a list. */
-.ui-card__body > .ui-rows { margin: calc(-1 * var(--space-4)); }
-.ui-card__body > .ui-rows > li { padding: var(--space-3) var(--space-4); }
-.ui-card__body > .ui-rows > li:hover { background: var(--color-surface-1); }
-
-/* Labels: outlined, rounded, no fill, the state in words. */
-.ui-badge { border-radius: var(--radius-pill); background: transparent; min-height: 1.25rem; padding: 0 0.4375rem; }
-.ui-badge--success, .ui-badge--warning, .ui-badge--error, .ui-badge--info, .ui-badge--neutral { background: transparent; }
-.ui-badge--neutral { color: var(--color-text-2); }
-
-/* Buttons: the plain one sits on the card colour with a hairline. */
-.ui-button { min-height: var(--space-8); padding: 0 var(--space-3); }
-.ui-button--secondary, button.ui-button--secondary { background: var(--color-surface-1); border-color: var(--color-surface-3); box-shadow: var(--shadow-1); }
-.ui-button--secondary:hover, button.ui-button--secondary:hover { background: var(--color-surface-2); border-color: var(--color-border-strong); }
-
-/* Callouts: a hairline in the state colour and a quieter fill. */
-.ui-callout { border-radius: var(--radius-md); }
-
-/* Inputs: the card colour, a hairline that darkens on focus. */
-.ui-form input[type="text"], .ui-form input[type="email"], .ui-form input:not([type]), .ui-form select, .ui-form textarea {
-  min-height: var(--space-8); background: var(--color-surface-1); box-shadow: none;
-}
-.ui-form :where(input, select, textarea):focus { background: var(--color-surface-0); }
-
-/* Page heads: a smaller title over a hairline. */
-.ui-page-head { padding-bottom: var(--space-4); border-bottom: 1px solid var(--color-surface-3); margin-bottom: var(--space-5); }
-.ui-page-head h1 { font-size: var(--text-xl); line-height: var(--leading-xl); letter-spacing: -0.01em; }
-
-/* ------------------------------------------------------------------ */
-/* Frame layout: the account block opens the sidebar, the theme toggle */
-/* ends the top bar.                                                    */
-/* ------------------------------------------------------------------ */
-
-/* Who is signed in, at the top of the sidebar. */
-.sidebar-me { margin: 0 0 var(--space-3); padding: 0 0 var(--space-3); border-bottom: 1px solid var(--color-surface-3); }
-.sidebar .sidebar-me .role-chip { margin: 0; padding: 0 var(--space-3); border-bottom: 0; }
-/* The account group: under the page links, drawn like them, after a hairline. */
-.sidebar .account-nav { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--color-surface-3); }
-.sidebar .account-nav .sidebar-label { margin: 0 0 var(--space-1); }
-.sidebar .account-nav .sidebar-account { display: list-item; list-style: none; }
-.sidebar .account-nav ul + ul { margin-top: 2px; }
-
-/* The theme toggle: a square icon button at the end of the top bar. */
-.site-header--app .theme-toggle {
-  flex: none; margin: 0; width: var(--target-min); min-width: var(--target-min); min-height: var(--target-min);
-  border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: var(--color-text-2);
-}
-.site-header--app .theme-toggle { box-shadow: none; }
-.site-header--app .theme-toggle:hover { color: var(--color-text-1); border-color: var(--color-surface-3); background: var(--color-surface-0); }
 
 /* The funding card keeps its white ground in both themes, so its links
    take the card text colour, not the footer link colour of the theme. */
 .fstp-footer .funding-card a, .site-footer .funding-card a { color: var(--funding-card-text); text-decoration: underline; }
-
-/* The role line on one line: a default avatar, then the roles, cut
-   with an ellipsis when long (the whole sentence is the tooltip). */
-.sidebar .sidebar-me .role-chip { position: relative; min-height: var(--space-8); white-space: nowrap; }
-.sidebar .sidebar-me .role-chip::before { width: 1.75rem; height: 1.75rem; background: var(--color-surface-2); border: 1px solid var(--color-surface-3); }
-/* The figure of the default avatar: a head and shoulders cut from a
-   plain fill by a mask, so no image sits behind any text. */
-.sidebar .sidebar-me .role-chip::after {
-  content: ""; position: absolute; left: var(--space-3); top: 50%; width: 1.75rem; height: 1.75rem; transform: translateY(-50%);
-  border-radius: 50%; background: var(--color-text-3);
-  -webkit-mask: radial-gradient(circle at 50% 38%, #000 0 17%, transparent 18%), radial-gradient(ellipse 34% 26% at 50% 92%, #000 0 98%, transparent 100%);
-  mask: radial-gradient(circle at 50% 38%, #000 0 17%, transparent 18%), radial-gradient(ellipse 34% 26% at 50% 92%, #000 0 98%, transparent 100%);
-}
-.role-chip__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* The tenant mark: a rounded square, the letter set tight, the name beside it. */
-.site-header--app .brand { gap: var(--space-3); font-size: var(--text-base); font-weight: 600; letter-spacing: -0.015em; }
-.site-header--app .brand-mark {
-  width: 1.75rem; height: 1.75rem; border-radius: var(--radius-md);
-  font-size: var(--text-sm); font-weight: 700; letter-spacing: -0.02em;
-  box-shadow: var(--shadow-1);
-}
-
-/* One left edge for the page and its footer: the page column starts
-   after the sidebar instead of floating in the middle of the window. */
-@media (min-width: 900px) {
-  .page-body:not(.page-body--public) > main { margin: 0; max-width: calc(var(--main-max) + 2 * var(--space-8)); padding-left: var(--space-8); padding-right: var(--space-8); }
-  body:has(.page-body:not(.page-body--public)) .fstp-footer,
-  body:has(.page-body:not(.page-body--public)) .site-footer { padding-left: calc(var(--sidebar-width) + var(--space-8)); }
-}
 
 /* Loading parts: placeholder lines, with breathing room. */
 .ui-loading { padding: var(--space-2) 0; }
@@ -717,49 +707,9 @@ a.ui-step__body:focus-visible { outline: var(--focus-outline); outline-offset: 0
 dd > .ui-loading { padding: 0; }
 dd > .ui-loading .ui-skeleton__line { width: 8rem; }
 
-/* Phones and narrow windows: the top bar stays one row with the demo
-   notice under it, and the sidebar folds into two short rows, the
-   account links and a row of page links that scrolls sideways on its
-   own, so the page starts near the top of the screen. */
-@media (max-width: 899px) {
-  .site-header--app .topbar { gap: var(--space-1) var(--space-2); padding: var(--space-1) var(--space-3); }
-  .site-header--app .topbar-tools { gap: 0; }
-  .site-header--app .tool-link { padding: 0 var(--space-2); }
-  .site-header--app .demo-notice { flex-basis: 100%; order: 10; margin: 0 0 var(--space-1); }
-  .page-body:not(.page-body--public) > .sidebar { padding: var(--space-2) var(--space-3); }
-  .sidebar-me { margin-bottom: var(--space-2); padding-bottom: var(--space-2); }
-  .sidebar .account-nav { display: flex; margin-top: var(--space-1); padding-top: 0; border-top: 0; overflow-x: auto; scrollbar-width: none; }
-  .sidebar .account-nav .sidebar-label { display: none; }
-  .sidebar .account-nav ul + ul { margin-top: 0; }
-  .sidebar .main-nav ul { flex-direction: row; overflow-x: auto; gap: var(--space-1); scrollbar-width: none; }
-  .sidebar .main-nav li { flex: none; }
-  .sidebar .main-nav li + li { margin-top: 0; }
-  .sidebar .main-nav a { white-space: nowrap; }
-  .sidebar .main-nav a[aria-current="page"]::before { left: var(--space-3); right: var(--space-3); top: auto; bottom: 0; width: auto; height: 3px; }
-  .sidebar .main-nav .nav-placeholder .ui-skeleton__line { width: 4rem; }
-}
-
-/* The theme toggle is always the last item of the top bar, after the
-   demo notice of a test cell too. */
-.site-header--app .demo-notice { order: 1; }
-.site-header--app .theme-toggle { order: 2; }
-@media (max-width: 899px) { .site-header--app .demo-notice { order: 10; } }
-
 /* ------------------------------------------------------------------ */
-/* Buttons and table actions                                           */
+/* Table actions                                                       */
 /* ------------------------------------------------------------------ */
-
-/* A plain button: the card colour, a hairline, the text colour. The
-   brand fill stays for submits and primary actions, so each page has
-   one strong action and the rest stay quiet. */
-button {
-  min-height: var(--space-9); padding: 0 var(--space-4);
-  border: 1px solid var(--color-surface-3); border-radius: var(--radius-md);
-  background: var(--color-surface-1); color: var(--color-text-1); box-shadow: var(--shadow-1);
-  font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--weight-medium);
-}
-button:hover { background: var(--color-surface-2); border-color: var(--color-border-strong); }
-button[type="submit"], .fstp-primary, button.btn--primary { border: 1px solid var(--color-brand); box-shadow: var(--shadow-1); }
 
 /* Actions in a table cell: on their own line under the cell's words,
    compact, and never run into the text before or after them. */
@@ -771,78 +721,49 @@ main td button { min-height: var(--space-8); padding: 0 var(--space-3); }
 .integrity-held { display: block; margin-top: var(--space-1); font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--color-text-2); }
 
 /* ------------------------------------------------------------------ */
-/* Type and surfaces of the app pages: a calmer scale, semibold heads, */
-/* white boxes with hairlines instead of grey fills, links that read   */
-/* as links in sentences and as rows in lists. Tokens only.            */
+/* Type and surfaces of the app pages: one scale from the tokens,      */
+/* semibold heads, white boxes with hairlines instead of grey fills,  */
+/* links that read as links in sentences and as rows in lists.        */
+/* The headings sit in :where(), so a kit part such as a card title   */
+/* keeps its own size and margins.                                     */
 /* ------------------------------------------------------------------ */
 
-.page-body > main { font-size: 0.9375rem; line-height: 1.5rem; }
-.page-body > main :is(h1, h2, h3, h4) { font-weight: 600; letter-spacing: -0.012em; color: var(--color-text-1); }
-.page-body > main h1 { font-size: var(--text-2xl); line-height: var(--leading-2xl); }
-.page-body > main h2 { font-size: var(--text-xl); line-height: var(--leading-xl); margin: var(--space-8) 0 var(--space-3); }
-.page-body > main h3 { font-size: var(--text-base); line-height: var(--leading-base); margin: var(--space-5) 0 var(--space-2); }
-.page-body > main h4 { font-size: var(--text-sm); line-height: var(--leading-sm); }
-.page-body > main :is(p, li, dd) { color: var(--color-text-1); }
+.page-body > main { font-size: var(--text-base); line-height: var(--leading-base); }
+:where(.page-body > main) :is(h1, h2, h3, h4) { font-weight: 600; letter-spacing: -0.012em; color: var(--color-text-1); }
+:where(.page-body > main) h1 { font-size: var(--text-2xl); line-height: var(--leading-2xl); }
+:where(.page-body > main) h2 { font-size: var(--text-xl); line-height: var(--leading-xl); margin: var(--space-8) 0 var(--space-3); }
+:where(.page-body > main) h3 { font-size: var(--text-base); line-height: var(--leading-base); margin: var(--space-6) 0 var(--space-2); }
+:where(.page-body > main) h4 { font-size: var(--text-sm); line-height: var(--leading-sm); }
+:where(.page-body > main) :is(p, li, dd) { color: var(--color-text-1); }
 
 /* Links: underlined inside sentences (never colour alone there), plain
    with an underline on hover where they stand alone in a list, a table
    or a navigation row. */
-.page-body > main a { text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
-.page-body > main :is(li, td, th, nav) > a:only-child,
-.page-body > main :is(li, td, th) > a:first-child:last-child { text-decoration: none; font-weight: var(--weight-medium); }
-.page-body > main :is(li, td, th, nav) > a:only-child:hover { text-decoration: underline; }
+:where(.page-body > main) a { text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+.ui-links__item:hover { text-decoration: underline; }
 
 /* A list that holds only links reads as rows, not as bullets. */
-.page-body > main ul:has(> li > a:only-child):not(:has(> li > :not(a))) { list-style: none; padding-left: 0; }
-.page-body > main ul:has(> li > a:only-child):not(:has(> li > :not(a))) > li { margin-bottom: var(--space-2); }
+:where(.page-body > main) ul:has(> li > a:only-child):not(:has(> li > :not(a))) { list-style: none; padding-left: 0; }
+:where(.page-body > main) ul:has(> li > a:only-child):not(:has(> li > :not(a))) > li { margin-bottom: var(--space-2); }
 
 /* Boxes: the page colour with a hairline, so a box reads as a box and
    not as a grey patch. The one box to start with keeps the brand edge. */
-.page-body > main .card { background: var(--color-surface-0); border: 1px solid var(--color-surface-3); border-radius: var(--radius-md); box-shadow: none; padding: var(--space-5); }
-.page-body > main .card--primary { border-color: var(--color-brand); box-shadow: 0 0 0 1px var(--color-brand); }
-.page-body > main .card :is(h2, h3) { font-size: var(--text-lg); line-height: var(--leading-lg); margin: 0 0 var(--space-2); }
-.page-body > main .card-kicker { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; color: var(--color-text-2); }
+:where(.page-body > main) .card { background: var(--color-surface-0); border: 1px solid var(--color-surface-3); border-radius: var(--radius-md); box-shadow: none; padding: var(--space-5); }
+:where(.page-body > main) .card--primary { border-color: var(--color-brand); box-shadow: 0 0 0 1px var(--color-brand); }
+:where(.page-body > main) .card :is(h2, h3) { font-size: var(--text-lg); line-height: var(--leading-lg); margin: 0 0 var(--space-2); }
+:where(.page-body > main) .card-kicker { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; color: var(--color-text-2); }
 
 /* Callouts: a quiet tinted box with a hairline, no thick bar. */
-.page-body > main .callout { border-left-width: 1px; border-radius: var(--radius-md); }
-
-/* A denser sidebar: rows of 36px (WCAG 2.5.8 asks for 24px), group
-   labels in small capitals, as in a console. */
-.sidebar .main-nav a { min-height: var(--space-9); font-size: var(--text-sm); }
-.sidebar .main-nav li + li { margin-top: 1px; }
-.sidebar .account-nav .sidebar-label { font-size: 0.6875rem; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; color: var(--color-text-2); padding: 0 var(--space-3); }
+:where(.page-body > main) .callout { border-left-width: 1px; border-radius: var(--radius-md); }
 
 /* Long ids and hashes wrap at a phone width instead of widening the page. */
-main :is(code, samp, kbd, .mono) { overflow-wrap: anywhere; }
-
-/* ------------------------------------------------------------------ */
-/* Icons (ADR-014 "Icons"): line icons of 16px in the text colour,     */
-/* before the label of each navigation link and top bar tool.          */
-/* ------------------------------------------------------------------ */
-.ui-icon { flex: none; width: 1rem; height: 1rem; }
-.sidebar .main-nav a { gap: var(--space-3); }
-.sidebar .main-nav a .ui-icon { color: var(--color-text-2); }
-.sidebar .main-nav a:hover .ui-icon, .sidebar .main-nav a[aria-current="page"] .ui-icon { color: var(--color-text-1); }
-.site-header--app .tool-link { gap: var(--space-2); }
-.site-header--app .theme-toggle .ui-icon { width: 1.125rem; height: 1.125rem; }
-
-/* On a phone, Mailbox and Notifications show their icon alone, so the
-   theme toggle stays on the first row. The words stay in the link for
-   assistive technology (font size 0, not hidden), and a dot marks
-   messages to act on. */
-@media (max-width: 899px) {
-  .site-header--app .tool-link { position: relative; justify-content: center; width: var(--target-min); padding: 0; font-size: 0; }
-  .site-header--app .tool-link .ui-icon { width: 1.125rem; height: 1.125rem; }
-  .site-header--app .tool-link[data-open]:not([data-open="0"])::after {
-    content: ""; position: absolute; top: 9px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--color-brand);
-  }
-}
+main :is(code, samp, kbd) { overflow-wrap: anywhere; }
 
 /* Link rows (kit `linkRows`): each row a whole click target, with a quiet
    chevron so a row reads as a way somewhere. The chevron is drawn with
    borders and an empty `content`, so it never joins the link's
    accessible name: the link text alone names the place. */
-.ui-links { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-surface-3); border-radius: var(--radius-md); background: var(--color-surface-0); }
+.ui-links { list-style: none; margin: 0 0 var(--space-4); padding: 0; border: 1px solid var(--color-surface-3); border-radius: var(--radius-md); background: var(--color-surface-0); }
 .ui-links > li { margin: 0; }
 .ui-links > li + li { border-top: 1px solid var(--color-surface-3); }
 .ui-links__item {
@@ -898,5 +819,683 @@ a.ui-links__item:focus-visible { outline: var(--focus-outline); outline-offset: 
 .home-card .journey-links a { font-size: var(--text-sm); color: var(--color-text-2); text-decoration: underline; text-underline-offset: 2px; }
 .home-card .journey-links a:hover { color: var(--color-text-1); }
 .home-card .ui-card__body > :last-child { margin-bottom: 0; }
+/* The links of one programme, under the programme name as a small heading. */
+.home-programme + .home-programme, .ui-links + .home-programme { margin-top: var(--space-4); }
+.home-programme__name { margin: 0 0 var(--space-1); font-size: var(--text-sm); font-weight: var(--weight-bold); color: var(--color-text-2); }
 /* Before activation the home has no aside: the cards keep a readable width. */
 .home-layout:not(:has(> .home-aside)) { grid-template-columns: minmax(0, 48rem); }
+
+/* ------------------------------------------------------------------ */
+/* Lists inside cards and on the work pages: rows divided by hairlines */
+/* instead of a box inside a box.                                      */
+/* ------------------------------------------------------------------ */
+
+/* Link rows in a card run from edge to edge, under one hairline. */
+.ui-card__body > .ui-links { margin: 0 calc(-1 * var(--space-5)); border: 0; border-top: 1px solid var(--color-surface-3); border-radius: 0; background: transparent; }
+.ui-card__body > .ui-links:last-child { margin-bottom: calc(-1 * var(--space-5)); }
+.ui-card__body > .ui-links .ui-links__item { padding-left: var(--space-5); padding-right: var(--space-5); border-radius: 0; }
+.ui-card__body > .ui-links:last-child > li:last-child > .ui-links__item { border-radius: 0 0 var(--radius-md) var(--radius-md); }
+
+/* The facts beside a state badge read as words, not as code. */
+.ui-meta :is(.state-name, .pid) { margin: 0; font-family: inherit; font-variant-numeric: tabular-nums; }
+.ui-meta .state-name { color: var(--color-text-2); }
+/* I-96: a formal state name such as STAGE2 stays in the text, for
+   assistive technology and the specs, and as data-state on its parent.
+   It is out of sight, in flow beside its label, until the Voyage line is
+   on: then each label carries its formal name visibly. */
+.state-name:not(.fstp-visually-hidden) {
+  display: inline-block; width: 1px; height: 1px; padding: 0; margin: 0 !important;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; vertical-align: middle;
+}
+body:has(.voyage-label) .state-name {
+  position: static !important; display: inline; width: auto; height: auto; margin: 0 !important;
+  overflow: visible; clip: auto; clip-path: none; white-space: normal;
+}
+
+#mailbox-empty, #mailbox-notices > h2 + p {
+  padding: var(--space-4); border-radius: var(--radius-md); background: var(--color-surface-1);
+  color: var(--color-text-2); font-size: var(--text-sm); line-height: var(--leading-sm);
+}
+
+/* Signed-in workspace. Main and heading receive focus after navigation. */
+.page-body > main[tabindex="-1"]:focus,
+.page-body > main h1[tabindex="-1"]:focus { outline: none; }
+.page-body > main h1 {
+  font-size: var(--text-2xl); line-height: var(--leading-2xl);
+  font-weight: var(--weight-medium); letter-spacing: normal;
+}
+.site-header--app .brand-mark { border-radius: 9px 2px; }
+.site-header--app .demo-notice {
+  min-height: var(--space-8); flex: none; order: 1; margin: 0;
+  border: 0; background: transparent; color: var(--color-text-2);
+  font-size: var(--text-xs); font-weight: var(--weight-medium);
+}
+.site-header--app .demo-notice::before {
+  content: ""; width: 0.45rem; height: 0.45rem; border-radius: 50%;
+  background: var(--color-state-warning-text);
+}
+.shell-menu { display: none; }
+.sidebar .main-nav a { min-height: var(--target-min); }
+.sidebar .main-nav a[aria-current="location"] { color: var(--color-nav-active-text); background: var(--color-nav-active-bg); font-weight: 600; }
+@media (min-width: 900px) {
+  .page-body:not(.page-body--public) > main {
+    width: 100%; max-width: 47rem; margin-inline: auto;
+    padding: var(--space-10) var(--space-6) var(--space-16);
+  }
+  .sidebar #workspace-links { flex: 1; display: flex; flex-direction: column; }
+  #workspace-links .account-nav { margin-top: auto; padding-top: var(--space-4); }
+  .sidebar-me { margin-bottom: var(--space-6); }
+}
+@media (max-width: 899px) {
+  .page-body:not(.page-body--public) > .sidebar:has(.shell-menu) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-block: 0;
+  }
+  .sidebar:has(.shell-menu) .sidebar-me { margin: 0; }
+  .shell-menu {
+    display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--target-min);
+    padding: 0 var(--space-2); border: 0; background: transparent;
+    color: var(--color-text-1); font-size: var(--text-sm); font-weight: 600;
+  }
+  .shell-menu::after {
+    content: ""; width: 0.45rem; height: 0.45rem; border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin: -0.2rem var(--space-1) 0;
+  }
+  .shell-menu[aria-expanded="true"]::after { transform: rotate(225deg); margin-top: var(--space-1); }
+  .shell-menu[aria-expanded="false"] + #workspace-links { display: none; }
+  #workspace-links { grid-column: 1 / -1; padding-bottom: var(--space-2); }
+  #workspace-links .main-nav ul { flex-wrap: wrap; }
+  #workspace-links .account-nav { border-top: 1px solid var(--color-surface-3); }
+  .site-header--app .topbar { min-height: var(--target-min); }
+}
+
+/* The same reading column carries account settings, tasks and setup forms. */
+.setup-heading, .page-body .ui-page-head { margin: 0 0 var(--space-6); padding: 0; border: 0; }
+.setup-heading p, .home-intro p, #approval-error + p {
+  margin: var(--space-1) 0 0; color: var(--color-text-2); line-height: var(--leading-base);
+}
+.home-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
+.portal-card, #home-setup-admin, #me-profile, #me-security,
+.page-body main > section:has(> #sessions-heading, > #devices-heading, > #display-name-heading) {
+  background: var(--color-surface-1); border: 1px solid var(--color-surface-3);
+  border-radius: var(--radius-lg); padding: clamp(1rem, 3vw, 1.5rem);
+}
+.page-body main h2 { font-size: var(--text-lg); line-height: var(--leading-lg); letter-spacing: normal; font-weight: var(--weight-medium); }
+.portal-card h2 { margin: 0 0 var(--space-3); }
+#onboarding-progress { margin: 0 0 var(--space-5); }
+#onboarding-progress progress { height: var(--space-1); }
+#onboarding-steps ol { list-style: none; margin: 0; padding: 0; }
+#onboarding-steps li { margin: 0; border-top: 1px solid var(--color-surface-3); }
+#onboarding-steps li a { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3);
+  color: var(--color-text-1); min-height: var(--target-min); padding-block: var(--space-2); text-decoration: none; }
+#onboarding-steps li a:hover > span:first-child { text-decoration: underline; }
+#onboarding-steps .ui-badge { border-radius: 999px; }
+.approval-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-4); }
+.approval-filters button { padding: var(--space-1) var(--space-3); border-radius: 999px; background: var(--color-surface-0); color: var(--color-text-2); }
+.approval-filters button[aria-pressed="true"] { background: var(--color-nav-active-bg); color: var(--color-nav-active-text); border-color: var(--color-border-strong); }
+#activation > p, #home-setup-admin p { color: var(--color-text-2); max-width: 65ch; }
+#home-setup-admin h2 { margin: 0 0 var(--space-2); }
+#home-setup-admin .ui-button { min-height: var(--target-min); }
+#checklist { list-style: none; padding: 0; margin: 0; }
+#checklist li { display: flex; align-items: baseline; gap: var(--space-3); padding: var(--space-3) 0; margin: 0; border-bottom: 1px solid var(--color-surface-3); }
+#checklist small { display: block; color: var(--color-text-3); }
+#activation-box { margin-top: var(--space-8); border-top: 1px solid var(--color-surface-3); padding-top: var(--space-5); }
+@media (max-width: 899px) {
+  .setup-heading { margin-bottom: var(--space-4); }
+  .setup-index nav { margin-top: var(--space-3); }
+}
+
+/* The administration home and account overview use the workspace width. */
+#home-setup-admin { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-4); margin: 0; }
+#home-setup-admin p { margin: 0; }
+.home-layout:not(:has(> .home-aside)) { grid-template-columns: minmax(0, 1fr); }
+#me-profile dd ul { list-style: none; margin: 0; padding: 0; }
+#me-profile .facts dt { font-size: var(--text-sm); color: var(--color-text-2); }
+
+@media (max-width: 899px) {
+  .sidebar .main-nav a, .site-header--app .tool-link, .ui-button, button.ui-button,
+  .page-body > main :is(button, input:not([type="checkbox"], [type="radio"]), select) {
+    min-height: var(--target-min);
+  }
+  .site-header--app .tool-link, button.fstp-info, .site-header--app .demo-notice {
+    min-width: var(--target-min); min-height: var(--target-min);
+  }
+  .site-footer a, .fstp-footer li > a { display: inline-flex; align-items: center; min-height: var(--target-min); }
+}
+
+
+.agreement-list > div { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); padding-block: var(--space-3); }
+.agreement-list > div + div { border-top: 1px solid var(--color-surface-3); }
+.agreement-list dt, .agreement-list dd { margin: 0; }
+.agreement-list dd { color: var(--color-text-2); font-size: var(--text-sm); }
+.page-body main .setup-fact { margin: 0; }
+#onboarding-back { color: var(--color-text-2); background: transparent; border-color: transparent; text-decoration: underline; }
+.page-body main > section:has(> #sessions-heading, > #devices-heading, > #display-name-heading), #me-security { margin-top: var(--space-4); }
+.page-body main > section > h2:first-child { margin-top: 0; }
+
+.header-popover { position: relative; font-size: var(--text-sm); }
+.header-popover > summary { cursor: pointer; display: flex; align-items: center; gap: var(--space-2); min-height: var(--target-min); }
+.header-popover > summary::after { content: ""; border: solid currentColor; border-width: 0 1px 1px 0; width: .4rem; height: .4rem; transform: rotate(45deg); }
+.header-panel { position: absolute; z-index: 8; inset-inline-end: 0; top: 100%; width: 13rem; padding: var(--space-1) 0; border: 1px solid var(--color-surface-3); border-radius: var(--radius-lg); background: var(--color-surface-1); color: var(--color-text-1); box-shadow: var(--shadow-1); }
+.header-panel .sidebar-label, .header-panel p:empty { display: none; }
+.header-panel ul { margin: 0; padding: 0; list-style: none; }
+.header-panel p { margin: 0; }
+/* Every row of the account menu is drawn the same: link or button, one
+   icon slot, one height and padding, and the shared row hover below. */
+.header-panel .main-nav a, .header-panel .header-signout button {
+  display: flex; align-items: center; justify-content: flex-start; gap: var(--space-3); width: 100%; box-sizing: border-box;
+  min-height: var(--target-min); margin: 0; padding: 0 var(--space-4);
+  border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  font: inherit; font-weight: var(--weight-medium); text-align: start; text-decoration: none; color: var(--color-text-1);
+}
+.header-panel .ui-icon { color: var(--color-text-2); }
+.header-panel :is(a, button):hover .ui-icon { color: var(--color-text-1); }
+.header-signout { margin: var(--space-1) 0 0; padding: var(--space-1) 0 0; list-style: none; border-top: 1px solid var(--color-surface-3); }
+@media(max-width: 899px) {
+  .site-header--app .topbar { flex-wrap: wrap; }
+  .site-header--app .brand { margin: 0; }
+  .header-popover > summary { min-width: var(--target-min); }
+}
+
+.portal-intro { margin: var(--space-1) 0 var(--space-6); color: var(--color-text-2); }
+#onboarding-steps ol:has([data-stage]) { margin: 0; }
+#onboarding-steps .ui-card__footer { margin-top: var(--space-3); padding-inline: 0; justify-content: flex-end; }
+#onboarding-body > a { display: inline-flex; align-items: center; margin-inline-end: var(--space-3); min-height: var(--target-min); }
+#onboarding-body .ui-card__footer { justify-content: space-between; align-items: center; background: transparent; padding-inline: 0; }
+#onboarding-body .ui-card__footer a { flex: none; }
+.domain-records { max-width: 100%; overflow-x: auto; }
+.header-panel .sidebar-account { display: list-item; }
+
+@media (max-width: 899px) {
+  .page-body:not(.page-body--public) > main { min-width: 0; max-width: 100%; }
+  #signatories ul { padding-inline-start: var(--space-4); }
+  #signatories li { overflow-wrap: anywhere; }
+}
+
+#onboarding-steps .ui-badge::before { display: inline-block; margin-inline-end: var(--space-1); }
+#onboarding-steps [data-status="done"] .ui-badge::before { content: "✓"; }
+#onboarding-steps [data-status="current"] .ui-badge::before { content: "●"; }
+#onboarding-steps [data-status="later"] .ui-badge::before { content: "○"; }
+@media (max-width: 600px) {
+  .domain-records table, .domain-records tbody, .domain-records tr, .domain-records :is(th, td) { display: block; min-width: 0; width: auto; }
+  .domain-records thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .domain-records tr { padding-block: var(--space-3); border-top: 1px solid var(--color-surface-3); }
+  .domain-records :is(th, td) { border: 0; padding: var(--space-1) 0; background: transparent; }
+  .domain-records th p { font-weight: var(--weight-regular); margin: 0; }
+}
+
+/* One onboarding question per screen: the question is the heading, then
+   one help line, one input, one Continue and a quiet Back link. */
+.question-page { max-width: 36rem; }
+.question-page :is(#onboarding-progress, #setup-progress-bar) { margin: 0 0 var(--space-6); }
+.question-page :is(#onboarding-progress, #setup-progress-bar) progress { height: 3px; }
+.question-page h1 { margin: 0; overflow-wrap: break-word; }
+.question-help { margin: var(--space-2) 0 var(--space-6); color: var(--color-text-2); max-width: 60ch; }
+.question-form { display: grid; gap: var(--space-4); margin: 0; }
+.question-form > input, .question-form > textarea { width: 100%; max-width: none; box-sizing: border-box; min-height: var(--target-min); font-size: var(--text-base); }
+.question-form > textarea { min-height: 7rem; resize: vertical; }
+.question-form .question-choices { margin: 0; border: 0; padding: 0; display: grid; gap: var(--space-2); }
+.question-form .fstp-check { min-height: var(--target-min); padding-inline: 0; border: 0; background: transparent; }
+.question-form .fstp-check small { display: block; color: var(--color-text-2); font-size: var(--text-sm); }
+.question-form input[type="checkbox"], .question-form input[type="radio"] { accent-color: var(--color-brand); }
+.question-form .fstp-alert:empty, .question-outcome:empty, .question-note:empty { display: none; }
+.question-form .fstp-alert, .question-outcome { margin: 0; color: var(--color-state-error-text); font-size: var(--text-sm); }
+.question-status { margin: 0; font-weight: var(--weight-medium); }
+.question-status:empty { display: none; }
+.question-note { margin: 0; color: var(--color-text-2); font-size: var(--text-sm); }
+.question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); margin-top: var(--space-2); }
+.question-actions .ui-button { min-height: var(--target-min); min-width: 8rem; }
+.question-back, .question-link {
+  min-height: var(--target-min); display: inline-flex; align-items: center; padding: 0; border: 0; background: none;
+  color: var(--color-text-2); font: inherit; font-size: var(--text-sm); text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+  box-shadow: none; border-radius: 0;
+}
+.question-link { justify-self: start; }
+.question-back:hover, .question-link:hover { color: var(--color-text-1); }
+.question-facts { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--color-surface-3); }
+.question-facts li { padding: var(--space-3) 0; border-bottom: 1px solid var(--color-surface-3); line-height: var(--leading-base); }
+.read-failed { display: grid; gap: var(--space-3); justify-items: start; }
+.read-failed__text { margin: 0; color: var(--color-text-2); }
+
+/* DNS records, one per row. Names break only after a dot, else scroll. */
+.dns-records { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--color-surface-3); }
+.dns-record { display: grid; gap: var(--space-2); padding: var(--space-4) 0; border-bottom: 1px solid var(--color-surface-3); }
+.dns-record__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.dns-record__purpose { margin: 0; color: var(--color-text-2); font-size: var(--text-sm); }
+.dns-field { display: grid; gap: var(--space-1); }
+.dns-field__label { font-size: var(--text-xs); color: var(--color-text-3); font-weight: var(--weight-medium); }
+.dns-field__value {
+  display: flex; align-items: center; gap: var(--space-2); min-width: 0;
+  background: var(--color-surface-2); border: 1px solid var(--color-surface-3); border-radius: var(--radius-md); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+}
+.dns-text {
+  flex: 1; min-width: 0; overflow-x: auto; font-family: var(--font-mono); font-size: var(--text-sm);
+  overflow-wrap: normal; word-break: normal; white-space: normal; background: none; padding: var(--space-1) 0;
+}
+.dns-field__value .ui-button { flex: none; min-height: var(--target-min); }
+
+/* Review and activate: a checklist, the saved details and one action. */
+.review-page { max-width: 46rem; }
+#review-needs ul { list-style: none; padding: 0; margin: 0; }
+#review-needs li { padding: var(--space-3) 0; border-top: 1px solid var(--color-surface-3); }
+#review-needs li > :not(:first-child) { margin: var(--space-2) 0 0; }
+.review-need { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.review-reference > summary { cursor: pointer; color: var(--color-text-2); }
+.review-reference ul { list-style: none; padding: 0; margin: var(--space-2) 0; }
+.review-reference li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-1) 0; }
+.review-reference code { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.review-change { margin-left: var(--space-2); text-decoration: underline; color: var(--color-brand-text); }
+.review-saved { margin: 0; }
+/* Label, value, and the Change link right-aligned in its own column, so values line up. */
+.review-saved > div { display: grid; grid-template-columns: minmax(8rem, 14rem) 1fr auto; gap: var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--color-surface-3); align-items: baseline; }
+.review-saved .review-saved-change { justify-self: end; }
+.review-saved .review-change { margin-left: 0; }
+.review-saved dt { color: var(--color-text-2); }
+.review-saved dd { margin: 0; overflow-wrap: anywhere; }
+.review-action { margin: var(--space-5) 0; }
+.review-action h2 { margin-top: 0; }
+.review-action > button { margin: 0 var(--space-2) var(--space-2) 0; }
+@media (max-width: 40rem) {
+  .review-saved > div { grid-template-columns: 1fr auto; gap: var(--space-1) var(--space-3); }
+  .review-saved dt { grid-column: 1 / -1; }
+}
+.review-reference > summary { display: list-item; list-style: disclosure-closed inside; font-weight: var(--weight-regular); color: var(--color-text-1); }
+.review-reference[open] > summary { list-style-type: disclosure-open; }
+
+/* Rows of links (sidebar, account menu, stepper): hover and the current
+   row fill the whole row, square, with the row's own padding. One rule,
+   so every list reads the same. */
+:is(.sidebar .main-nav a, .header-panel .main-nav a, .header-panel .header-signout button, .ui-step__body) { border-radius: 0; }
+:is(.sidebar .main-nav a, .header-panel .main-nav a, .header-panel .header-signout button, a.ui-step__body):hover { background: var(--color-surface-2); color: var(--color-text-1); text-decoration: none; }
+:is(.sidebar .main-nav a, .header-panel .main-nav a, .header-panel .header-signout button, a.ui-step__body):focus-visible { outline: var(--focus-outline); outline-offset: -2px; }
+@media (min-width: 900px) {
+  .page-body:not(.page-body--public) > .sidebar { padding-inline: 0; }
+  .sidebar .role-chip, .sidebar .main-nav a, .sidebar .account-nav .sidebar-label, .sidebar .main-nav .nav-placeholder { padding-inline: var(--space-4); }
+  .sidebar .main-nav a[aria-current="page"]::before { left: 0; top: 0; bottom: 0; width: 3px; border-radius: 0; }
+  .ui-step__body { padding-inline: var(--space-3); }
+}
+
+/* Below a wide window, Mailbox and Notifications show their icon alone
+   so the top bar does not crowd; the words stay in the link for
+   assistive technology (font size 0, not hidden), and a dot marks
+   messages to act on. */
+@media (max-width: 1279px) {
+  .site-header--app .tool-link { position: relative; justify-content: center; width: var(--target-min); padding: 0; font-size: 0; }
+  .site-header--app .tool-link .ui-icon { width: 1.125rem; height: 1.125rem; }
+  .site-header--app .tool-link[data-open]:not([data-open="0"])::after {
+    content: ""; position: absolute; top: 9px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--color-brand);
+  }
+}
+
+/* Starting a programme: a choice of cards, one primary under them. */
+.start-cards { display: grid; gap: var(--space-3); margin: 0 0 var(--space-5); }
+.start-card {
+  display: flex; align-items: flex-start; gap: var(--space-3); margin: 0; padding: var(--space-4);
+  border: 1px solid var(--color-surface-3); border-radius: var(--radius-md); background: var(--color-surface-0); cursor: pointer;
+}
+.start-card:hover { border-color: var(--color-border-strong); }
+.start-card:has(input:checked) { border-color: var(--color-brand); box-shadow: inset 0 0 0 1px var(--color-brand); }
+.start-card:has(input:focus-visible) { outline: var(--focus-outline); outline-offset: 2px; }
+.start-card input { margin: var(--space-1) 0 0; flex: none; }
+.start-card__text { display: grid; gap: var(--space-1); }
+.start-card__text strong { font-weight: var(--weight-medium); }
+.start-card__text small { color: var(--color-text-2); font-size: var(--text-sm); }
+.start-detail { margin: 0 0 var(--space-5); }
+.question-aside { margin-top: var(--space-10); }
+.question-aside h2 { font-size: var(--text-base); margin: 0 0 var(--space-2); }
+.start-card, .start-card__text small { font-weight: var(--weight-regular); }
+/* The answers of a question flow, each with its Change at the row end. */
+#setup-answers dd { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+#setup-answers + .question-note, .question-page .question-note + .question-note { margin-top: var(--space-3); }
+#setup-answers { margin-bottom: var(--space-2); }
+
+/* The programme editor: the overview step list with status pills, and
+   the screens of a step. */
+a.fstp-primary { display: inline-flex; align-items: center; min-height: var(--space-9); padding: 0 var(--space-4); border: 1px solid var(--color-brand); border-radius: var(--radius-md); font-size: var(--text-sm); font-weight: var(--weight-medium); text-decoration: none; }
+a.fstp-primary:hover { color: var(--color-on-brand); }
+.studio-resume { margin: var(--space-4) 0 var(--space-6); }
+.studio-locked { margin: var(--space-3) 0 0; }
+.studio-back { display: inline-block; margin-bottom: var(--space-3); color: var(--color-text-2); font-size: var(--text-sm); }
+.studio-back:hover { color: var(--color-text-1); }
+.step-part h3 { font-size: var(--text-lg); margin: 0 0 var(--space-4); }
+.step-template { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-5); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--color-surface-2); }
+.step-template .fstp-note { margin: 0; flex: 1 1 20rem; }
+/* The base button and link styles set a display, which would show a
+   hidden screen, button or link of the editor again. */
+.step-part[hidden], #creator-fields button[hidden], .question-actions [hidden] { display: none; }
+/* The checks of a step show once a save or the report gave some. */
+h2:has(+ #creator-step-checks:empty) { display: none; }
+.start-cards[hidden], .start-detail[hidden] { display: none; }
+/* A step page: back link, "Step n of 11" with its bar, one heading and
+   one short line, as the onboarding questions. */
+.step-page #creator-step-progress { margin: 0 0 var(--space-6); }
+.step-page #creator-step-progress progress { height: 3px; }
+.step-page h1 { margin: 0; }
+/* The screens of a step: "Part n of m", then "All parts" as a small
+   disclosure of full-width rows. */
+.step-parts-line { margin: 0 0 var(--space-5); }
+.studio-step__n { flex: none; width: 1.5rem; color: var(--color-text-2); font-variant-numeric: tabular-nums; }
+.studio-step__name { flex: 1; }
+.step-parts-all > summary { width: fit-content; cursor: pointer; font-size: var(--text-sm); color: var(--color-text-2); }
+.step-parts-all > summary:hover { color: var(--color-text-1); }
+.step-parts { list-style: none; margin: var(--space-2) 0 0; padding: 0; border-top: 1px solid var(--color-surface-3); }
+.step-parts > li { border-bottom: 1px solid var(--color-surface-3); }
+.step-parts__row { display: flex; justify-content: flex-start; align-items: center; gap: var(--space-3); width: 100%; min-height: var(--target-min); padding: 0 var(--space-3); border: 0; border-radius: 0; box-shadow: none; background: transparent; color: var(--color-text-1); font-weight: var(--weight-regular); text-align: left; }
+.step-parts__row:hover { background: var(--color-surface-2); }
+.step-parts__row:focus-visible { outline: var(--focus-outline); outline-offset: -2px; }
+.step-parts__row[aria-current="step"] { background: var(--color-surface-2); font-weight: var(--weight-medium); box-shadow: inset 3px 0 0 var(--color-brand); }
+/* The checks of a step, inline above the primary, only when there are some. */
+#creator-step-checks { list-style: none; margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--color-surface-2); display: grid; gap: var(--space-1); font-size: var(--text-sm); }
+#creator-step-checks:empty { display: none; }
+/* A programme by name, with its status as a pill. */
+.programme-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: var(--space-2) 0 var(--space-4); }
+.programme-line__name { font-weight: var(--weight-medium); }
+/* The rest of the overview: one row per place, its name on the left. */
+.studio-rows { margin-top: var(--space-8); border-top: 1px solid var(--color-surface-3); }
+.studio-rows > section { display: grid; grid-template-columns: minmax(9rem, 13rem) 1fr; gap: var(--space-1) var(--space-4); padding: var(--space-3) 0; border-bottom: 1px solid var(--color-surface-3); }
+.studio-rows > section > h2 { grid-column: 1; grid-row: 1 / span 4; margin: 0; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--color-text-2); }
+.studio-rows > section > :not(h2) { grid-column: 2; margin: 0; }
+.studio-rows .fstp-list { list-style: none; padding: 0; display: grid; gap: var(--space-1); }
+@media (max-width: 40rem) { .studio-rows > section { grid-template-columns: 1fr; } .studio-rows > section > h2, .studio-rows > section > :not(h2) { grid-column: 1; grid-row: auto; } }
+/* On a step page the step's save is the one primary; sending an
+   invitation is a secondary action of its own small form. */
+.step-page #invite-submit { background: var(--color-surface-1); border-color: var(--color-surface-3); color: var(--color-text-1); }
+.step-page #invite-submit:hover { background: var(--color-surface-2); border-color: var(--color-border-strong); }
+
+/* Programme editor polish. A group box only at the top level: a group
+   or list inside it gets a small heading and spacing, never a second box. */
+/* A number with its unit after it, such as "28 days". */
+.fstp-with-unit { display: flex; align-items: center; gap: var(--space-2); }
+.fstp-with-unit > input { max-width: 10rem; }
+.fstp-unit { color: var(--color-text-2); }
+/* "All parts" is a toggle, with the chevron of the other disclosures. */
+.step-parts-all > summary { display: inline-flex; gap: var(--space-2); font-weight: var(--weight-regular); color: var(--color-text-1); }
+.step-parts-all > summary::after { content: ""; border: solid currentColor; border-width: 0 1px 1px 0; width: .4rem; height: .4rem; transform: rotate(45deg); margin-top: -.2rem; }
+.step-parts-all[open] > summary::after { transform: rotate(-135deg); margin-top: .2rem; }
+/* A fixed value reads like a field: its label above, the value below. */
+[data-fact] .review-saved { margin: 0; }
+[data-fact] .review-saved > div { display: block; }
+[data-fact] .review-saved > div + div { margin-top: var(--space-3); }
+[data-fact] .review-saved dt { font-weight: var(--weight-bold); color: var(--color-text-1); margin-bottom: var(--space-1); }
+[data-fact] .review-saved dd { margin: 0; }
+/* "Other" of a select with usual values: its text field below the select. */
+.fstp-other { margin-top: var(--space-3); }
+.fstp-other[hidden] { display: none; }
+/* A value the platform fixes: its label, then the sentence it carries out. */
+.fstp-fixed-label { font-weight: var(--weight-bold); display: block; }
+.fstp-fixed { margin: var(--space-1) 0 0; }
+/* "After [n] days": the number sits on the radio's own line. */
+.fstp-delay-after { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: var(--target-min); }
+.fstp-delay-days { display: flex; align-items: center; gap: var(--space-2); margin-left: var(--space-2); }
+.fstp-delay-days[hidden] { display: none; }
+.fstp-delay-days > input { max-width: 6rem; }
+.fstp-delay-after > label { font-weight: var(--weight-regular); }
+
+/* Every row of a header menu is a block that fills the menu width, so the
+   hover and current-page background runs edge to edge, with the same
+   inset on both sides as a card. */
+.header-panel ul, .header-panel li { display: block; width: 100%; margin: 0; padding: 0; }
+.header-panel .main-nav a, .header-panel .header-signout button { padding-inline: var(--space-5); }
+
+/* Text in a header popover gets the card padding and wraps at a
+   comfortable width. */
+.header-panel { width: max-content; min-width: 13rem; max-width: min(22rem, calc(100vw - 2 * var(--space-4))); }
+.header-panel > p:not(:empty), .header-panel > a { display: block; padding: var(--space-3) var(--space-5) 0; line-height: var(--leading-sm); }
+.header-panel > a { padding-bottom: var(--space-4); }
+.header-panel > p:not(:empty):first-child { padding-top: var(--space-4); }
+/* On a narrow screen a popover hangs from the header bar, inset from both
+   edges, so it never runs past the screen. */
+@media (max-width: 599px) {
+  .site-header--app .topbar { position: relative; }
+  .site-header--app .header-popover { position: static; }
+  .site-header--app .header-panel { inset-inline: var(--space-4); width: auto; max-width: none; }
+}
+
+/* An empty list (kit `emptyState`): a bordered card with its content
+   centred, an optional icon, a short heading, one muted sentence and up
+   to two actions. Inside a list item or a table cell it fills the place
+   of the rows. */
+.ui-empty {
+  display: flex; flex-direction: column; align-items: center; gap: var(--space-2);
+  margin: 0 0 var(--space-5); padding: var(--space-6) var(--space-5);
+  border: 1px solid var(--color-surface-3); border-radius: var(--radius-md); background: var(--color-surface-0);
+  text-align: center;
+}
+.ui-empty > .ui-icon { width: 1.5rem; height: 1.5rem; margin-bottom: var(--space-1); color: var(--color-text-2); }
+.ui-empty__title { margin: 0; font-weight: var(--weight-medium); color: var(--color-text-1); }
+.ui-empty__text { margin: 0; max-width: 34rem; color: var(--color-text-2); font-size: var(--text-sm); }
+.ui-empty__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-3); margin-top: var(--space-3); }
+li.ui-empty-item { list-style: none; margin: 0; padding: 0; border: 0; background: none; }
+li.ui-empty-item:hover { background: none; }
+li.ui-empty-item > .ui-empty, .ui-empty-row > td > .ui-empty { margin: 0; }
+.ui-empty-row > td { padding: 0; border: 0; }
+.ui-empty-row > td > .ui-empty { border: 0; border-radius: 0; }
+/* Inside a container that already has a border, the empty state keeps
+   its centring and spacing but draws no second border. */
+:is(.ui-card, .card, .portal-card) .ui-empty { border: 0; margin: 0; padding-block: var(--space-4); background: transparent; }
+
+/* The grants page: one proposal number field with its button beside it. */
+#grant-open { margin-top: var(--space-6); }
+#grant-open > h2 { font-size: var(--text-base); margin: 0 0 var(--space-2); }
+.grant-open-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
+.grant-open-form > :first-child { flex: 0 1 16rem; margin: 0; }
+.grant-open-form > button { margin: 0; }
+
+/* Header menus and popovers: a small inner padding, and each row a
+   rounded pill that fills the inner width, so the hover and current-page
+   background sit inset evenly inside the menu's rounded border. The
+   divider before Sign out spans the inner width. */
+.header-panel { padding: var(--space-1); }
+.header-panel .main-nav a, .header-panel .header-signout button, .header-panel > a { border-radius: var(--radius-sm); padding-inline: var(--space-3); }
+.header-panel .main-nav a:hover, .header-panel .header-signout button:hover, .header-panel > a:hover { background: var(--color-surface-2); color: var(--color-text-1); text-decoration: none; }
+.header-panel .main-nav a[aria-current="page"] { background: var(--color-nav-active-bg); color: var(--color-nav-active-text); }
+.header-panel .header-signout { margin: var(--space-1) 0 0; padding: var(--space-1) 0 0; }
+.header-panel > p:not(:empty) { padding: var(--space-3) var(--space-3) var(--space-2); }
+.header-panel > a { display: flex; align-items: center; min-height: var(--target-min); padding-block: 0; color: var(--color-text-1); font-weight: 600; text-decoration: none; }
+.header-panel > a:focus-visible { outline: var(--focus-outline); outline-offset: -2px; }
+
+/* Onboarding summary rows: every row the same shape. The whole width is
+   the link, the status pill sits on the right, then a quiet chevron. An
+   active organisation shows the steps as quiet rows with no link. */
+#onboarding-steps :is(.onboarding-row, .onboarding-quiet) { display: flex; align-items: center; gap: var(--space-3); min-height: var(--target-min); padding-block: var(--space-2); color: var(--color-text-1); text-decoration: none; }
+#onboarding-steps :is(.onboarding-row, .onboarding-quiet) > span:first-child { flex: 1 1 auto; }
+#onboarding-steps a.onboarding-row::after {
+  content: ""; flex: none; width: 0.45em; height: 0.45em; margin-inline: var(--space-1) 0.2em;
+  border-top: 1.5px solid var(--color-text-3); border-right: 1.5px solid var(--color-text-3); transform: rotate(45deg);
+}
+#onboarding-steps a.onboarding-row:hover::after { border-color: var(--color-text-1); }
+#onboarding-steps .onboarding-quiet { color: var(--color-text-2); }
+#onboarding-steps.onboarding-done #activation-state { color: var(--color-text-2); margin: 0 0 var(--space-4); }
+
+/* Review page: the signatory holders as a plain line, with a Change button
+   that shows the tools to grant or end a role. */
+.review-holders { margin: var(--space-2) 0 0; }
+.review-toggle { margin-left: var(--space-2); text-decoration: underline; color: var(--color-brand-text); display: inline; min-height: 0; background: none; border: 0; border-radius: 0; box-shadow: none; padding: 0; font: inherit; font-size: inherit; font-weight: inherit; cursor: pointer; }
+.review-toggle:hover { background: none; }
+.review-signatories { margin-block: var(--space-5); }
+.review-toggle:focus-visible { outline: var(--focus-outline); outline-offset: 2px; }
+.review-done > p { color: var(--color-text-2); }
+.review-settings { margin: var(--space-5) 0 0; color: var(--color-text-2); font-size: var(--text-sm); }
+
+/* Every disclosure in the app shares one shape, so an expandable row reads
+   as interactive at a glance: a pointer, a hover fill on the whole row, a
+   focus ring, and a chevron on the right that turns when open. The header
+   menus keep their own popover style. A native details element already
+   tells assistive technology whether it is open. */
+details:not(.header-popover) > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  min-height: var(--target-min); padding: var(--space-1) var(--space-2); margin-inline: calc(-1 * var(--space-2));
+  border-radius: var(--radius-sm); list-style: none; cursor: pointer; color: var(--color-text-1);
+}
+details:not(.header-popover) > summary::-webkit-details-marker { display: none; }
+details:not(.header-popover) > summary::after {
+  content: ""; flex: none; width: 0.45em; height: 0.45em; margin: -0.2em 0.3em 0 0;
+  border-right: 1.5px solid var(--color-text-2); border-bottom: 1.5px solid var(--color-text-2);
+  transform: rotate(45deg); transition: transform 120ms ease;
+}
+details:not(.header-popover)[open] > summary { margin-bottom: var(--space-2); }
+details:not(.header-popover)[open] > summary::after { transform: rotate(-135deg); margin-top: 0.3em; }
+details:not(.header-popover) > summary:hover { background: var(--color-surface-2); }
+details:not(.header-popover) > summary:hover::after { border-color: var(--color-text-1); }
+details:not(.header-popover) > summary:focus-visible { outline: var(--focus-outline); outline-offset: 0; }
+@media (prefers-reduced-motion: reduce) { details:not(.header-popover) > summary::after { transition: none; } }
+
+/* ------------------------------------------------------------------ */
+/* One control height                                                  */
+/* ------------------------------------------------------------------ */
+
+/* Text inputs, selects and default buttons share one height, so a field
+   and the button beside it line up. Small buttons sit in table rows. */
+:root { --control-height: var(--target-min); }
+input[type="text"], input[type="email"], input[type="search"], input[type="number"],
+input[type="date"], input[type="url"], input[type="time"], input:not([type]), select { min-height: var(--control-height); box-sizing: border-box; }
+.ui-button, button.ui-button { min-height: var(--control-height); box-sizing: border-box; }
+.ui-button--small, button.ui-button--small, main td button.ui-button--small { min-height: var(--space-8); padding: 0 var(--space-3); }
+
+/* A field with one button beside its control: the label above, then
+   the control and the button on one row, the same height. */
+.ui-inline-field__row { display: flex; align-items: stretch; gap: var(--space-2); max-width: 40rem; }
+.ui-inline-field__row > :is(input, select) { flex: 1 1 auto; min-width: 0; margin: 0; }
+.ui-inline-field__row > .ui-button { flex: none; height: auto; }
+@media (max-width: 480px) {
+  .ui-inline-field__row { flex-direction: column; }
+}
+
+/* A count beside a heading: centred on the heading's text, no glyph. */
+.ui-count {
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
+  min-width: 1.5rem; height: 1.5rem; padding: 0 var(--space-2); margin-inline-start: var(--space-2);
+  border-radius: 999px; background: var(--color-surface-2); color: var(--color-text-1);
+  font-size: var(--text-xs); line-height: 1; font-weight: var(--weight-medium); box-sizing: border-box;
+}
+.ui-count[hidden] { display: none; }
+
+/* A missing value: a muted dash, its words for assistive technology. */
+.ui-missing { color: var(--color-text-3); }
+
+/* ------------------------------------------------------------------ */
+/* Data tables                                                         */
+/* ------------------------------------------------------------------ */
+
+.ui-data-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.ui-data-table caption { text-align: start; font-weight: var(--weight-medium); padding-bottom: var(--space-2); }
+.ui-data-table :is(th, td) { padding: var(--space-3) var(--space-2); border-bottom: 1px solid var(--color-surface-3); text-align: start; vertical-align: top; }
+.ui-data-table thead th { font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--color-text-2); white-space: nowrap; }
+.ui-table__primary { font-weight: var(--weight-regular); min-width: 8rem; }
+.ui-table__title, .ui-table__detail { display: block; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; word-break: normal; }
+.ui-table__title { color: var(--color-text-1); }
+.ui-table__detail { color: var(--color-text-2); font-size: var(--text-xs); }
+.ui-table__badges { min-width: 10rem; }
+.ui-table__badges > * { margin: 0 var(--space-1) var(--space-1) 0; }
+.ui-table__badges .ui-badge { white-space: normal; border-radius: var(--radius-md); }
+.ui-data-table tbody tr:last-child > :is(th, td) { border-bottom: 0; }
+.ui-data-table td.ui-table__badges { line-height: 1.8; }
+.ui-data-table .ui-table__actions { width: 1%; white-space: nowrap; text-align: end; }
+.ui-data-table td.ui-table__actions > * { margin: 0 0 0 auto; }
+
+/* The row menu: the inset style of the header menus. */
+.ui-menu { position: relative; display: inline-block; }
+.ui-menu__button::after { content: ""; width: .4rem; height: .4rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin: -0.2rem 0 0 var(--space-1); }
+.ui-menu__button[aria-expanded="true"]::after { transform: rotate(225deg); margin-top: var(--space-1); }
+.ui-menu__list {
+  position: absolute; z-index: 8; inset-inline-end: 0; top: calc(100% + var(--space-1));
+  min-width: 12rem; max-width: min(22rem, calc(100vw - 2 * var(--space-4)));
+  margin: 0; padding: var(--space-1); list-style: none; text-align: start;
+  border: 1px solid var(--color-surface-3); border-radius: var(--radius-lg);
+  background: var(--color-surface-1); box-shadow: var(--shadow-1);
+}
+.ui-menu__list[hidden] { display: none; }
+.ui-menu__list > li { margin: 0; }
+.ui-menu__item {
+  display: flex; width: 100%; min-height: var(--target-min); align-items: center; justify-content: flex-start;
+  padding: 0 var(--space-3); border: 0; border-radius: var(--radius-md); background: transparent;
+  color: var(--color-text-1); font: inherit; font-size: var(--text-sm); text-align: start; white-space: nowrap; box-shadow: none;
+}
+.ui-menu__item:hover, .ui-menu__item:focus-visible { background: var(--color-surface-2); }
+.ui-menu__item:focus-visible { outline: var(--focus-outline); outline-offset: -2px; }
+.ui-menu__item--danger { color: var(--color-state-error-text); }
+.ui-menu__list > li:not(:has(.ui-menu__item--danger)) + li:has(.ui-menu__item--danger) { border-top: 1px solid var(--color-surface-3); margin-top: var(--space-1); padding-top: var(--space-1); }
+
+/* Under 640 px a data table stacks each row as a card: the primary cell
+   on top, then the other cells with their header, the actions top right. */
+@media (max-width: 640px) {
+  .ui-data-table, .ui-data-table tbody, .ui-data-table tr, .ui-data-table :is(th, td) { display: block; }
+  .ui-data-table caption { display: block; }
+  .ui-table__title, .ui-table__detail { max-width: none; }
+  .ui-data-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ui-data-table tr { position: relative; padding: var(--space-3); margin-bottom: var(--space-3); border: 1px solid var(--color-surface-3); border-radius: var(--radius-lg); background: var(--color-surface-1); }
+  .ui-data-table :is(th, td) { padding: var(--space-1) 0; border: 0; }
+  .ui-data-table .ui-table__primary { max-width: none; padding-inline-end: 11rem; }
+  .ui-data-table td.ui-table__cell[data-label]::before { content: attr(data-label); display: block; font-size: var(--text-xs); color: var(--color-text-2); }
+  .ui-data-table td.ui-table__actions { position: absolute; top: var(--space-3); inset-inline-end: var(--space-3); width: auto; padding: 0; }
+}
+
+/* ------------------------------------------------------------------ */
+/* Field groups and lists of the creator editors                        */
+/* ------------------------------------------------------------------ */
+
+/* A group of fields is a plain section with a small heading: no box. */
+fieldset.fstp-group { border: 0; border-radius: 0; padding: 0; margin: 0 0 var(--space-5); min-width: 0; }
+fieldset.fstp-group > legend { padding: 0; margin-bottom: var(--space-2); font-weight: var(--weight-bold); }
+fieldset.fstp-group fieldset.fstp-group { margin-top: var(--space-4); }
+fieldset.fstp-group fieldset.fstp-group > legend { font-size: var(--text-sm); color: var(--color-text-2); }
+fieldset.fstp-group .fstp-control { margin-bottom: var(--space-3); }
+
+/* A list: one compact row per item, the remove button at its end, and
+   one quiet "Add" under the rows. */
+.fstp-items { padding: 0; display: grid; gap: var(--space-2); max-width: 40rem; }
+.fstp-item { display: flex; align-items: flex-end; gap: var(--space-2); }
+.fstp-item--single { align-items: flex-start; }
+.fstp-item > :first-child { flex: 1 1 auto; min-width: 0; margin: 0; }
+.fstp-item > fieldset.fstp-group { margin: 0; }
+.fstp-item > fieldset.fstp-group:not(:has(textarea)) { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); }
+.fstp-item > fieldset.fstp-group:not(:has(textarea)) > :is(.fstp-control, .ui-field, .fstp-variant) { flex: 1 1 8rem; margin-bottom: 0; }
+.fstp-item > fieldset.fstp-group > .fstp-variant { display: contents; }
+.fstp-item .fstp-control, .fstp-item .ui-field { margin-bottom: 0; }
+.fstp-item .fstp-field-error { flex-basis: 100%; }
+.fstp-list-field > .ui-button--link { margin-top: var(--space-2); }
+
+/* A quiet action that reads like a link. */
+.ui-button--link, button.ui-button--link {
+  min-height: var(--target-min); padding: 0; border: 0; background: transparent; box-shadow: none;
+  color: var(--color-brand-text); text-decoration: underline; text-underline-offset: 0.15em;
+}
+.ui-button--link:hover, button.ui-button--link:hover { background: transparent; color: var(--color-text-1); }
+
+/* A button with a glyph only, named by its aria-label. */
+.ui-icon-button {
+  flex: none; display: inline-grid; place-items: center;
+  width: var(--target-min); height: var(--target-min); min-height: 0; padding: 0;
+  border: 1px solid transparent; border-radius: var(--radius-md);
+  background: transparent; color: var(--color-text-2); font-size: 1.25rem; line-height: 1; box-shadow: none;
+}
+.ui-icon-button:hover { background: var(--color-surface-2); color: var(--color-text-1); }
+.ui-icon-button:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-offset); }
+.ui-icon-button--remove::before { content: "\00D7"; }
+
+/* A euro amount: the currency sign inside the box, before the digits. */
+.ui-money { position: relative; max-width: 16rem; }
+.ui-money__currency { position: absolute; inset-block: 0; inset-inline-start: var(--space-3); display: flex; align-items: center; color: var(--color-text-2); pointer-events: none; }
+.ui-money > input { padding-inline-start: calc(var(--space-3) + 1.25rem); font-variant-numeric: tabular-nums; }
+input[type="date"] { max-width: 16rem; }
+
+/* The parts of a long wizard stage: two columns of whole names, so none
+   is cut. Below 1024 px the "Part n of m" bar stands in, as for stages. */
+@media (min-width: 1024px) {
+  #setup-parts.ui-stepper--bar ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1) var(--space-2); }
+  #setup-parts.ui-stepper--bar .ui-step__name { white-space: normal; overflow: visible; }
+}
+#setup-parts { margin-bottom: var(--space-5); }
+
+/* A row with several fields: text takes the room, a number stays narrow. */
+.fstp-item > fieldset.fstp-group > .fstp-control:has(input[inputmode="numeric"]) { flex: 0 0 7rem; }
+.fstp-item > fieldset.fstp-group > .fstp-control:has(.ui-money) { flex: 0 1 12rem; }
+/* The member names show once, over the first row, as column heads. */
+.fstp-items > .fstp-item:not(:first-child) > fieldset.fstp-group :is(.fstp-control, .ui-field) > label {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+/* A text in a row grows with what it holds. */
+.fstp-item textarea { field-sizing: content; min-height: calc(var(--target-min) + 1rem); }
+/* A fact with several values has the field's name over them. */
+.fstp-fact-title { font-weight: var(--weight-bold); margin: 0 0 var(--space-2); }
+[data-fact]:has(.fstp-fact-title) .review-saved dt { font-weight: var(--weight-medium); color: var(--color-text-2); }

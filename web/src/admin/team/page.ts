@@ -8,38 +8,51 @@
 //   page gate admits them by the same read (SA-09).
 // - The member page reads `admin.members`: every member account of the
 //   organisation with its roles across programmes. Tenant admins only.
-// - Each row shows the display name, or "no name set", and the
-//   invitation or login email. The display name is shown on these two
-//   pages only (I-17, P-11, I-27).
+// - Each row shows the display name and, under it, the invitation or
+//   login email. A missing one shows a muted dash. The display name is
+//   shown on these two pages only (I-17, P-11, I-27).
 // - The pages offer the actions the reply's `actions` names, row by row
 //   (`roleActions`): grant, end and reinstate, each high-risk, so the
-//   cell asks for a step-up (`act`). The team page also invites a person
-//   (`creator.invite`) while the programme has a creator draft. The
-//   server decides every action again.
+//   cell asks for a step-up (`act`). One action is a small button in
+//   the row; two or more open the row menu. Reinstating needs a reason,
+//   so its action opens a small form under the table. The team page
+//   also invites a person (`creator.invite`) while the programme has a
+//   creator draft. The server decides every action again.
 // - Applicants and their teams are never listed: the reply admits no
 //   Receiving role (`TEAM_ROLES`).
 
 import { h, type Child } from "../../core/dom.js";
+import { ruleHelp } from "../../ui/help.js";
 import { labelWithHelp } from "../../help/help.js";
 import type { I18n, Label } from "../../core/i18n.js";
 import { createRouter, type RouteDef } from "../../core/router.js";
-import { act, anyObject, buttonEl, formEl, link, onSubmit, section } from "../../grant/kit.js";
+import { act, anyObject, link } from "../../grant/kit.js";
 import { ROLES, plausibleEmail } from "../../people/model.js";
-import { frame, idRoute, inputEl, pageI18n, readOp, selectEl, type Frame, type JudgingPage, type PageEnv } from "../../reviewer/kit.js";
+import { frame, idRoute, pageI18n, readOp, type Frame, type JudgingPage, type PageEnv } from "../../reviewer/kit.js";
 import { TEAM_LABELS } from "./messages.en.js";
 import { get } from "../../auth/api.js";
-import { VERIFICATION_PEOPLE, decodePeople, verifyControl, type PersonRow } from "./verify.js";
+import { VERIFICATION_PEOPLE, decodePeople, verifyAction, type PersonRow } from "./verify.js";
+import { programmeNames } from "../../home/titles.js";
+import { badge } from "../../ui/feedback.js";
+import { dataTable } from "../../ui/list.js";
+import type { MenuAction } from "../../ui/menu.js";
+import type { Tone } from "../../ui/types.js";
 import {
   TEAM_PATHS,
   dayOf,
   decodeMembers,
   decodeTeam,
   roleActions,
+  type Member,
   type MembersReply,
   type RoleRow,
   type TeamAction,
   type TeamReply,
+  type TeamRow,
 } from "./model.js";
+import { button } from "../../ui/button.js";
+import { formEl, inlineField, inputEl, onSubmit, selectEl, textField } from "../../ui/form.js";
+import { card } from "../../ui/layout.js";
 
 function labels(env: PageEnv): I18n {
   return pageI18n(env, TEAM_LABELS);
@@ -50,8 +63,23 @@ function roleText(t: I18n, role: string): Label {
 }
 
 function statusText(t: I18n, r: RoleRow): Label {
-  const status = t.label(`team.status.${r.status}`);
-  return r.rule === null ? status : t.label("team.status.rule", { status, rule: r.rule });
+  return t.label(`team.status.${r.status}`);
+}
+
+/** The tone of a role's status badge. */
+function statusTone(r: RoleRow): Tone {
+  switch (r.status) {
+    case "active":
+      return "success";
+    case "suspended":
+      return "warning";
+    case "ended":
+      return "neutral";
+    case "invited":
+    case "accepted":
+    case "verified":
+      return "info";
+  }
 }
 
 function datesText(t: I18n, r: RoleRow): Label {
@@ -65,112 +93,154 @@ function keyOf(r: RoleRow): string {
   return r.binding !== null ? `binding-${r.binding}` : `invitation-${r.invitation ?? "none"}`;
 }
 
+/** How a row's menu and forms name the person: the display name, else the email, else "this person". */
+function whoOf(t: I18n, name: string | null, email: string | null): string {
+  return name ?? email ?? t.label("team.someone");
+}
+
+/** The words of one role action, as the team page or the member page says them. */
+type ActionWords = (a: "grant" | "end" | "reinstate") => Label;
+
 /**
- * The action controls of one role. Each runs its operation through
- * `act`, which answers the cell's step-up, then reloads the page.
+ * The small form a reinstatement needs: its reason and a confirm button.
+ * It stays hidden under the table until the row's "Reinstate" action
+ * opens it, since a reason field does not fit in a row menu.
  */
-function controls(
+function reinstateForm(
+  env: PageEnv,
+  t: I18n,
+  f: Frame,
+  p: string,
+  binding: string,
+  key: string,
+  title: Label,
+  reload: () => Promise<void>,
+): { readonly form: HTMLFormElement; readonly reason: HTMLInputElement } {
+  const reason = textField({ id: `reason-${key}`, label: t.label("team.action.reason"), autocomplete: "off" });
+  const submit = button({ kind: "submit", id: `reinstate-${key}-confirm`, label: t.label("team.action.reinstate"), variant: "primary" });
+  const titleId = `reinstate-${key}-title`;
+  const form = formEl(`reinstate-form-${key}`, [h("h2", { id: titleId }, [title]), inlineField(reason, submit)]);
+  form.setAttribute("aria-labelledby", titleId);
+  form.hidden = true;
+  onSubmit(form, submit, async () => {
+    f.clearAlert();
+    const why = reason.control.value.trim();
+    if (why === "") {
+      f.alert(t.label("team.action.reason_missing"));
+      reason.control.focus();
+      return;
+    }
+    const done = await act(env, "roles.reinstate", { programme: p, binding }, { reason: why }, anyObject);
+    if (!done.ok) return f.problem(done.problem);
+    await reload();
+    f.status(t.label("team.action.reinstated"));
+  }, f.failed);
+  return { form, reason: reason.control };
+}
+
+/**
+ * The row actions of one role. Each runs its operation through `act`,
+ * which answers the cell's step-up, then reloads the page. A
+ * reinstatement opens its reason form, which goes into `forms`.
+ */
+function roleMenu(
   env: PageEnv,
   t: I18n,
   f: Frame,
   r: RoleRow,
   actions: readonly TeamAction[],
   reload: () => Promise<void>,
-): Child[] {
+  words: ActionWords,
+  formTitle: Label,
+  forms: HTMLElement[],
+): MenuAction[] {
   const p = r.programme;
   if (p === null) return [];
-  const out: Child[] = [];
+  const out: MenuAction[] = [];
   const key = keyOf(r);
   for (const a of roleActions(r, actions)) {
     if (a === "grant" && r.invitation !== null) {
       const invitation = r.invitation;
-      const b = buttonEl(`grant-${key}`, "button", t.label("team.action.grant"));
-      b.setAttribute("data-action", "grant");
-      b.addEventListener("click", () => {
-        void (async () => {
+      out.push({
+        id: `grant-${key}`,
+        data: { "data-action": "grant" },
+        label: words("grant"),
+        onPress: async () => {
           f.clearAlert();
           const done = await act(env, "roles.grant", { programme: p }, { invitation }, anyObject);
           if (!done.ok) return f.problem(done.problem);
           await reload();
           f.status(t.label("team.action.granted"));
-        })();
+        },
       });
-      out.push(b);
     } else if (a === "end" && r.binding !== null) {
       const binding = r.binding;
-      const b = buttonEl(`end-${key}`, "button", t.label("team.action.end"));
-      b.setAttribute("data-action", "end");
-      b.addEventListener("click", () => {
-        void (async () => {
+      out.push({
+        id: `end-${key}`,
+        data: { "data-action": "end" },
+        label: words("end"),
+        danger: true,
+        onPress: async () => {
           f.clearAlert();
           const done = await act(env, "roles.end", { programme: p, binding }, {}, anyObject);
           if (!done.ok) return f.problem(done.problem);
           await reload();
           f.status(t.label("team.action.ended"));
-        })();
+        },
       });
-      out.push(b);
     } else if (a === "reinstate" && r.binding !== null) {
-      const binding = r.binding;
-      const reason = inputEl({ id: `reason-${key}`, type: "text", autocomplete: "off" });
-      const b = buttonEl(`reinstate-${key}`, "button", t.label("team.action.reinstate"));
-      b.setAttribute("data-action", "reinstate");
-      b.addEventListener("click", () => {
-        void (async () => {
-          f.clearAlert();
-          const why = reason.value.trim();
-          if (why === "") {
-            f.alert(t.label("team.action.reason_missing"));
-            reason.focus();
-            return;
-          }
-          const done = await act(env, "roles.reinstate", { programme: p, binding }, { reason: why }, anyObject);
-          if (!done.ok) return f.problem(done.problem);
-          await reload();
-          f.status(t.label("team.action.reinstated"));
-        })();
+      const { form, reason } = reinstateForm(env, t, f, p, r.binding, key, formTitle, reload);
+      forms.push(form);
+      out.push({
+        id: `reinstate-${key}`,
+        data: { "data-action": "reinstate" },
+        label: words("reinstate"),
+        onPress: () => {
+          form.hidden = false;
+          reason.focus();
+        },
       });
-      out.push(h("span", { class: "fstp-control" }, [h("label", { for: `reason-${key}` }, [t.label("team.action.reason")]), reason]), b);
     }
   }
   return out;
 }
 
-function nameCell(t: I18n, name: string | null): Child {
-  return name === null ? h("span", { class: "fstp-hint" }, [t.label("team.no_name")]) : name;
-}
-
-function emailCell(t: I18n, email: string | null): Child {
-  return email === null ? h("span", { class: "fstp-hint" }, [t.label("team.no_email")]) : h("span", { class: "fstp-email" }, [email]);
-}
-
-function head(t: I18n, cols: readonly string[]): HTMLElement {
-  return h("thead", {}, [h("tr", {}, cols.map((c) => h("th", { scope: "col" }, [t.label(c)])))]);
-}
-
-/** The table of the team page. */
-function teamTable(env: PageEnv, t: I18n, f: Frame, p: string, r: TeamReply, reload: () => Promise<void>): Child {
-  if (r.rows.length === 0) {
-    return h("p", { id: "team-none" }, [t.label("team.none")]);
-  }
-  return h("table", { id: "team-rows", class: "fstp-table" }, [
-    h("caption", {}, [t.label("team.table.caption", { programme: p })]),
-    head(t, ["team.col.name", "team.col.email", "team.col.role", "team.col.status", "team.col.dates", "team.col.actions"]),
-    h(
-      "tbody",
-      {},
-      r.rows.map((row) =>
-        h("tr", { "data-key": keyOf(row), "data-account": row.account ?? "", "data-status": row.status, "data-role": row.role }, [
-          h("td", {}, [nameCell(t, row.displayName)]),
-          h("td", {}, [emailCell(t, row.email)]),
-          h("td", {}, [roleText(t, row.role)]),
-          h("td", {}, [statusText(t, row)]),
-          h("td", {}, [datesText(t, row)]),
-          h("td", {}, controls(env, t, f, row, r.actions, reload)),
-        ]),
-      ),
-    ),
-  ]);
+/** The table of the team page, then the reinstatement forms its rows open. */
+function teamTable(env: PageEnv, t: I18n, f: Frame, name: string, r: TeamReply, reload: () => Promise<void>): Child[] {
+  const forms: HTMLElement[] = [];
+  const words: ActionWords = (a) => t.label(`team.action.${a}`);
+  const table = dataTable<TeamRow>({
+    id: "team-rows",
+    caption: t.label("team.table.caption", { name }),
+    primary: { header: t.label("team.col.name"), cell: (row) => ({ title: row.displayName, detail: row.email }) },
+    columns: [
+      { header: t.label("team.col.role"), cell: (row) => [roleText(t, row.role)] },
+      {
+        header: t.label("team.col.status"),
+        kind: "badges",
+        cell: (row) => [badge({ tone: statusTone(row), text: statusText(t, row) }), ...ruleHelp(row.rule)],
+      },
+      { header: t.label("team.col.dates"), cell: (row) => [datesText(t, row)] },
+    ],
+    rows: r.rows,
+    rowHooks: (row) => ({
+      data: { "data-key": keyOf(row), "data-account": row.account ?? "", "data-status": row.status, "data-role": row.role },
+    }),
+    actions: {
+      header: t.label("team.col.actions"),
+      menuLabel: t.label("team.col.actions"),
+      menuName: (row) => t.label("team.menu.name", { who: whoOf(t, row.displayName, row.email) }),
+      of: (row) => {
+        const who = whoOf(t, row.displayName, row.email);
+        const title = t.label("team.reinstate.title", { role: roleText(t, row.role), who });
+        return roleMenu(env, t, f, row, r.actions, reload, words, title, forms);
+      },
+      onFailure: f.failed,
+    },
+    missing: t.label("team.missing"),
+    empty: { icon: "users", title: t.label("team.none_title"), text: t.label("team.none") },
+  });
+  return [table, ...forms];
 }
 
 /** The invitation form of the team page (`creator.invite`). */
@@ -180,13 +250,13 @@ function inviteForm(env: PageEnv, t: I18n, f: Frame, p: string, reload: () => Pr
     { id: "team-invite-role", name: "team-invite-role" },
     ROLES.map((r) => h("option", { value: r }, [roleText(t, r)])),
   );
-  const submit = buttonEl("team-invite-submit", "submit", t.label("team.invite.submit"));
+  const submit = button({ kind: "submit", id: "team-invite-submit", label: t.label("team.invite.submit"), variant: "primary" });
   const form = formEl("team-invite-form", [
     h("div", { class: "fstp-field" }, [...labelWithHelp("team-invite-email", t.label("team.invite.email"), "help.invite.email"), email]),
     h("div", { class: "fstp-field" }, [...labelWithHelp("team-invite-role", t.label("team.invite.role"), "help.invite.role"), role]),
     submit,
   ]);
-  onSubmit(f, form, submit, async () => {
+  onSubmit(form, submit, async () => {
     f.clearAlert();
     const address = email.value.trim();
     if (!plausibleEmail(address)) {
@@ -201,7 +271,7 @@ function inviteForm(env: PageEnv, t: I18n, f: Frame, p: string, reload: () => Pr
     }
     await reload();
     f.status(t.label("team.invite.sent", { email: address }));
-  });
+  }, f.failed);
   return form;
 }
 
@@ -220,13 +290,15 @@ async function mountTeam(env: PageEnv, p: string): Promise<void> {
       f.problem({ kind: "failed", reason: "invalid_response" });
       return;
     }
-    const body: Child[] = [h("p", {}, [t.label("team.intro", { programme: p })])];
+    // R-NF-04: the programme by its saved name, never by its number.
+    const name = (await programmeNames()).get(p) ?? t.label("team.programme.this");
+    const body: Child[] = [h("p", {}, [t.label("team.intro", { name })])];
     if (data.actions.some((a) => a !== "invite")) {
       body.push(h("p", { class: "fstp-hint" }, [t.label("team.action.step_up")]));
     }
-    body.push(teamTable(env, t, f, p, data, load));
+    body.push(...teamTable(env, t, f, name, data, load));
     if (data.actions.includes("invite")) {
-      body.push(section("team-invite", t.label("team.invite.heading"), [inviteForm(env, t, f, p, load)]));
+      body.push(card({ id: "team-invite", titleId: "team-invite-heading", title: t.label("team.invite.heading"), body: [inviteForm(env, t, f, p, load)] }));
     }
     body.push(
       h("p", {}, [link(TEAM_PATHS.members, t.label("team.members_link"))]),
@@ -238,55 +310,64 @@ async function mountTeam(env: PageEnv, p: string): Promise<void> {
   await load();
 }
 
-/** The roles of one member, each with its controls and a link to its programme's team page. */
-function memberRoles(env: PageEnv, t: I18n, f: Frame, roles: readonly RoleRow[], actions: readonly TeamAction[], reload: () => Promise<void>): Child {
-  if (roles.length === 0) return "";
-  return h(
-    "ul",
-    {},
-    roles.map((r) => {
-      const status = statusText(t, r);
-      const role = roleText(t, r.role);
-      if (r.programme === null) {
-        return h("li", { "data-key": keyOf(r), "data-status": r.status }, [t.label("team.member.tenant_role", { role, status })]);
-      }
-      return h("li", { "data-key": keyOf(r), "data-status": r.status, "data-programme": r.programme }, [
-        t.label("team.member.role", { role, programme: r.programme, status, dates: datesText(t, r) }),
-        " ",
-        link(TEAM_PATHS.team(r.programme), t.label("team.member.team_link", { programme: r.programme })),
-        " ",
-        ...controls(env, t, f, r, actions, reload),
-      ]);
-    }),
-  );
-}
-
-function membersTable(env: PageEnv, t: I18n, f: Frame, r: MembersReply, reload: () => Promise<void>): Child {
-  if (r.members.length === 0) {
-    return h("p", { id: "members-none" }, [t.label("team.members.none")]);
+/** The badges of one member's roles: tenant admin first, then each role with its status and its rule. */
+function roleBadges(t: I18n, m: Member, names: ReadonlyMap<string, string>): Child[] {
+  const out: Child[] = m.tenantAdmin ? [badge({ tone: "neutral", text: t.label("team.tenant_admin") })] : [];
+  for (const r of m.roles) {
+    const status = statusText(t, r);
+    const role = roleText(t, r.role);
+    const text =
+      r.programme === null
+        ? t.label("team.member.tenant_role", { role, status })
+        : t.label("team.member.role", { role, name: names.get(r.programme) ?? t.label("team.programme.unnamed"), status });
+    out.push(badge({ tone: statusTone(r), text, data: { "data-key": keyOf(r), "data-status": r.status } }), ...ruleHelp(r.rule));
   }
-  return h("table", { id: "members-rows", class: "fstp-table" }, [
-    h("caption", {}, [t.label("team.members.caption")]),
-    head(t, ["team.col.name", "team.col.email", "team.col.roles"]),
-    h(
-      "tbody",
-      {},
-      r.members.map((m) =>
-        h("tr", { "data-account": m.account }, [
-          h("td", {}, [nameCell(t, m.displayName)]),
-          h("td", {}, [emailCell(t, m.email)]),
-          h("td", {}, [
-            ...(m.tenantAdmin ? [h("p", {}, [t.label("team.tenant_admin")])] : []),
-            memberRoles(env, t, f, m.roles, r.actions, reload),
-            verifyControl(t, f, m.account),
-          ]),
-        ]),
-      ),
-    ),
-  ]);
+  return out;
 }
 
-/** The applicants a tenant admin may verify, each with its control. Empty for anyone the cell refuses. */
+/** The links to the team page of each programme where the member holds a role, once each. */
+function teamLinks(t: I18n, m: Member, names: ReadonlyMap<string, string>): Child[] {
+  const programmes = [...new Set(m.roles.flatMap((r) => (r.programme === null ? [] : [r.programme])))];
+  return programmes.map((p) => link(TEAM_PATHS.team(p), t.label("team.member.team_link", { name: names.get(p) ?? t.label("team.programme.unnamed") })));
+}
+
+/** The table of the member page, then the reinstatement forms its rows open. */
+function membersTable(env: PageEnv, t: I18n, f: Frame, r: MembersReply, reload: () => Promise<void>, names: ReadonlyMap<string, string>): Child[] {
+  const forms: HTMLElement[] = [];
+  const table = dataTable<Member>({
+    id: "members-rows",
+    caption: t.label("team.members.caption"),
+    primary: { header: t.label("team.col.name"), cell: (m) => ({ title: m.displayName, detail: m.email }) },
+    columns: [
+      { header: t.label("team.col.roles"), kind: "badges", cell: (m) => roleBadges(t, m, names) },
+      { header: t.label("team.col.teams"), kind: "badges", cell: (m) => teamLinks(t, m, names) },
+    ],
+    rows: r.members,
+    rowHooks: (m) => ({ data: { "data-account": m.account } }),
+    actions: {
+      header: t.label("team.col.actions"),
+      menuLabel: t.label("team.col.actions"),
+      menuName: (m) => t.label("team.menu.name", { who: whoOf(t, m.displayName, m.email) }),
+      of: (m) => {
+        const who = whoOf(t, m.displayName, m.email);
+        const roles = m.roles.flatMap((role) => {
+          const name = role.programme === null ? "" : (names.get(role.programme) ?? t.label("team.programme.unnamed"));
+          const what = { role: roleText(t, role.role), name };
+          const words: ActionWords = (a) => t.label(`team.member.action.${a}`, what);
+          const title = t.label("team.member.reinstate_title", { ...what, who });
+          return roleMenu(env, t, f, role, r.actions, reload, words, title, forms);
+        });
+        return [verifyAction(t, f, m.account), ...roles];
+      },
+      onFailure: f.failed,
+    },
+    missing: t.label("team.missing"),
+    empty: { icon: "users", title: t.label("team.members.none_title"), text: t.label("team.members.none") },
+  });
+  return [table, ...forms];
+}
+
+/** The applicants a tenant admin may verify, each with its action. Empty for anyone the cell refuses. */
 function applicantsSection(t: I18n, f: Frame, people: readonly PersonRow[]): Child[] {
   if (people.length === 0) return [];
   const roleOf = (r: string): Label => {
@@ -296,20 +377,36 @@ function applicantsSection(t: I18n, f: Frame, people: readonly PersonRow[]): Chi
   return [
     h("h2", { id: "verify-applicants" }, [t.label("team.verify.applicants")]),
     h("p", {}, [t.label("team.verify.applicants_intro")]),
-    h(
-      "ul",
-      { id: "verify-applicant-list", class: "fstp-list" },
-      people.map((p) =>
-        h("li", { "data-account": p.account, "data-proposal": p.proposal ?? "", "data-requested": String(p.requested) }, [
-          p.proposal === null
-            ? t.label("team.verify.staff_person", { account: p.account })
-            : t.label("team.verify.person", { proposal: p.proposal, role: roleOf(p.role), account: p.account }),
-          ...(p.requested ? [" ", h("strong", { class: "fstp-badge" }, [t.label("team.verify.asked")])] : []),
-          " ",
-          verifyControl(t, f, p.account, p.proposal),
-        ]),
-      ),
-    ),
+    dataTable<PersonRow>({
+      id: "verify-applicant-list",
+      caption: t.label("team.verify.caption"),
+      primary: {
+        header: t.label("team.verify.col.person"),
+        cell: (p) => ({
+          title: p.proposal === null ? t.label("team.verify.staff") : t.label("team.verify.proposal", { proposal: p.proposal }),
+          detail: t.label("team.verify.account", { account: p.account }),
+        }),
+      },
+      columns: [
+        { header: t.label("team.col.role"), cell: (p) => [roleOf(p.role)] },
+        {
+          header: t.label("team.verify.col.request"),
+          kind: "badges",
+          cell: (p) => [p.requested ? badge({ tone: "warning", text: t.label("team.verify.asked") }) : badge({ tone: "neutral", text: t.label("team.verify.not_asked") })],
+        },
+      ],
+      rows: people,
+      rowHooks: (p) => ({ data: { "data-account": p.account, "data-proposal": p.proposal ?? "", "data-requested": String(p.requested) } }),
+      actions: {
+        header: t.label("team.col.actions"),
+        menuLabel: t.label("team.col.actions"),
+        menuName: (p) => t.label("team.menu.name", { who: t.label("team.verify.account", { account: p.account }) }),
+        of: (p) => [verifyAction(t, f, p.account, p.proposal)],
+        onFailure: f.failed,
+      },
+      missing: t.label("team.missing"),
+      empty: { title: t.label("team.verify.applicants"), text: t.label("team.verify.applicants_intro") },
+    }),
   ];
 }
 
@@ -330,10 +427,11 @@ async function mountMembers(env: PageEnv): Promise<void> {
     }
     const peopleReply = await get(VERIFICATION_PEOPLE);
     const people = peopleReply.status === 200 ? (decodePeople(peopleReply.body) ?? []) : [];
+    const names = await programmeNames();
     f.show([
       h("p", {}, [t.label("team.members_intro")]),
       h("p", { class: "fstp-hint" }, [t.label("team.action.step_up")]),
-      membersTable(env, t, f, data, load),
+      ...membersTable(env, t, f, data, load, names),
       ...applicantsSection(t, f, people),
       h("p", {}, [link(TEAM_PATHS.account, t.label("team.account_link"))]),
       h("p", {}, [link(TEAM_PATHS.home, t.label("team.back"))]),

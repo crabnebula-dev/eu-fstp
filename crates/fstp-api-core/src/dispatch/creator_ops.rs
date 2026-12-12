@@ -705,7 +705,12 @@ pub(super) async fn read<P: Seams>(
     }
     let state = &call.state;
     match kind {
-        ReadKind::ListProgrammes => Ok(CreatorModel::Programmes(programmes(state))),
+        ReadKind::ListProgrammes => Ok(CreatorModel::Programmes(
+            programmes(state)
+                .into_iter()
+                .map(|p| (p, crate::creator::programme_label(&state.creator, p)))
+                .collect(),
+        )),
         ReadKind::ListTemplates => {
             let mut out: Vec<(u128, u32, String)> = crate::creator::SHIPPED_TEMPLATES
                 .iter()

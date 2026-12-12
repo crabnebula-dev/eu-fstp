@@ -107,6 +107,22 @@ fn i70_branding_set_accepted_iff_all_pairs_pass() {
     });
 }
 
+/// Replaying an accepted dark theme preserves its brand text.
+#[test]
+fn i70_replays_brand_text_on_the_release_surfaces() {
+    let admin = acct(1);
+    let mut tokens = BrandTokens::platform("Fund").expect("name");
+    tokens.dark.brand_text = Rgb::hex(0x80_80_80);
+    let record = TenantRecord::BrandingSet {
+        tokens: tokens.clone(),
+        digest: DIGEST,
+        by: admin,
+    };
+    let mut state = TenantState::genesis(admin, CellKind::Saas);
+    state.apply_all(&[record]).expect("accepted branding");
+    assert_eq!(state.branding(), Some((&tokens, DIGEST)));
+}
+
 /// I-70: a ledger whose `BrandingSet` holds a failing pair refuses to fold.
 #[test]
 fn i70_failing_branding_record_does_not_fold() {

@@ -2,6 +2,21 @@
 
 Status: draft, 2026-11-01. Sources: `SPEC/02-domain/roles-and-sod.md`, `programme-creator.md` (onboarding steps) and `white-labelling.md`. The spec wins over this document.
 
+## Signed-in setup
+
+The summary links to six stages in one column. On a stage, the progress line sits above a card with the fields, a Back link and the action that advances setup.
+
+| Stage | Work recorded |
+| --- | --- |
+| Invite a co-administrator | Issue an invitation. An outstanding invitation lets the first administrator continue. |
+| Your organisation | Save the legal details and contract signers, then confirm the accepted agreement versions and standard branding. |
+| Email | Enter a sending domain, inspect its TXT instructions, and check DNS. A successful check saves the domain. |
+| Platform settings | Confirm document verification, the assessment service and record-only payments. The same submission records email as the communication channel. |
+| Your team | Check identity status, contract signers and both signatory roles. |
+| Review and activate | Complete onboarding, request activation and have a different administrator approve it. |
+
+Existing step links open their containing stage. The nine server steps retain their original order and validation rules.
+
 ## Purpose and role
 
 The tenant admin runs one tenant, here the synthetic organisation Horizon Bridges.

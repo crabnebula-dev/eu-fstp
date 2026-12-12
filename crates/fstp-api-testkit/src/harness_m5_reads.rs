@@ -728,14 +728,21 @@ fn r_pr_08_sod_12_assigned_reviewer_reads_the_overview_after_negotiation() {
     assert!(e.contains("R-AC-01"), "{e}");
 }
 
-/// The programme ids of `who`'s `report.programmes`.
+/// The programme ids of `who`'s `report.programmes`, each with its saved
+/// name or the placeholder of an unnamed programme (R-NF-04).
 fn report_programmes(seed: &mut Seeder, who: AccountId) -> Vec<String> {
     rows(&read(seed, who, "/me/report-programmes"))
         .iter()
         .map(|r| {
             let name = str_member(r, "name").expect("name");
             let id = str_member(r, "id").expect("id");
-            assert_eq!(name, format!("Programme {id}"), "the synthetic name");
+            // R-NF-04: the saved programme name, or for a programme with
+            // none the placeholder the page replaces with its own words.
+            let placeholder = format!("Programme {id}");
+            assert!(
+                name == placeholder || (!name.trim().is_empty() && !name.contains(&id)),
+                "a name or the placeholder for programme {id}: {name:?}"
+            );
             id
         })
         .collect()

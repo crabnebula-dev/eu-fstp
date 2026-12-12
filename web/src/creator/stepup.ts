@@ -26,6 +26,8 @@
 import { type FailureCode, Failure } from "../auth/webauthn.js";
 import type { StepUpChallenge } from "../core/api.js";
 import { h } from "../core/dom.js";
+import { button, buttonGroup, whileBusy } from "../ui/button.js";
+import { alertRegion } from "../ui/feedback.js";
 import { proveStepUp } from "../core/stepup.js";
 import type { Label } from "../core/i18n.js";
 import { hush, warn } from "./frame.js";
@@ -90,19 +92,18 @@ function dialog(): Dialog {
   d.setAttribute("id", "stepup");
   d.setAttribute("aria-labelledby", "stepup-title");
   d.setAttribute("aria-describedby", "stepup-intro");
-  const confirm = h("button", { id: "stepup-confirm", type: "button", class: "fstp-primary" }, [
-    t.label("stepup.confirm"),
-  ]);
-  const cancel = h("button", { id: "stepup-cancel", type: "button" }, [t.label("stepup.cancel")]);
-  const alert = h("p", { id: "stepup-error", role: "alert", class: "fstp-alert" });
-  if (!(confirm instanceof HTMLButtonElement)) {
-    throw new TypeError(t.label("error.internal"));
-  }
+  const confirm = button({ kind: "plain", id: "stepup-confirm", label: t.label("stepup.confirm"), variant: "primary" });
+  const cancel = button({ kind: "plain", id: "stepup-cancel", label: t.label("stepup.cancel"), variant: "secondary" });
+  // `warn` and `hush` fill and empty the alert in place, and the demo
+  // confirmation writes its text too, so the sheet hides it while it is
+  // empty, never the attribute.
+  const alert = alertRegion({ id: "stepup-error" }).root;
+  alert.hidden = false;
   d.append(
     h("h2", { id: "stepup-title" }, [t.label("stepup.title")]),
     h("p", { id: "stepup-intro" }, [t.label("stepup.intro")]),
     alert,
-    h("div", { class: "fstp-actions" }, [confirm, cancel]),
+    buttonGroup({ buttons: [confirm, cancel] }),
   );
   cancel.addEventListener("click", () => d.close());
   // A proof recorded for this challenge by other means, such as the
@@ -123,32 +124,26 @@ function dialog(): Dialog {
   });
   confirm.addEventListener("click", () => {
     const p = pending;
-    if (p === null || confirm.getAttribute("aria-busy") === "true") {
+    if (p === null || confirm.disabled) {
       return;
     }
-    confirm.setAttribute("aria-busy", "true");
-    confirm.setAttribute("aria-disabled", "true");
     hush(alert);
-    proveStepUp(p.challenge)
-      .then(
-        () => {
-          // A dialog closed during the ceremony already settled as cancelled.
-          if (pending === p) {
-            settle(d, true);
-            d.close();
-          }
-        },
-        (e: unknown) => {
-          warn(alert, failureText(e instanceof Failure ? e.code : "malformed"));
-        },
-      )
-      .finally(() => {
-        confirm.removeAttribute("aria-busy");
-        confirm.removeAttribute("aria-disabled");
-        if (d.open) {
-          confirm.focus();
+    void whileBusy(confirm, async () => {
+      try {
+        await proveStepUp(p.challenge);
+        // A dialog closed during the ceremony already settled as cancelled.
+        if (pending === p) {
+          settle(d, true);
+          d.close();
         }
-      });
+      } catch (e: unknown) {
+        warn(alert, failureText(e instanceof Failure ? e.code : "malformed"));
+      }
+    }).finally(() => {
+      if (d.open) {
+        confirm.focus();
+      }
+    });
   });
   document.body.append(d);
   shared = { dialog: d, confirm, alert };

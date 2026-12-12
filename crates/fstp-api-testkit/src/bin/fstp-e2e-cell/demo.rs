@@ -93,6 +93,16 @@ fn allowed(site: &Site, req: &Request) -> bool {
 
 /// Answers one demo request.
 pub(crate) async fn handle(site: &Site, req: Request) -> Response {
+    // A link from the demo application crosses origins. This static entry
+    // contains no cell state. Reading messages requires a separate click
+    // on the control origin and goes through the usual front-door checks.
+    if req.target.path() == "/demo/open-mail"
+        && site.info.demo_signin
+        && req.method == Method::GET
+        && control::loopback_host(&site.info, &req)
+    {
+        return html(include_str!("open-mail.html").as_bytes().to_vec());
+    }
     if !allowed(site, &req) {
         return wire::refuse(StatusCode::FORBIDDEN, "control");
     }
@@ -558,6 +568,333 @@ fn public_calls_path(inner: &Inner) -> Option<String> {
         .map(|p| format!("/p/{}/", p.raw()))
 }
 
+/// Microseconds of the cell clock in one second.
+const MICROS_PER_SECOND: i64 = 1_000_000;
+
+/// Seconds in one day.
+const SECONDS_PER_DAY: i64 = 86_400;
+
+/// The month names of [`date_time`].
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// The civil date of `days` since 1970-01-01: year, month (1 to 12) and
+/// day, on integers only.
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days.saturating_add(719_468);
+    let era = z.div_euclid(146_097);
+    let doe = z.saturating_sub(era.saturating_mul(146_097));
+    let yoe = doe
+        .saturating_sub(doe.div_euclid(1_460))
+        .saturating_add(doe.div_euclid(36_524))
+        .saturating_sub(doe.div_euclid(146_096))
+        .div_euclid(365);
+    let doy = doe.saturating_sub(
+        yoe.saturating_mul(365)
+            .saturating_add(yoe.div_euclid(4))
+            .saturating_sub(yoe.div_euclid(100)),
+    );
+    let mp = doy.saturating_mul(5).saturating_add(2).div_euclid(153);
+    let d = doy
+        .saturating_sub(mp.saturating_mul(153).saturating_add(2).div_euclid(5))
+        .saturating_add(1);
+    let m = if mp < 10 {
+        mp.saturating_add(3)
+    } else {
+        mp.saturating_sub(9)
+    };
+    let y = yoe
+        .saturating_add(era.saturating_mul(400))
+        .saturating_add(i64::from(m <= 2));
+    (y, m, d)
+}
+
+/// The day number and the time of day of `at`, a cell clock reading in
+/// microseconds.
+fn day_and_time(at: i64) -> (i64, String) {
+    let secs = at.div_euclid(MICROS_PER_SECOND);
+    let rem = secs.rem_euclid(SECONDS_PER_DAY);
+    (
+        secs.div_euclid(SECONDS_PER_DAY),
+        format!(
+            "{:02}:{:02}",
+            rem.div_euclid(3_600),
+            rem.rem_euclid(3_600).div_euclid(60)
+        ),
+    )
+}
+
+/// The date of day number `day`, such as `30 October 2026`.
+fn date_of(day: i64) -> String {
+    let (y, m, d) = civil(day);
+    let month = usize::try_from(m.saturating_sub(1))
+        .ok()
+        .and_then(|i| MONTHS.get(i))
+        .copied()
+        .unwrap_or("");
+    format!("{d} {month} {y}")
+}
+
+/// `at`, a cell clock reading in microseconds, in words, such as
+/// `30 October 2026, 05:00 UTC`.
+pub(crate) fn date_time(at: i64) -> String {
+    let (day, time) = day_and_time(at);
+    format!("{}, {time} UTC", date_of(day))
+}
+
+/// `at` in words relative to `now`, both cell clock readings in
+/// microseconds: `today at 05:00`, `tomorrow at 05:00`, `in 14 days, on
+/// 13 November 2026` or `3 days ago, on 27 October 2026`.
+pub(crate) fn relative(at: i64, now: i64) -> String {
+    let (day, time) = day_and_time(at);
+    let (today, _) = day_and_time(now);
+    match day.saturating_sub(today) {
+        0 => format!("today at {time}"),
+        1 => format!("tomorrow at {time}"),
+        -1 => format!("yesterday at {time}"),
+        n if n > 1 => format!("in {n} days, on {}", date_of(day)),
+        n => format!("{} days ago, on {}", n.saturating_neg(), date_of(day)),
+    }
+}
+
+/// One scene link of the front door: its `href`, its name and one line
+/// on what the cell holds after it.
+struct SceneLink {
+    href: String,
+    name: &'static str,
+    line: &'static str,
+}
+
+/// The name and line of the review stage `s`.
+fn review_words(s: &str) -> (&'static str, &'static str) {
+    match s {
+        "submitted" => ("Submitted", "Proposals are in and wait for intake."),
+        "stage1" => ("Stage 1 review", "Committee members review in stage 1."),
+        "stage1_scored" => ("Stage 1 scored", "Every stage 1 review is scored."),
+        "stage2" => ("Stage 2 review", "Proposals are in stage 2 review."),
+        "ranked" => ("Ranked", "The proposals are ranked."),
+        "ranked_tie" => ("Ranked with a tie", "Two proposals share a rank."),
+        "irc_review" => ("IRC review", "IRC members review the cases."),
+        _ => ("", ""),
+    }
+}
+
+/// The name and line of the applicant state `a`.
+fn applicant_words(a: &str) -> (&'static str, &'static str) {
+    match a {
+        "OPEN_CALL" => ("Open call", "A call is open for proposals."),
+        "DRAFT" => ("Draft proposal", "A lead has a draft for the pre-check."),
+        "STAGE2" => ("Stage 2", "A lead answers the stage 2 questions."),
+        "IRC_REVIEW_MINOR" => ("IRC review", "A proposal is in IRC review."),
+        "NEGOTIATION" => ("Negotiation", "A selected proposal is in negotiation."),
+        "NOT_SELECTED" => ("Not selected", "A proposal was not selected."),
+        "DEFERRED_AFTER_CONCERN" => (
+            "Deferred after a concern",
+            "A decision waits after a concern.",
+        ),
+        "INELIGIBLE" => ("Ineligible", "A proposal was found ineligible."),
+        _ => ("", ""),
+    }
+}
+
+/// The name and line of the grant scene `g`.
+fn grant_words(g: &str) -> (&'static str, &'static str) {
+    match g {
+        "NEGOTIATION_READY" => ("Ready to negotiate", "The grant is ready for negotiation."),
+        "SENT" => (
+            "Agreement sent",
+            "The grant agreement is out for signature.",
+        ),
+        "EFFECTIVE" => ("In force", "The grant agreement is in force."),
+        "IN_EXECUTION" => ("Project running", "The project works on its milestones."),
+        "UNDER_REVIEW" => ("Report in review", "A milestone report waits for review."),
+        "PAID" => ("Paid", "A milestone payment went out."),
+        "ALL_CLOSED" => ("Closed", "Every milestone is closed."),
+        "HARDSHIP" => ("Hardship", "A running project asks for hardship help."),
+        _ => ("", ""),
+    }
+}
+
+/// The scene `raw` the cell holds, in words with its code beside it,
+/// which the browser tests read.
+fn scene_html(raw: &str) -> String {
+    let name = scene_groups()
+        .into_iter()
+        .flat_map(|(_, links)| links)
+        .find(|l| l.href.ends_with(&format!("={raw}")))
+        .map(|l| l.name)
+        .or(match raw {
+            "programme_setup" => Some("Programme setup"),
+            "fast_flow" => Some("Fast flow"),
+            _ => None,
+        });
+    match name {
+        Some(n) if n != raw => format!("{} <code class=\"scene-code\">{}</code>", esc(n), esc(raw)),
+        _ => esc(raw),
+    }
+}
+
+/// The scene groups of the front door, in the order a programme runs.
+fn scene_groups() -> Vec<(&'static str, Vec<SceneLink>)> {
+    let setup = vec![SceneLink {
+        href: "/demo/setup".to_owned(),
+        name: "Programme setup",
+        line: "Programme manager M1 holds a fully built draft.",
+    }];
+    let applicant = APPLICANT_AT
+        .iter()
+        .map(|a| {
+            let (name, line) = applicant_words(a);
+            SceneLink {
+                href: format!("/demo/applicant?at={a}"),
+                name,
+                line,
+            }
+        })
+        .collect();
+    let review = REVIEW_STAGES
+        .iter()
+        .map(|s| {
+            let (name, line) = review_words(s);
+            SceneLink {
+                href: format!("/demo/review?stage={s}"),
+                name,
+                line,
+            }
+        })
+        .collect();
+    let grant = scenario::postgrant::SCENES
+        .iter()
+        .map(|g| {
+            let (name, line) = grant_words(g);
+            SceneLink {
+                href: format!("/demo/grant?at={g}"),
+                name,
+                line,
+            }
+        })
+        .collect();
+    vec![
+        ("Programme", setup),
+        ("Applicants", applicant),
+        ("Review", review),
+        (
+            "Fast flow",
+            scenario::fastflow::LINKS
+                .iter()
+                .map(|(href, name, line)| SceneLink {
+                    href: (*href).to_owned(),
+                    name,
+                    line,
+                })
+                .collect(),
+        ),
+        ("Grants", grant),
+    ]
+}
+
+/// The scene section of the front door.
+fn scenes_html() -> String {
+    let mut groups = String::new();
+    for (title, links) in scene_groups() {
+        let items: String = links
+            .iter()
+            .map(|l| {
+                format!(
+                    "<li><a href=\"{h}\">{n}</a><span class=\"scene-line\">{d}</span></li>\n",
+                    h = esc(&l.href),
+                    n = esc(l.name),
+                    d = esc(l.line),
+                )
+            })
+            .collect();
+        groups.push_str(&format!(
+            "<div class=\"scene-group\"><h3>{t}</h3>\n<ul class=\"scene-list\">\n{items}</ul></div>\n",
+            t = esc(title),
+        ));
+    }
+    format!(
+        "<section class=\"card demo-section\" aria-labelledby=\"demo-scenes\"><h2 id=\"demo-scenes\">Choose a scene</h2>\n\
+<p class=\"muted\">A scene replaces the whole cell and makes new sign-in links.</p>\n\
+<div class=\"scene-groups\">\n{groups}</div></section>\n"
+    )
+}
+
+/// The test controls of the front door: reset, the clock, the fake
+/// forge and the faults of the test mail server.
+fn controls_html() -> String {
+    let link = |href: &str, text: &str| {
+        format!(
+            "<a class=\"btn btn--secondary btn--small\" href=\"{}\">{}</a>",
+            esc(href),
+            esc(text)
+        )
+    };
+    let group = |title: &str, links: Vec<String>| {
+        format!(
+            "<div class=\"control-group\"><h3>{}</h3><p class=\"control-row\">{}</p></div>\n",
+            esc(title),
+            links.join(" ")
+        )
+    };
+    let grant_clock: Vec<String> = crate::grantdemo::CLOCK_LINKS
+        .iter()
+        .map(|(k, t)| link(&format!("/demo/clock?to={k}"), t))
+        .collect();
+    let groups = [
+        group("Cell", vec![link("/demo/reset", "Reset to an empty cell")]),
+        group(
+            "Clock",
+            vec![
+                link("/demo/advance?minutes=60", "Forward 1 hour"),
+                link("/demo/advance?minutes=1440", "Forward 1 day"),
+            ],
+        ),
+        group("Grant clock", grant_clock),
+        group(
+            "Code forge",
+            vec![
+                link(
+                    "/demo/forge/synthetic-sensor-kit",
+                    "Open the public repository",
+                ),
+                link("/demo/forge/fail", "Fail the next checks once"),
+            ],
+        ),
+        group(
+            "Test mail server, once each",
+            vec![
+                link("/demo/mail/fault?kind=refuse451", "Refuse the next message"),
+                link(
+                    "/demo/mail/fault?kind=drop",
+                    "Drop the connection after sending",
+                ),
+                link(
+                    "/demo/mail/fault?kind=lose_reply",
+                    "Accept, then lose the reply",
+                ),
+            ],
+        ),
+    ];
+    format!(
+        "<section class=\"card demo-section\" aria-labelledby=\"demo-controls\"><h2 id=\"demo-controls\">Test controls</h2>\n\
+<p class=\"muted\">Each control changes this cell and comes back to this page.</p>\n{}</section>\n",
+        groups.concat()
+    )
+}
+
 /// The demo page.
 fn page(site: &Site) -> Response {
     let inner = site.inner();
@@ -577,10 +914,12 @@ fn page(site: &Site) -> Response {
     sorted.sort();
     let mut people = String::new();
     for (_, who, account, url, email) in sorted {
+        // The visible words stay short. The accessible name is still
+        // "Sign in as <name>", which the browser tests look for.
         let signin = if site.info.demo_signin {
             match demo_signin::link(&site.info, &inner, account) {
                 Ok(link) => format!(
-                    "<p class=\"btn-row\"><a class=\"btn btn--primary\" data-demo-signin href=\"{l}\" target=\"_blank\" rel=\"noopener\">Sign in as {w}</a></p>\n",
+                    "<a class=\"btn btn--primary btn--small\" data-demo-signin href=\"{l}\" target=\"_blank\" rel=\"noopener\">Sign in<span class=\"visually-hidden\"> as {w}</span></a>",
                     l = esc(&link),
                     w = esc(&who),
                 ),
@@ -589,55 +928,48 @@ fn page(site: &Site) -> Response {
         } else {
             String::new()
         };
+        // The name link stays the first link of the person, and the email
+        // the only `small` (`e2e/navigation/support.ts` `DemoPage`). A person
+        // with no persona name shows the email once, under an enrol link.
+        let name = if who == email {
+            "Enrol a passkey"
+        } else {
+            who.as_str()
+        };
         people.push_str(&format!(
-            "<li class=\"card person\"><p class=\"person-name\"><a href=\"{u}\" target=\"_blank\" rel=\"noopener\">{w}</a> <small>{e}</small></p>\n\
-<p><span data-demo-does>{n}</span></p>\n\
-<p class=\"person-role\"><strong class=\"badge badge--info\" data-demo-role>{r}</strong></p>\n{signin}<p><a data-demo-mailbox href=\"{o}/app/mailbox\" target=\"_blank\" rel=\"noopener\">Mailbox</a> <span class=\"muted\">(after sign-in: the work waiting for this person)</span></p>\n{pmail}</li>\n",
+            "<li class=\"person\"><div class=\"person-main\"><p class=\"person-name\"><a href=\"{u}\" target=\"_blank\" rel=\"noopener\">{w}</a><small>{e}</small></p>\n\
+<p class=\"person-does\"><span data-demo-does>{n}</span></p></div>\n\
+<div class=\"person-side\"><strong class=\"badge badge--neutral\" data-glyph data-demo-role>{r}</strong>{signin}</div></li>\n",
             u = esc(&url),
-            w = esc(&who),
+            w = esc(name),
             e = esc(&email),
             r = esc(&roles_of(&inner, account)),
             n = esc(&short_line(&inner, account)),
-            pmail = crate::maildemo::person_html(&inner, &email),
-            o = esc(&site.info.origin),
         ));
     }
     let auth = lock(&inner.auth);
     if people.is_empty() {
-        people.push_str("<li>Every sign-in link of this scene is used. Signed-in people sign in again at <a href=\"");
+        people.push_str("<li class=\"person\">Every sign-in link of this scene is used. Signed-in people sign in again at <a href=\"");
         people.push_str(&esc(&format!("{}/auth/login", site.info.origin)));
-        people.push_str("\" target=\"_blank\" rel=\"noopener\">/auth/login</a>.</li>\n");
+        people.push_str("\" target=\"_blank\" rel=\"noopener\">the sign-in page</a>.</li>\n");
     }
+    // Each row starts "<kind> to <address>:", which the browser tests read.
     let mut mail = String::new();
     for m in auth.all_messages().iter().rev() {
         mail.push_str(&format!(
-            "<li>{k} to {t}: <a href=\"{l}\" target=\"_blank\" rel=\"noopener\">open</a></li>\n",
+            "<li><code>{k}</code> to {t}: <a href=\"{l}\" target=\"_blank\" rel=\"noopener\">Open the link</a></li>\n",
             k = esc(m.kind),
             t = esc(&m.to),
             l = esc(&m.link),
         ));
     }
     if mail.is_empty() {
-        mail.push_str("<li>No message yet. A sign-up on the cell puts its proof link here.</li>\n");
+        mail.push_str(
+            "<li class=\"muted\">No message yet. A sign-up on the cell puts its link here.</li>\n",
+        );
     }
     drop(auth);
     let now = inner.ports.clock.read().micros();
-    let review: String = REVIEW_STAGES
-        .iter()
-        .map(|s| format!("<a href=\"/demo/review?stage={s}\">{s}</a> "))
-        .collect();
-    let applicant: String = APPLICANT_AT
-        .iter()
-        .map(|a| format!("<a href=\"/demo/applicant?at={a}\">{a}</a> "))
-        .collect();
-    let grant: String = scenario::postgrant::SCENES
-        .iter()
-        .map(|g| format!("<a href=\"/demo/grant?at={g}\">{g}</a> "))
-        .collect();
-    let clocks: String = crate::grantdemo::CLOCK_LINKS
-        .iter()
-        .map(|(k, t)| format!("<a href=\"/demo/clock?to={k}\">{t}</a> "))
-        .collect();
     let mailbox = crate::maildemo::section_html(&inner);
     let origin = esc(&site.info.origin);
     let public = public_calls_path(&inner)
@@ -648,13 +980,13 @@ fn page(site: &Site) -> Response {
             )
         })
         .unwrap_or_default();
-    let scene = esc(&inner.scene());
-    // Lane m5/polish-access: the bank details of the grant and their P-36
+    let scene = scene_html(&inner.scene());
+    // Lane m5/polish-access: the bank details of the grant and their
     // hold, so the presenter knows when a release can pass (I-33).
     let bank = scenario::postgrant::bank_status(&inner)
         .map(|b| {
             format!(
-                "<p id=\"demo-bank\" data-verified=\"{v}\">{s}</p>\n",
+                "<p id=\"demo-bank\" class=\"callout callout--info\" data-verified=\"{v}\">{s}</p>\n",
                 v = b.verified,
                 s = esc(&b.sentence(now))
             )
@@ -664,15 +996,15 @@ fn page(site: &Site) -> Response {
     let (inbox_link, inbox_line) = if site.info.demo_signin {
         (
             "<a class=\"tool-link\" data-demo-link=\"inbox\" href=\"/demo/inbox\">Demo inbox</a>",
-            "<p><a data-demo-link=\"inbox-line\" href=\"/demo/inbox\">Demo inbox</a>: every email the cell would send, with its link and code, so \"Send me a link\" works without an email server.</p>\n",
+            "<p class=\"muted\">Every email the cell would send also lands in the <a data-demo-link=\"inbox-line\" href=\"/demo/inbox\">demo inbox</a>, with its link and code.</p>\n",
         )
     } else {
         ("", "")
     };
     let how = if site.info.demo_signin {
-        "Choose \"Sign in as\" to open the person's home page in one click, with no passkey. Use one browser profile per person, such as a new incognito window each. Pages signed in this way say \"Demo sign-in\" in the top bar. That button switches to another person of the scene in the same tab. The name link enrols a passkey instead, and works once."
+        "\u{201c}Sign in\u{201d} opens the person\u{2019}s home page with no passkey. Use one browser profile per person. The name link enrols a passkey instead, and works once."
     } else {
-        "Open each name link in its own incognito window and choose \"Create a passkey\". The person is signed in and lands on the home page, which links to their work. A link works once."
+        "Open each name link in its own private window and create a passkey. A link works once."
     };
     let body = format!(
         "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
@@ -680,34 +1012,33 @@ fn page(site: &Site) -> Response {
 <title>FSTP demo, cell {name}</title>\
 <link rel=\"stylesheet\" href=\"/demo/tokens.css\"><link rel=\"stylesheet\" href=\"/demo/front-door.css\"></head><body>\n\
 <header class=\"site-header\"><div class=\"topbar\"><span class=\"brand\"><span class=\"brand-mark\" aria-hidden=\"true\">F</span><span>FSTP demo</span></span>\
-<span class=\"topbar-spacer\"></span>{inbox_link}{public}<a class=\"tool-link\" href=\"{origin}/app/calls\" target=\"_blank\" rel=\"noopener\">Open calls on the cell</a></div></header>\n\
-<main id=\"main\">\n\
-<h1>FSTP demo, cell {name}</h1>\n\
-<p id=\"demo-scene\" class=\"scene\">Scene: <strong>{scene}</strong></p>\n{bank}\
-<p class=\"muted\">Test cell with synthetic data only. Cell: <a href=\"{origin}/auth/login\" target=\"_blank\" rel=\"noopener\">{origin}</a>. \
-Cell clock: {now} µs. This page never reloads by itself: <a href=\"/demo\">refresh it</a> to see new messages and links.</p>\n\
-<p>{how}</p>\n\
-<h2>People of this scene</h2>\n<ul class=\"people\">\n{people}</ul>\n\
-<h2>Messages the cell sent</h2>\n{inbox_line}<p>An email from the platform carries ids, a time and one link into the platform, never proposal content (I-27). Inside, each person's Mailbox (top bar, and the line on their home page) lists the same work and links to where it happens.</p>\n<p>Newest first. <a href=\"/demo\">Refresh this page</a> after a sign-up to see its message. To sign up, open {origin}/auth/signup, send a synthetic address such as demo@e2e.invalid, then open its link here.</p>\n<ul>\n{mail}</ul>\n\
-<h2>Scenes</h2>\n<p>Each scene replaces the whole cell state and makes new links.</p>\n\
-<p>Review: {review}</p>\n<p>Applicant: {applicant}</p>\n\
-<p>Programme editor: <a href=\"/demo/setup\">{setup}</a> (programme manager M1 holds a fully built draft: every step validates and the review shows its previews)</p>\n\
-<p>Grant (post-grant lifecycle): {grant}</p>\n{fast}\
-<p><a href=\"/demo/reset\">Reset</a> (an empty cell and its first tenant admin)</p>\n\
-<p>Clock: <a href=\"/demo/advance?minutes=60\">+60 minutes</a> <a href=\"/demo/advance?minutes=1440\">+1 day</a></p>\n\
-<p>Grant clock: {clocks}</p>\n\
-<p>Fake forge: <a href=\"/demo/forge/synthetic-sensor-kit\">the public repository</a> | <a href=\"/demo/forge/fail\">Make the next checks fail (the forge answers 404 once)</a></p>\n\
+<span class=\"topbar-spacer\"></span><nav class=\"demo-tools\" aria-label=\"Demo tools\">{inbox_link}{public}</nav></div></header>\n\
+<main id=\"main\" class=\"demo\">\n\
+<h1>FSTP demo</h1>\n\
+<p class=\"demo-intro\">A test cell with synthetic data only. Nothing here reaches a real person.</p>\n\
+<dl class=\"demo-facts\"><div><dt>Scene</dt><dd id=\"demo-scene\">{scene}</dd></div>\
+<div><dt>Cell date</dt><dd>{date}</dd></div>\
+<div><dt>Cell</dt><dd><a href=\"{origin}/auth/login\" target=\"_blank\" rel=\"noopener\">{origin}</a></dd></div></dl>\n\
+<p class=\"muted\">This page does not reload by itself. <a href=\"/demo\">Refresh it</a> to see new people and messages.</p>\n\
+{bank}{scenes}\
+<section class=\"card demo-section\" aria-labelledby=\"demo-people\"><h2 id=\"demo-people\">People of this scene</h2>\n<ul class=\"people\">\n{people}</ul>\n\
+<p class=\"muted\">{how}</p></section>\n\
+{controls}\
+<section class=\"card demo-section\" aria-labelledby=\"demo-messages\"><h2 id=\"demo-messages\">Messages the cell sent</h2>\n\
+{inbox_line}<p class=\"muted\">Platform emails contain identifiers, a timestamp and a link. Newest first. To try one, sign up on the cell with an address such as demo@e2e.invalid, then refresh this page.</p>\n\
+<ul class=\"message-list\">\n{mail}</ul></section>\n\
 {mailbox}\
 </main>\n</body></html>\n",
         name = esc(site.info.name),
-        setup = scenario::setup::SCENE,
-        fast = scenario::fastflow::links_html(),
+        date = esc(&date_time(now)),
+        scenes = scenes_html(),
+        controls = controls_html(),
     );
-    let mut r = Response::with_body(
-        StatusCode::OK,
-        "text/html; charset=utf-8",
-        body.into_bytes(),
-    );
+    html(body.into_bytes())
+}
+
+fn html(bytes: Vec<u8>) -> Response {
+    let mut r = Response::with_body(StatusCode::OK, "text/html; charset=utf-8", bytes);
     let _ = r.headers.try_insert("cache-control", "no-store");
     let _ = r.headers.try_insert(
         "content-security-policy",
@@ -768,8 +1099,8 @@ fn inbox(site: &Site) -> Response {
 <title>Demo inbox, cell {name}</title>\
 <link rel=\"stylesheet\" href=\"/demo/tokens.css\"><link rel=\"stylesheet\" href=\"/demo/front-door.css\"></head><body>\n\
 <header class=\"site-header\"><div class=\"topbar\"><span class=\"brand\"><span class=\"brand-mark\" aria-hidden=\"true\">F</span><span>FSTP demo</span></span>\
-<span class=\"topbar-spacer\"></span><a class=\"tool-link\" href=\"/demo\">Back to the demo page</a></div></header>\n\
-<main id=\"main\">\n\
+<span class=\"topbar-spacer\"></span><nav class=\"demo-tools\" aria-label=\"Demo tools\"><a class=\"tool-link\" href=\"/demo\">Back to the demo page</a></nav></div></header>\n\
+<main id=\"main\" class=\"demo\">\n\
 <h1>Demo inbox</h1>\n\
 <p>The demo cell sends no email. Every email it would send lands here instead: a sign-up link and its code, a sign-in link, a passkey link or an invitation. Open a link to go on as the person it was sent to.</p>\n\
 <p>To try it, open <a href=\"{origin}/auth/login\" target=\"_blank\" rel=\"noopener\">the sign-in page</a> or <a href=\"{origin}/auth/signup\" target=\"_blank\" rel=\"noopener\">the sign-up page</a>, give a synthetic address such as demo@e2e.invalid, choose \"Send me a link\", then <a href=\"/demo/inbox\">refresh this page</a>. Newest first.</p>\n\
@@ -777,24 +1108,47 @@ fn inbox(site: &Site) -> Response {
 </main>\n</body></html>\n",
         name = esc(site.info.name),
     );
-    let mut r = Response::with_body(
-        StatusCode::OK,
-        "text/html; charset=utf-8",
-        body.into_bytes(),
-    );
-    let _ = r.headers.try_insert("cache-control", "no-store");
-    let _ = r.headers.try_insert(
-        "content-security-policy",
-        "default-src 'none'; style-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
-    );
-    let _ = r.headers.try_insert("x-content-type-options", "nosniff");
-    let _ = r.headers.try_insert("referrer-policy", "no-referrer");
-    r
+    html(body.into_bytes())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::esc;
+    use super::{date_time, esc, relative};
+
+    /// One day of the cell clock in microseconds.
+    const DAY: i64 = 86_400_000_000;
+
+    /// 2026-10-30T09:00:00Z, the demo cell's first reading.
+    const NOW: i64 = 1_793_350_800_000_000;
+
+    /// The front door shows a clock reading as a date, never as a count.
+    #[test]
+    fn date_time_reads_as_a_date() {
+        assert_eq!(date_time(NOW), "30 October 2026, 09:00 UTC");
+        assert_eq!(date_time(0), "1 January 1970, 00:00 UTC");
+        // A leap day, and a reading before 1970.
+        assert_eq!(
+            date_time(1_709_164_800_000_000),
+            "29 February 2024, 00:00 UTC"
+        );
+        assert_eq!(date_time(-DAY), "31 December 1969, 00:00 UTC");
+    }
+
+    /// Dates near the cell's now read relative to it.
+    #[test]
+    fn relative_reads_from_the_cell_date() {
+        assert_eq!(relative(NOW, NOW), "today at 09:00");
+        assert_eq!(relative(NOW + DAY, NOW), "tomorrow at 09:00");
+        assert_eq!(relative(NOW - DAY, NOW), "yesterday at 09:00");
+        assert_eq!(
+            relative(NOW + 14 * DAY, NOW),
+            "in 14 days, on 13 November 2026"
+        );
+        assert_eq!(
+            relative(NOW - 7 * DAY, NOW),
+            "7 days ago, on 23 October 2026"
+        );
+    }
 
     /// The page escapes every value it shows.
     #[test]

@@ -213,3 +213,18 @@ test("r_ev_05_mailbox_stage2_message_names_its_question", () => {
   eq(String(mailboxLabel(messageKey(m), labelArgs(m, MAILBOX_LABELS[messageKey(m)] ?? ""))), "Answer question 2 on proposal 11", "the label");
   eq(readMailbox(reply([{ ...one, question: "first" }])), null, "a question is a decimal id");
 });
+
+/** R-NF-04: a label that names a programme shows its saved name, or the plain words, never its number. */
+test("r_nf_04_mailbox_labels_name_the_programme_not_its_number", () => {
+  const b = readMailbox(reply([msg("role.granted", false)]));
+  const m = b?.messages[0];
+  assert(m !== undefined, "the message");
+  const key = labelKey("role.granted");
+  const template = MAILBOX_LABELS[key] ?? "";
+  const named = String(mailboxLabel(key, labelArgs(m, template, new Map([["18", "Synthetic Calls"]]), "a programme")));
+  eq(named, "You hold a new role in Synthetic Calls. Your home page lists your roles", "by its saved name");
+  const unnamed = String(mailboxLabel(key, labelArgs(m, template, new Map([["99", "Other"]]), "a programme")));
+  eq(unnamed, "You hold a new role in a programme. Your home page lists your roles", "plain words without a name");
+  assert(!named.includes("18") && !unnamed.includes("18"), "never the programme number");
+  eq(labelArgs(m, "Proposal {proposal}", new Map([["18", "Synthetic Calls"]]), "a programme"), { proposal: "11" }, "no name for a label that names none");
+});

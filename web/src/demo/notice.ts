@@ -13,6 +13,7 @@
 //   only, and the page retries the command as after a passkey, so every
 //   other guard still runs. Escape and Cancel still cancel.
 
+import { h } from '../auth/dom.js';
 import { post, ok } from '../auth/api.js';
 import { createI18n } from '../auth/i18n.js';
 import { showNotice } from './banner.js';
@@ -76,6 +77,14 @@ function watch(): void {
   showNotice();
   stepUp();
 }
+
+document.addEventListener('fstp-invitation-sent', (event) => {
+  if (!(event instanceof CustomEvent) || !(event.target instanceof HTMLElement) || typeof event.detail !== 'string') return;
+  event.target.replaceChildren(
+    i18n.label('invitation.collected', { email: event.detail }), ' ',
+    h('a', { href: '/auth/demo-signin/mail' }, [i18n.label('invitation.mail')]),
+  );
+});
 
 watch();
 new MutationObserver(watch).observe(document.body, { childList: true, subtree: true });

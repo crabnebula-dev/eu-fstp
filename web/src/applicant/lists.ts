@@ -6,8 +6,12 @@
 
 import { h } from "../core/dom.js";
 import { call } from "./client.js";
-import { APP, dayTime, frame, run, showFailure, stateLabel, t } from "./ui.js";
+import { APP, dayTime, frame, run, showFailure, t } from "./ui.js";
 import { type Notice, decodeNotices, decodeOwnProposals } from "./wire.js";
+import { emptyState } from "../ui/feedback.js";
+import { button } from "../ui/button.js";
+import { stateBadge } from "../ui/format.js";
+import { resourceList } from "../ui/list.js";
 
 /** Mounts the list of the caller's proposals. */
 export function mountProposals(): void {
@@ -18,21 +22,21 @@ export function mountProposals(): void {
       showFailure(f, r.failure);
       return;
     }
-    if (r.value.length === 0) {
-      f.main.append(h("p", {}, [t("proposals.empty")]));
-    }
+    // One row per proposal: its title as the link, its state on the right
+    // in words with the formal name kept (I-96).
     f.main.append(
-      h(
-        "ul",
-        { id: "proposals-list", class: "fstp-list" },
-        r.value.map((p) =>
-          h("li", { "data-state": p.state }, [
-            h("a", { href: APP.proposal(p.proposal) }, [p.title === "" ? t("proposal.untitled") : p.title]),
-            " ",
-            h("span", { class: "badge badge--info" }, [stateLabel(p.state)]),
-          ]),
-        ),
-      ),
+      resourceList({
+        id: "proposals-list",
+        label: t("proposals.title"),
+        items: r.value,
+        item: (p) => ({
+          data: { "data-state": p.state },
+          title: p.title === "" ? t("proposal.untitled") : p.title,
+          href: APP.proposal(p.proposal),
+          actions: [stateBadge(p.state)],
+        }),
+        empty: { icon: "file-text", title: t("proposals.empty_title"), text: t("proposals.empty"), actions: [button({ kind: "link", href: APP.calls, label: t("proposals.empty_action"), variant: "primary" })] },
+      }),
     );
   });
 }
@@ -51,7 +55,7 @@ export function mountNotices(): void {
       return;
     }
     if (r.value.length === 0) {
-      f.main.append(h("p", {}, [t("notices.empty")]));
+      f.main.append(emptyState({ icon: "bell", title: t("notices.empty_title"), text: t("notices.empty") }));
     }
     f.main.append(
       h(

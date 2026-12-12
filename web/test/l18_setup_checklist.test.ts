@@ -20,9 +20,9 @@ function same<T>(got: T, want: T): void {
   eq(got, want, "the checklist value");
 }
 
-const A1: AdminRow = { account: "41", handle: "synthetic-a1", verified: false };
-const A2: AdminRow = { account: "42", handle: "synthetic-a2", verified: false };
-const NONE: ActivationView = { state: "not_requested", request: null, requestedBy: null, approvedBy: null };
+const A1: AdminRow = { account: "41", handle: "synthetic-a1", verified: false, current: false };
+const A2: AdminRow = { account: "42", handle: "synthetic-a2", verified: false, current: false };
+const NONE: ActivationView = { state: "not_requested", request: null, requestedBy: null, approvedBy: null, completed: false };
 
 function steps(status: StepStatus): Record<string, StepStatus> {
   const out: Record<string, StepStatus> = {};
@@ -60,13 +60,15 @@ test("adr026_sod18_checklist_ends_with_the_other_admins_approval", () => {
   ];
   same(checklist({ admins: verified, signatories: [], statuses: steps("open"), activation: NONE }).next, "signatories");
   same(checklist({ admins: verified, signatories: both(), statuses: steps("open"), activation: NONE }).next, "steps");
-  same(checklist({ admins: verified, signatories: both(), statuses: steps("validated"), activation: NONE }).next, "activation_requested");
-  const requested: ActivationView = { state: "requested", request: "7", requestedBy: "41", approvedBy: null };
+  same(checklist({ admins: verified, signatories: both(), statuses: steps("validated"), activation: NONE }).next, "completed");
+  same(checklist({ admins: verified, signatories: both(), statuses: steps("validated"), activation: { ...NONE, completed: true } }).next, "activation_requested");
+  const requested: ActivationView = { state: "requested", request: "7", requestedBy: "41", approvedBy: null, completed: true };
   const r = checklist({ admins: verified, signatories: both(), statuses: steps("validated"), activation: requested });
   same(r.next, "activation_approved");
   same(r.rows.find((x) => x.item === "activation_approved")?.actor, "other_admin");
-  const active: ActivationView = { state: "active", request: "7", requestedBy: "41", approvedBy: "42" };
+  const active: ActivationView = { state: "active", request: "7", requestedBy: "41", approvedBy: "42", completed: true };
   same(checklist({ admins: verified, signatories: both(), statuses: steps("validated"), activation: active }).next, null);
+  same(checklist({ admins: verified, signatories: both(), statuses: steps("validated"), activation: { ...active, completed: false } }).next, "completed");
 });
 
 /** ADR-026 record of lane L18: the account number is the form `fstp-vault verify-first-admin` takes. */
@@ -86,4 +88,18 @@ test("r_nf_04_checklist_labels_exist", () => {
       assert(typeof label === "string" && label !== "", `${key} has no label`);
     }
   }
+});
+
+/** R-TN-01, SoD-07: skipped Agreements counts and every administrator must be verified. */
+test("r_tn_01_checklist_counts_required_steps_and_every_administrator", () => {
+  const admins = [
+    { ...A1, verified: true },
+    { ...A2, verified: true },
+    { account: "43", handle: "synthetic-a3", current: false, verified: false },
+  ];
+  const input = { admins, signatories: both(), statuses: { ...steps("validated"), agreements: "skipped" as const }, activation: NONE };
+  const { rows, next } = checklist(input);
+  same(rows.find((row) => row.item === "steps")?.done, true);
+  same(next, "verified");
+  same(checklist({ ...input, admins: admins.map((a) => ({ ...a, verified: true })) }).next, "completed");
 });

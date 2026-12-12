@@ -2,68 +2,91 @@
 // SoD-13, D3; M4 design sections 2.2 and 3.2).
 //
 // `#invite-form` invites one person to one role (`creator.invite`).
-// `#invitations` lists every invitation of the programme with its state
-// and the live separation of duties check: `pass`, `fail`, or
-// `unchecked` while the invitee has no account yet. A failed check names
-// the rule only, never an account (R-CF-03). The grant itself happens on
-// the people admin page, with its own step-up.
+// `#invitations` is a data table of every invitation of the programme
+// with its state and the live separation of duties check: `pass`,
+// `fail`, or `unchecked` while the invitee has no account yet. A failed
+// check names the rule only, never an account (R-CF-03). The grant
+// itself happens on the people admin page, with its own step-up, as the
+// row action of this table.
 
+import { ruleHelp } from "../ui/help.js";
 import { h } from "../core/dom.js";
+import type { Label } from "../core/i18n.js";
 import { labelWithHelp } from "../help/help.js";
 import { hush, warn } from "../creator/frame.js";
 import { anyObject, call, report } from "../creator/ops.js";
 import { ROLES, plausibleEmail, readInvitations, type InvitationRow } from "./model.js";
 import { roleLabel, t } from "./i18n.js";
+import { badge } from "../ui/feedback.js";
+import { type DataRowActions, dataTable } from "../ui/list.js";
+import { section } from "../ui/layout.js";
+import type { Tone } from "../ui/types.js";
 
-/** The `li` of one invitation, with its state and SoD check as attributes and text. */
-export function invitationItem(row: InvitationRow): HTMLElement {
-  const sod =
-    row.sod === "pass"
-      ? t.label("people.sod.pass")
-      : row.sod === "fail"
-        ? row.rule === null
-          ? t.label("people.sod.fail")
-          : t.label("people.sod.fail_rule", { rule: row.rule })
-        : t.label("people.sod.unchecked");
-  const state =
+function stateBadge(row: InvitationRow): HTMLElement {
+  const [tone, text]: [Tone, Label] =
     row.state === "invited"
-      ? t.label("people.state.invited")
+      ? ["info", t.label("people.state.invited")]
       : row.state === "accepted"
-        ? t.label("people.state.accepted")
+        ? ["info", t.label("people.state.accepted")]
         : row.state === "verified"
-          ? t.label("people.state.verified")
-          : t.label("people.state.granted");
-  return h(
-    "li",
-    { "data-invitation": row.id, "data-email": row.email, "data-sod": row.sod, "data-state": row.state },
-    [
-      h("span", { class: "fstp-email" }, [row.email]),
-      " ",
-      t.label("people.invitation.summary", { role: roleLabel(row.role), state, sod }),
-    ],
-  );
+          ? ["success", t.label("people.state.verified")]
+          : ["success", t.label("people.state.granted")];
+  return badge({ tone, text });
 }
 
-/** Reads the invitations of `p` into `list`. False when the read failed, shown in `alert`. */
+function sodBadge(row: InvitationRow): HTMLElement {
+  const [tone, text]: [Tone, Label] =
+    row.sod === "pass"
+      ? ["success", t.label("people.sod.pass")]
+      : row.sod === "fail"
+        ? ["error", row.rule === null ? t.label("people.sod.fail") : t.label("people.sod.fail_rule")]
+        : ["neutral", t.label("people.sod.unchecked")];
+  return badge({ tone, text });
+}
+
+/**
+ * The invitations as a data table, `#invitations`: the email, the role,
+ * and the state and SoD check as badges. Each row carries them as
+ * attributes too. `actions` adds the row actions of the people admin page.
+ */
+export function invitationsTable(rows: readonly InvitationRow[], actions?: DataRowActions<InvitationRow>): HTMLElement {
+  return dataTable<InvitationRow>({
+    id: "invitations",
+    caption: t.label("people.invitations.title"),
+    primary: { header: t.label("people.col.email"), cell: (row) => ({ title: row.email }) },
+    columns: [
+      { header: t.label("people.col.role"), cell: (row) => [roleLabel(row.role)] },
+      {
+        header: t.label("people.col.status"),
+        kind: "badges",
+        cell: (row) => [stateBadge(row), sodBadge(row), ...(row.sod === "fail" ? ruleHelp(row.rule) : [])],
+      },
+    ],
+    rows,
+    rowHooks: (row) => ({ data: { "data-invitation": row.id, "data-email": row.email, "data-sod": row.sod, "data-state": row.state } }),
+    ...(actions === undefined ? {} : { actions }),
+    missing: t.label("people.missing"),
+    empty: { icon: "users", title: t.label("people.invitations.none_title"), text: t.label("people.invitations.none") },
+  });
+}
+
+/** Reads the invitations of `p` into `holder`. Null when the read failed, shown in `alert`. */
 export async function loadInvitations(
   p: string,
   alert: HTMLElement,
-  list: HTMLElement,
-  item: (row: InvitationRow) => HTMLElement = invitationItem,
+  holder: HTMLElement,
+  actions?: DataRowActions<InvitationRow>,
 ): Promise<InvitationRow[] | null> {
   const o = await call("creator.invitations", [p], undefined, (v) => readInvitations(v) !== null);
   if (report(alert, o) || o.kind !== "done") return null;
   const rows = readInvitations(o.body) ?? [];
-  list.replaceChildren(...rows.map(item));
-  if (rows.length === 0) {
-    list.append(h("li", {}, [t.label("people.invitations.none")]));
-  }
+  holder.replaceChildren(invitationsTable(rows, actions));
   return rows;
 }
 
 /** The invitation form and list of programme `p`. Refusals show in `alert`. */
 export function inviteSection(p: string, alert: HTMLElement): HTMLElement {
-  const list = h("ul", { id: "invitations", "aria-labelledby": "invitations-title" });
+  const list = h("div", {});
   const email = h("input", { id: "invite-email", type: "email", autocomplete: "off", spellcheck: "false", required: true });
   const role = h("select", { id: "invite-role" }, ROLES.map((r) => h("option", { value: r }, [roleLabel(r)])));
   const organisation = h("input", { id: "invite-organisation", type: "text", inputmode: "numeric", autocomplete: "off" });
@@ -118,12 +141,15 @@ export function inviteSection(p: string, alert: HTMLElement): HTMLElement {
     })();
   });
   void loadInvitations(p, alert, list);
-  return h("section", { id: "people-invitations", "aria-labelledby": "invite-title" }, [
-    h("h2", { id: "invite-title" }, [t.label("people.invite.title")]),
-    h("p", {}, [t.label("people.invite.intro")]),
-    form,
-    status,
-    h("h3", { id: "invitations-title" }, [t.label("people.invitations.title")]),
-    list,
-  ]);
+  return section({
+    id: "people-invitations",
+    titleId: "invite-title",
+    title: t.label("people.invite.title"),
+    body: [
+      h("p", {}, [t.label("people.invite.intro")]),
+      form,
+      status,
+      list,
+    ],
+  });
 }

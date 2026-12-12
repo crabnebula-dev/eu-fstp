@@ -19,13 +19,15 @@
 // run the same logic.
 
 import { h } from "../../core/dom.js";
-import { busy, frame, hush, ready } from "../frame.js";
+import { button } from "../../ui/button.js";
+import { progressBar } from "../../ui/kit.js";
+import { frame, hush, ready } from "../frame.js";
 import { t } from "../i18n.js";
-import { CREATOR_STEPS, activationGate, readPreview, type Draft, type Report, type ReportResult } from "../model.js";
+import { CREATOR_STEPS, activationGate, activationSummaryKey, readPreview, type Draft, type Report, type ReportResult } from "../model.js";
 import { anyObject, call, report } from "../ops.js";
 import { stepStates } from "../../studio/model.js";
-import { STUDIO_PATHS, kicker, notOpenNote } from "../../studio/view.js";
-import { checkText, link, loadDraft, loadReport, queue, stepNav, stepTitle } from "./common.js";
+import { notOpenNote } from "../../studio/view.js";
+import { checkSummary, checkText, failed, loadDraft, loadReport, overviewLink, queue, stepTitle } from "./common.js";
 
 const PREVIEWS = [
   ["guide", "preview-guide"],
@@ -65,9 +67,25 @@ export function reviewParts(
   const list = h("ul", { id: "report", "aria-labelledby": "report-title" });
   const summary = h("p", { id: "report-summary", role: "status" });
   const status = h("p", { id: "activation-status", role: "status" });
-  const request = h("button", { id: "request-activation", type: "button", class: "fstp-primary", disabled: true }, [
-    t.label("creator.review.request"),
-  ]);
+  const request = button({
+    kind: "action",
+    id: "request-activation",
+    label: t.label("creator.review.request"),
+    variant: "primary",
+    disabled: true,
+    onFailure: failed(alert),
+    onPress: () =>
+      write(async () => {
+        const rev = current?.revision;
+        if (rev === undefined) return;
+        hush(alert);
+        const o = await call("creator.request_activation", [p], { revision: rev }, anyObject);
+        if (report(alert, o)) return;
+        status.setAttribute("data-status", "requested");
+        status.textContent = t.label("creator.review.requested");
+        opts.onRequested?.();
+      }),
+  });
   let current: Report | null = null;
   /** Acknowledgements sent or waiting. */
   let inflight = 0;
@@ -75,10 +93,7 @@ export function reviewParts(
   const gate = (): void => {
     const results = current?.results ?? [];
     const g = activationGate(results);
-    summary.textContent = t.label("creator.review.summary", {
-      failures: String(g.failures),
-      warnings: String(g.unacknowledged),
-    });
+    summary.textContent = t.label(activationSummaryKey(g));
     if (current !== null && g.canRequest) {
       request.removeAttribute("disabled");
     } else {
@@ -91,15 +106,20 @@ export function reviewParts(
       "li",
       { "data-check": r.check, "data-severity": r.severity, "data-acknowledged": r.acknowledged ? "true" : "false" },
       [
-        h("strong", {}, [r.severity === "failure" ? t.label("creator.severity.failure") : t.label("creator.severity.warning")]),
+        h("strong", {}, [r.severity === "failure"
+            ? t.label("creator.severity.failure")
+            : t.label(r.acknowledged ? "creator.severity.acknowledged" : "creator.severity.warning")]),
         " ",
-        checkText(r.check, r.values, r.field),
+        ...checkSummary(r),
       ],
     );
     if (r.severity === "warning" && !r.acknowledged) {
-      const ack = h("button", { type: "button", "data-action": "acknowledge" }, [
-        t.label("creator.review.acknowledge", { check: checkText(r.check, []) }),
-      ]);
+      const ack = button({
+        kind: "plain",
+        data: { "data-action": "acknowledge" },
+        label: t.label("creator.review.acknowledge", { check: checkText(r.check, []) }),
+        variant: "secondary",
+      });
       ack.addEventListener("click", () => {
         if (current === null) return;
         // Shown as acknowledged at once, so it cannot be pressed twice.
@@ -154,22 +174,6 @@ export function reviewParts(
     opts.onReport?.(current);
   };
 
-  request.addEventListener(
-    "click",
-    busy(request, () =>
-      write(async () => {
-        const rev = current?.revision;
-        if (rev === undefined) return;
-        hush(alert);
-        const o = await call("creator.request_activation", [p], { revision: rev }, anyObject);
-        if (report(alert, o)) return;
-        status.setAttribute("data-status", "requested");
-        status.textContent = t.label("creator.review.requested");
-        opts.onRequested?.();
-      }),
-    ),
-  );
-
   const regions = PREVIEWS.map(([kind, id]) => {
     const region = h("section", { id, "aria-labelledby": `${id}-title`, class: "fstp-preview" });
     return { kind, id, region };
@@ -222,29 +226,28 @@ export function reviewParts(
 export function mount(p: string): void {
   const s = CREATOR_STEPS.find((x) => x.id === "review");
   if (s === undefined) return;
-  const { main, alert } = frame({ title: t.label("creator.studio.title"), alertId: "creator-error" });
+  const { main, alert } = frame({ title: t.label("creator.step.review"), alertId: "creator-error" });
   document.title = stepTitle(s);
-  let nav = stepNav(p, "review", null);
+  main.classList.add("step-page");
   const notOpen = h("div", {});
+  main.prepend(
+    overviewLink(p),
+    progressBar(s.number, CREATOR_STEPS.length, t.label("creator.step.of", { n: String(s.number), total: String(CREATOR_STEPS.length) }), "creator-step-progress"),
+  );
   main.append(
-    h("p", { class: "voyage-label" }, [t.label("studio.spec_name")]),
-    nav,
     notOpen,
-    h("p", { class: "card-kicker" }, [kicker("review")]),
-    h("h2", { id: "creator-step-heading" }, [stepTitle(s)]),
-    h("p", {}, [link(STUDIO_PATHS.approval(p), t.label("studio.overview.approval_link"))]),
+    h("p", { class: "question-help" }, [t.label("creator.intro.review")]),
   );
   /** Draws the step navigation from the report. */
   const showSteps = (current: Report | null): void => {
-    const fresh = stepNav(p, "review", current);
-    nav.replaceWith(fresh);
-    nav = fresh;
     const mine = stepStates(current).find((x) => x.id === "review");
     notOpen.replaceChildren(...(mine !== undefined && !mine.open ? [notOpenNote()] : []));
   };
   const write = queue();
   const parts = reviewParts(p, alert, write);
 
+  // Plain headings, not kit sections: in the app shell a section drops
+  // the top margin of its first heading, which would close up this page.
   main.append(
     h("h2", { id: "report-title" }, [t.label("creator.review.report")]),
     parts.summary,

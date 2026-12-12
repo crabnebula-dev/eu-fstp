@@ -307,11 +307,16 @@ impl Prober for CellTenantProber {
         }
     }
 
-    async fn sending_domain(&self, domain: &str) -> ProbeOutcome {
+    async fn sending_domain(&self, domain: &str) -> fstp_api_core::port::DomainProbe {
+        use fstp_api_core::port::DomainProbe;
         match &self.0 {
-            Some(t) => outcome(t.domain(domain).await),
-            None => ProbeOutcome::Fail,
+            Some(t) => DomainProbe::Records(t.domain(domain).await),
+            None => DomainProbe::Aggregate(ProbeOutcome::Fail),
         }
+    }
+
+    fn dkim_selector(&self) -> Option<&str> {
+        self.0.as_ref().and_then(|t| t.dkim_selector())
     }
 
     async fn channels(&self, matrix: bool, whatsapp: bool) -> ProbeOutcome {

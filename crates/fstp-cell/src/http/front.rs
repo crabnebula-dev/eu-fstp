@@ -438,6 +438,7 @@ impl<B: Backend, L: LogSink> Front<B, L> {
         let serve_pages = pages.is_some();
         let ctx = Arc::new(Ctx {
             backend,
+            web: web.clone(),
             cfg: CellCfg {
                 cell: cfg.cell,
                 origin: format!("https://{}", cfg.host),

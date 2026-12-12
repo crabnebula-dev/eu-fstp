@@ -501,11 +501,15 @@ pub(crate) fn magic_confirm<B>(ctx: &Ctx<B>) -> Reply {
 /// A page route of `crate::routes::page_table` (Public, design section
 /// 11.2): the shell of the compiled pages. A front without pages
 /// registers no page route, so the 404 here is never reached through it.
-pub(crate) fn page_shell<B>(ctx: &Ctx<B>) -> Reply {
-    match ctx.cfg.pages.as_ref() {
-        Some(p) => Reply::fixed(StatusCode::OK, crate::http::pages::HTML, p.shell()),
-        None => Reply::refuse(StatusCode::NOT_FOUND, None, "route"),
-    }
+pub(crate) async fn page_shell<B>(ctx: &Ctx<B>, req: &Request) -> Reply {
+    let Some(pages) = &ctx.cfg.pages else {
+        return Reply::refuse(StatusCode::NOT_FOUND, None, "route");
+    };
+    let shell = match &ctx.web {
+        Some(web) => web.auth_shell(req, pages.shell()).await,
+        None => pages.shell().into(),
+    };
+    Reply::fixed(StatusCode::OK, crate::http::pages::HTML, &shell)
 }
 
 /// An asset route of `crate::routes::page_table` (Public, design section

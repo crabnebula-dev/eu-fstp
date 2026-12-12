@@ -197,6 +197,15 @@ test.describe('field help', () => {
       // tenant, so pick the link that starts a new programme.
       await a2.page.locator('#home-work a[data-work="setup"][href="/app/setup/new"]').click();
       await readyAt(a2.page, /^\/app\/setup\/new$/);
+      await a2.page.setViewportSize({ width: 390, height: 844 });
+      const fieldHelp = a2.page.getByRole('button', { name: 'About Programme name', exact: true });
+      const demoSwitch = a2.page.locator('header .demo-notice');
+      for (const target of [fieldHelp, demoSwitch]) {
+        await expect(target).toBeVisible();
+        const box = await target.boundingBox();
+        expect(box?.width).toBeGreaterThanOrEqual(44);
+        expect(box?.height).toBeGreaterThanOrEqual(44);
+      }
       await toggleHelp(a2.page, 'Programme name', 'wizard stage 1');
       expect(errors(), 'no console error').toEqual([]);
     } finally {

@@ -5,8 +5,9 @@
 // `RecordPlanVersion` records a plan only with at least one task, a
 // milestone in every task, and an amount, a start day and a due day on
 // each milestone (`fstp-domain` `proposal/intake.rs` `check_tasks`). So
-// the form starts with one task holding one milestone, and the applicant
-// adds or removes rows with buttons. A task or milestone that is the
+// the form starts with one task holding one milestone, or with the tasks
+// of the plan the cell holds, and the applicant adds or removes rows with
+// buttons. A task or milestone that is the
 // only one of its kind has no remove button.
 //
 // Each amount is read by `money.ts` and sent as the ADR-006 string typed,
@@ -22,8 +23,10 @@
 import { h } from "../core/dom.js";
 import { field, type FormField } from "../core/forms.js";
 import { type Label } from "../core/i18n.js";
-import { button, fieldError, type SummaryItem, t } from "./ui.js";
-import { type Body, dayOf } from "./wire.js";
+import { t } from "./ui.js";
+import { type Body, type PlanMilestone, dayOf } from "./wire.js";
+import { button } from "../ui/button.js";
+import { showFieldError, type SummaryItem } from "../ui/form.js";
 
 /**
  * The most tasks a form holds, and the most milestones a task holds.
@@ -73,6 +76,27 @@ export interface PlanForm {
   read(): PlanRead;
 }
 
+/** The values one milestone row starts with, as the form's inputs take them. */
+export interface MilestoneStart {
+  readonly amount: string;
+  readonly start: string;
+  readonly due: string;
+}
+
+/**
+ * The rows a form starts with for the plan the cell holds: one list per
+ * task, each milestone as the strings its inputs show. A task with no
+ * milestone is left out, and the bounds of one form apply. With no plan,
+ * or a plan of no task, the form starts with one empty task.
+ */
+export function startRows(tasks: readonly (readonly PlanMilestone[])[] | null): readonly (readonly MilestoneStart[])[] {
+  if (tasks === null) return [];
+  return tasks
+    .filter((ms) => ms.length > 0)
+    .slice(0, MAX_TASKS)
+    .map((ms) => ms.slice(0, MAX_MILESTONES).map((m) => ({ amount: m.amount, start: m.start.text, due: m.due.text })));
+}
+
 function fieldset(id: string, legend: HTMLElement, kids: readonly HTMLElement[]): HTMLFieldSetElement {
   const el = h("fieldset", { id, class: "fstp-group" }, [legend, ...kids]);
   if (!(el instanceof HTMLFieldSetElement)) {
@@ -96,10 +120,10 @@ function dateInput(id: string, label: Label, hint: string): { readonly root: HTM
  * `<prefix>-t<task>-m<milestone>-{amount,start,due}`, numbered from 1
  * in the order the rows were added.
  */
-export function planForm(prefix: string): PlanForm {
+export function planForm(prefix: string, start: readonly (readonly PlanMilestone[])[] | null = null): PlanForm {
   const tasks: TaskRow[] = [];
   const list = h("div", { id: `${prefix}-tasks` });
-  const addTask = button(`${prefix}-add-task`, t("plan.add_task"));
+  const addTask = button({ kind: "plain", id: `${prefix}-add-task`, label: t("plan.add_task"), variant: "secondary" });
   let nextTask = 1;
 
   /** Writes the position of every row into its legend and button texts. */
@@ -131,7 +155,7 @@ export function planForm(prefix: string): PlanForm {
     amountField.root.insertBefore(amountError, amountField.control);
     const start = dateInput(`${id}-start`, t("plan.ms.start"), hint);
     const due = dateInput(`${id}-due`, t("plan.ms.due"), hint);
-    const remove = button(`${id}-remove`, t("plan.remove_milestone", { task: "", milestone: "" }));
+    const remove = button({ kind: "plain", id: `${id}-remove`, label: t("plan.remove_milestone", { task: "", milestone: "" }), variant: "secondary" });
     const legend = h("legend", {});
     const root = fieldset(id, legend, [
       amountField.root,
@@ -184,8 +208,8 @@ export function planForm(prefix: string): PlanForm {
     nextTask += 1;
     const legend = h("legend", {});
     const ms = h("div", {});
-    const add = button(`${id}-add-milestone`, t("plan.add_milestone", { task: "" }));
-    const remove = button(`${id}-remove`, t("plan.remove_task", { task: "" }));
+    const add = button({ kind: "plain", id: `${id}-add-milestone`, label: t("plan.add_milestone", { task: "" }), variant: "secondary" });
+    const remove = button({ kind: "plain", id: `${id}-remove`, label: t("plan.remove_task", { task: "" }), variant: "secondary" });
     const root = fieldset(id, legend, [ms, h("p", { class: "fstp-actions" }, [add, " ", remove])]);
     const task: TaskRow = { root, legend, list: ms, milestones: [], add, remove, next: 1 };
     add.addEventListener("click", () => {
@@ -213,7 +237,21 @@ export function planForm(prefix: string): PlanForm {
   addTask.addEventListener("click", () => {
     newTask()?.milestones[0]?.amount.control.focus();
   });
-  newTask();
+  const fill = (m: MilestoneRow | null | undefined, v: MilestoneStart): void => {
+    if (m === null || m === undefined) return;
+    m.amount.control.value = v.amount;
+    m.start.control.value = v.start;
+    m.due.control.value = v.due;
+  };
+  const rows = startRows(start);
+  if (rows.length === 0) {
+    newTask();
+  }
+  for (const ms of rows) {
+    const task = newTask();
+    if (task === null) break;
+    ms.forEach((v, i) => fill(i === 0 ? task.milestones[0] : addMilestone(task), v));
+  }
 
   const read = (): PlanRead => {
     const errors: SummaryItem[] = [];
@@ -224,13 +262,13 @@ export function planForm(prefix: string): PlanForm {
         const where = { task: String(i + 1), milestone: String(j + 1) };
         const a = m.amount.read();
         const amountMessage = a.ok ? null : t("plan.err.amount", where);
-        fieldError(m.amount.control, m.amount.error, amountMessage);
+        showFieldError(m.amount.control, m.amount.error, amountMessage);
         if (amountMessage !== null) {
           errors.push({ target: m.amount.control, message: amountMessage });
         }
         const start = dayOf(m.start.control.value);
         const startMessage = start === null ? t("plan.err.start", where) : null;
-        fieldError(m.start.control, m.start.error, startMessage);
+        showFieldError(m.start.control, m.start.error, startMessage);
         if (startMessage !== null) {
           errors.push({ target: m.start.control, message: startMessage });
         }
@@ -242,7 +280,7 @@ export function planForm(prefix: string): PlanForm {
             : start !== null && due.text < start.text
               ? t("plan.err.due_before_start", where)
               : null;
-        fieldError(m.due.control, m.due.error, dueMessage);
+        showFieldError(m.due.control, m.due.error, dueMessage);
         if (dueMessage !== null) {
           errors.push({ target: m.due.control, message: dueMessage });
         }

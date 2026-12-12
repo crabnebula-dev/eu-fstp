@@ -8,31 +8,21 @@
 // milestones, each amount an ADR-006 string. Only the lead answers and
 // revises (registry LEAD), so no one else sees those forms.
 
+import { moneyWords, handleNumbers } from "../ui/format.js";
 import { h } from "../core/dom.js";
 import { call } from "./client.js";
 import { loadProposal } from "./load.js";
 import { planForm } from "./planform.js";
 import { leadActionsOffered, stage2Open, stage2Readable, teamReadsOffered } from "./rules.js";
-import {
-  APP,
-  type Frame,
-  type SummaryItem,
-  button,
-  clearAlert,
-  dayTime,
-  errorSummary,
-  fieldError,
-  frame,
-  run,
-  setStatus,
-  showFailure,
-  statusRegion,
-  t,
-  textArea,
-} from "./ui.js";
-import { type Question, decodeAccepted, decodePlanSaved, decodeStage2 } from "./wire.js";
+import { APP, type Frame, dayTime, frame, run, showFailure, t } from "./ui.js";
+import { type PlanRead, type Question, decodeAccepted, decodePlan, decodePlanSaved, decodeStage2 } from "./wire.js";
+import { type SummaryItem, errorSummary, showFieldError, textArea } from "../ui/form.js";
+import { button } from "../ui/button.js";
+import { setStatus, statusRegion } from "../ui/feedback.js";
+import { section } from "../ui/layout.js";
 
 function questionList(questions: readonly Question[]): HTMLElement {
+  const numbers = handleNumbers(questions.map((q) => q.handle));
   if (questions.length === 0) {
     return h("p", {}, [t("stage2.none")]);
   }
@@ -41,7 +31,7 @@ function questionList(questions: readonly Question[]): HTMLElement {
     { id: "stage2-questions", class: "fstp-list" },
     questions.map((q) =>
       h("li", { "data-handle": q.handle }, [
-        h("p", { class: "fstp-meta" }, [t("stage2.from", { handle: q.handle }), " ", t("stage2.asked"), " ", dayTime(q.asked)]),
+        h("p", { class: "fstp-meta" }, [t("stage2.from", { n: String(numbers.get(q.handle) ?? 0) }), " ", t("stage2.asked"), " ", dayTime(q.asked)]),
         h("p", { class: "fstp-text" }, [q.text]),
       ]),
     ),
@@ -49,19 +39,19 @@ function questionList(questions: readonly Question[]): HTMLElement {
 }
 
 function answerForm(f: Frame, id: string, status: HTMLElement): HTMLElement {
-  const answer = textArea("stage2-answer", t("stage2.answer"), { rows: 10 });
-  const send = button("stage2-answer-send", t("stage2.answer_send"), "submit");
+  const answer = textArea({ id: "stage2-answer", label: t("stage2.answer"), rows: 10 });
+  const send = button({ kind: "submit", id: "stage2-answer-send", label: t("stage2.answer_send"), variant: "primary" });
   const form = h("form", { novalidate: true, "aria-label": t("stage2.answer") }, [answer.root, h("p", {}, [send])]);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    clearAlert(f);
+    f.alerts.clear();
     const text = answer.control.value;
     if (text.trim() === "") {
-      fieldError(answer.control, answer.error, t("stage2.answer_required"));
+      showFieldError(answer.control, answer.error, t("stage2.answer_required"));
       answer.control.focus();
       return;
     }
-    fieldError(answer.control, answer.error, null);
+    showFieldError(answer.control, answer.error, null);
     send.disabled = true;
     setStatus(status, "saving", "");
     run(f, async () => {
@@ -78,26 +68,32 @@ function answerForm(f: Frame, id: string, status: HTMLElement): HTMLElement {
   return form;
 }
 
-function revisionForm(f: Frame, id: string, status: HTMLElement): HTMLElement {
-  const summary = errorSummary("stage2-plan-errors");
-  const plan = planForm("stage2-plan");
-  const description = textArea("stage2-plan-description", t("plan.description"), { rows: 8 });
+/**
+ * The revision form. It starts from the current plan (`current`), so the
+ * lead changes what the answers need instead of typing the plan again.
+ * `unread` says the current plan could not be read and the form starts empty.
+ */
+function revisionForm(f: Frame, id: string, status: HTMLElement, current: PlanRead | null, unread: boolean): HTMLElement {
+  const summary = errorSummary("stage2-plan-errors", t("form.errors.heading"));
+  const plan = planForm("stage2-plan", current === null ? null : current.tasks);
+  const description = textArea({ id: "stage2-plan-description", label: t("plan.description"), rows: 8, ...(current?.text === undefined ? {} : { value: current.text }) });
   const total = h("p", { id: "stage2-plan-total", hidden: true });
-  const revise = button("stage2-revise", t("stage2.revise"), "submit");
+  const revise = button({ kind: "submit", id: "stage2-revise", label: t("stage2.revise"), variant: "secondary" });
   const form = h("form", { novalidate: true, "aria-labelledby": "stage2-revision" }, [
     summary.root,
     h("p", {}, [t("stage2.revision.intro")]),
+    ...(unread ? [h("p", { id: "stage2-plan-unread", class: "fstp-hint" }, [t("plan.unread")])] : []),
     plan.root,
     description.root,
     h("p", {}, [revise]),
   ]);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    clearAlert(f);
+    f.alerts.clear();
     const read = plan.read();
     const text = description.control.value;
     const textMessage = text.trim() === "" ? t("plan.description_required") : null;
-    fieldError(description.control, description.error, textMessage);
+    showFieldError(description.control, description.error, textMessage);
     const errors: SummaryItem[] = read.ok ? [] : [...read.errors];
     if (textMessage !== null) {
       errors.push({ target: description.control, message: textMessage });
@@ -127,16 +123,12 @@ function revisionForm(f: Frame, id: string, status: HTMLElement): HTMLElement {
         total.hidden = true;
         total.textContent = "";
       } else {
-        total.textContent = t("plan.total", { amount: r.value.total });
+        total.textContent = t("plan.total", { amount: moneyWords(r.value.total) ?? r.value.total });
         total.hidden = false;
       }
     });
   });
-  return h("section", { "aria-labelledby": "stage2-revision" }, [
-    h("h2", { id: "stage2-revision" }, [t("stage2.revision.heading")]),
-    form,
-    total,
-  ]);
+  return section({ titleId: "stage2-revision", title: t("stage2.revision.heading"), body: [form, total] });
 }
 
 /** Mounts the stage 2 page of proposal `id`. */
@@ -168,7 +160,8 @@ export function mountStage2(id: string): void {
       f.main.append(h("p", {}, [t("stage2.lead_answers")]));
       return;
     }
-    const status = statusRegion("stage2-status");
-    f.main.append(answerForm(f, id, status), revisionForm(f, id, status), status);
+    const held = await call("proposal.get_plan", { proposal: id }, undefined, decodePlan);
+    const status = statusRegion({ id: "stage2-status" });
+    f.main.append(answerForm(f, id, status), revisionForm(f, id, status, held.ok ? held.value.plan : null, !held.ok), status);
   });
 }

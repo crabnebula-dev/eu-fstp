@@ -24,10 +24,15 @@
 import { h, type Child } from "../../core/dom.js";
 import type { I18n, Label } from "../../core/i18n.js";
 import type { RouteDef } from "../../core/router.js";
-import { act, anyObject, link, section } from "../../grant/kit.js";
+import { act, anyObject } from "../../grant/kit.js";
 import { readAdmins, type AdminRow } from "../../onboarding/model.js";
 import { frame, pageI18n, readOp, type Frame, type JudgingPage, type PageEnv } from "../../reviewer/kit.js";
 import { SYSTEM_LABELS } from "./messages.en.js";
+import { banner, emptyState } from "../../ui/feedback.js";
+import { button, buttonGroup } from "../../ui/button.js";
+import { section } from "../../ui/layout.js";
+import { type FactRow, factRows, linkRows } from "../../ui/list.js";
+import type { Tone } from "../../ui/types.js";
 import {
   acknowledgeBody,
   decodeSystem,
@@ -48,12 +53,23 @@ export const SYSTEM_PATHS = Object.freeze({
   home: "/app/",
 });
 
-const BADGE: Readonly<Record<Light, string>> = {
-  green: "badge badge--success",
-  amber: "badge badge--warning",
-  red: "badge badge--error",
-  unknown: "badge badge--neutral",
-};
+/** The tone of a light: green is a success, amber a warning, red an error. */
+export function lightTone(l: Light): Tone {
+  switch (l) {
+    case "green":
+      return "success";
+    case "amber":
+      return "warning";
+    case "red":
+      return "error";
+    case "unknown":
+      return "neutral";
+    default: {
+      const never: never = l;
+      throw new Error(`unknown light ${String(never)}`);
+    }
+  }
+}
 
 function labels(env: PageEnv): I18n {
   return pageI18n(env, SYSTEM_LABELS);
@@ -73,88 +89,88 @@ function sentence(t: I18n, r: Row): Label {
   return t.label(r.text, params);
 }
 
-/** One row as a list item: name, light, sentence, and who acts. */
-function rowItem(t: I18n, r: Row): HTMLElement {
-  const parts: Child[] = [
-    h("strong", {}, [t.label(`system.name.${r.id}`)]),
-    " ",
-    h("span", { class: BADGE[r.light], "data-light": r.light }, [t.label(`system.light.${r.light}`)]),
-    " ",
-    h("span", { class: "system-sentence" }, [sentence(t, r)]),
-  ];
+/** One part as a fact row: its name and light, its sentence, then who acts and what to tell them. */
+function partRow(t: I18n, r: Row): FactRow {
+  const detail: Child[] = [];
   if (r.actor !== null) {
-    const who = h("p", { class: "system-actor", "data-actor": r.actor }, [t.label(`system.actor.${r.actor}`)]);
-    if (r.tell !== null) who.append(" ", h("q", {}, [t.label(r.tell)]));
-    parts.push(who);
+    detail.push(h("span", { class: "system-actor", "data-actor": r.actor }, [t.label(`system.actor.${r.actor}`)]));
+    if (r.tell !== null) detail.push(" ", h("q", {}, [t.label(r.tell)]));
   }
-  return h("li", { "data-row": r.id, "data-light": r.light }, parts);
+  return {
+    data: { "data-row": r.id, "data-light": r.light },
+    label: t.label(`system.name.${r.id}`),
+    badge: { tone: lightTone(r.light), text: t.label(`system.light.${r.light}`), data: { "data-light": r.light } },
+    value: [sentence(t, r)],
+    detail,
+  };
 }
 
-function rowList(id: string, t: I18n, rs: readonly Row[]): HTMLElement {
-  return h("ul", { id, class: "system-rows" }, rs.map((r) => rowItem(t, r)));
+function partSection(id: string, heading: Label, t: I18n, rs: readonly Row[]): HTMLElement {
+  return section({ id, title: heading, body: [factRows({ id: `${id}-rows`, label: heading, rows: rs.map((r) => partRow(t, r)) })] });
 }
 
-/** The admins, each with "checked" or not, and the link to the checklist. */
+/** The admins, each with whether the host admin checked their identity, and the link to the checklist. */
 function adminsSection(t: I18n, admins: readonly AdminRow[] | null): HTMLElement {
+  const heading = t.label("system.admins.heading");
   const body: Child[] = [h("p", {}, [t.label("system.admins.intro")])];
   if (admins === null) {
     body.push(h("p", { id: "system-admins-unavailable" }, [t.label("system.admins.unavailable")]));
   } else if (admins.length === 0) {
-    body.push(h("p", { id: "system-admins-none" }, [t.label("system.admins.none")]));
+    body.push(emptyState({ icon: "users", title: t.label("system.admins.none_title"), text: t.label("system.admins.none"), attrs: { id: "system-admins-none" } }));
   } else {
     body.push(
-      h(
-        "ul",
-        { id: "system-admins" },
-        admins.map((a) =>
-          h("li", { "data-verified": a.verified ? "true" : "false" }, [
-            h("span", { class: a.verified ? BADGE.green : BADGE.amber }, [
-              t.label(a.verified ? "system.light.green" : "system.light.amber"),
-            ]),
-            " ",
-            t.label(a.verified ? "system.admins.row.verified" : "system.admins.row.unverified", { handle: a.handle }),
-          ]),
-        ),
-      ),
+      factRows({
+        id: "system-admins",
+        label: heading,
+        rows: admins.map((a) => ({
+          data: { "data-verified": a.verified ? "true" : "false" },
+          label: a.handle,
+          badge: { tone: a.verified ? "success" : "warning", text: t.label(a.verified ? "system.admins.checked" : "system.admins.unchecked") },
+        })),
+      }),
     );
   }
-  body.push(h("p", {}, [link(SYSTEM_PATHS.checklist, t.label("system.admins.checklist"))]));
-  return section("system-admins-section", t.label("system.admins.heading"), body);
+  body.push(linkRows([{ href: SYSTEM_PATHS.checklist, text: t.label("system.admins.checklist") }]));
+  return section({ id: "system-admins-section", title: heading, body });
 }
 
-/** One finding: its light, its sentence, and an Acknowledge button while it is open. */
-function findingItem(t: I18n, f: Finding, acknowledge: ((id: string) => void) | null): HTMLElement {
+/** One finding as a fact row: open or acknowledged, its sentence, and Acknowledge while it is open. */
+function findingRow(t: I18n, f: Finding, acknowledge: ((id: string) => void) | null): FactRow {
   const open = f.acknowledgedAt === null;
-  const parts: Child[] = [
-    h("span", { class: open ? BADGE.red : BADGE.green, "data-light": open ? "red" : "green" }, [
-      t.label(open ? "system.findings.open" : "system.findings.acknowledged"),
-    ]),
-    " ",
-    h("span", { class: "system-sentence" }, [
-      t.label(`system.findings.${f.kind}.${f.chain}`, { from: f.from.toString(), to: f.to.toString() }),
-    ]),
-  ];
+  const actions: HTMLElement[] = [];
   if (open) {
-    const b = h("button", { type: "button", class: "system-acknowledge", "data-finding": f.id }, [
-      t.label("system.findings.acknowledge"),
-    ]);
-    if (acknowledge === null) {
-      b.setAttribute("disabled", "");
-    } else {
-      b.addEventListener("click", () => acknowledge(f.id));
-    }
-    parts.push(" ", b);
+    actions.push(
+      acknowledge === null
+        ? button({ kind: "plain", variant: "secondary", size: "small", disabled: true, label: t.label("system.findings.acknowledge"), data: { "data-finding": f.id } })
+        : button({
+            kind: "action",
+            variant: "secondary",
+            size: "small",
+            label: t.label("system.findings.acknowledge"),
+            data: { "data-finding": f.id },
+            onPress: () => acknowledge(f.id),
+            onFailure: () => undefined,
+          }),
+    );
   }
-  return h("li", { "data-finding": f.id, "data-kind": f.kind, "data-open": open ? "true" : "false" }, parts);
+  return {
+    data: { "data-finding": f.id, "data-kind": f.kind, "data-open": open ? "true" : "false" },
+    label: t.label(`system.findings.chain.${f.chain}`),
+    badge: { tone: open ? "error" : "success", text: t.label(open ? "system.findings.open" : "system.findings.acknowledged"), data: { "data-light": open ? "red" : "green" } },
+    // A possible deletion names one entry, so its sentence has no `to`.
+    value: [t.label(`system.findings.${f.kind}.${f.chain}`, f.kind === "lost_in_restore" ? { from: f.from.toString(), to: f.to.toString() } : { from: f.from.toString() })],
+    actions,
+  };
 }
 
 /** The audit log findings, when there are any (ADR-012 record of lane m10/declared-restore). */
 function findingsSection(t: I18n, r: SystemReply, acknowledge: ((id: string) => void) | null): HTMLElement | null {
   if (r.findings.length === 0) return null;
-  return section("system-findings", t.label("system.findings.heading"), [
+  const heading = t.label("system.findings.heading");
+  return section({ id: "system-findings", title: heading, body: [
     h("p", {}, [t.label("system.findings.intro")]),
-    h("ul", { id: "system-findings-rows" }, r.findings.map((f) => findingItem(t, f, acknowledge))),
-  ]);
+    factRows({ id: "system-findings-rows", label: heading, rows: r.findings.map((f) => findingRow(t, f, acknowledge)) }),
+  ] });
 }
 
 /** The page body of one reply. `acknowledge` sends the acknowledgement of a finding; null renders the buttons disabled. */
@@ -170,26 +186,21 @@ export function systemBody(
   // An open finding needs a tenant admin now (I-24, design risk R9).
   const light: Light = openFindings(r).length > 0 ? "red" : overall(all);
   const out: Child[] = [
-    h("p", {}, [t.label("system.intro")]),
-    h("p", { id: "system-overall", class: "callout", "data-light": light }, [
-      h("span", { class: BADGE[light] }, [t.label(`system.light.${light}`)]),
-      " ",
-      t.label(`system.overall.${light}`),
-    ]),
+    banner({ id: "system-overall", data: { "data-light": light }, tone: lightTone(light), body: [h("p", {}, [t.label(`system.overall.${light}`)])] }),
   ];
   const findings = findingsSection(t, r, acknowledge);
   if (findings !== null) out.push(findings);
   const next = hostNext(r);
   if (next !== null) {
     out.push(
-      section("system-next", t.label("system.next.heading"), [
+      section({ id: "system-next", title: t.label("system.next.heading"), body: [
         h("p", { id: "system-next-text", "data-actor": next.actor }, [t.label(next.text)]),
-      ]),
+      ] }),
     );
   }
   out.push(
-    section("system-parts", t.label("system.parts.heading"), [rowList("system-parts-rows", t, top)]),
-    section("system-care", t.label("system.backups.heading"), [rowList("system-care-rows", t, care)]),
+    partSection("system-parts", t.label("system.parts.heading"), t, top),
+    partSection("system-care", t.label("system.backups.heading"), t, care),
     adminsSection(t, admins),
   );
   return out;
@@ -198,12 +209,22 @@ export function systemBody(
 async function mountSystem(env: PageEnv): Promise<void> {
   const t = labels(env);
   const f: Frame = frame(env, t, t.label("system.title"));
-  const refresh = h("button", { id: "system-refresh", type: "button" }, [t.label("system.refresh")]);
+  const refresh = button({
+    kind: "action",
+    id: "system-refresh",
+    variant: "secondary",
+    label: t.label("system.refresh"),
+    onPress: async () => {
+      await load();
+      f.status(t.label("system.checked"));
+    },
+    onFailure: f.failed,
+  });
   const load = async (): Promise<void> => {
     const r = await readOp(env, "tenant.system", {}, isReply);
     if (!r.ok) {
       f.problem(r.problem);
-      f.show([h("p", {}, [link(SYSTEM_PATHS.home, t.label("system.back"))])]);
+      f.show([]);
       return;
     }
     const data = decodeSystem(r.data);
@@ -225,16 +246,8 @@ async function mountSystem(env: PageEnv): Promise<void> {
       })();
     };
     f.clearAlert();
-    f.show([...systemBody(t, data, admins, acknowledge), h("p", {}, [refresh]), h("p", {}, [link(SYSTEM_PATHS.home, t.label("system.back"))])]);
+    f.show([...systemBody(t, data, admins, acknowledge), buttonGroup({ buttons: [refresh] })]);
   };
-  refresh.addEventListener("click", () => {
-    void (async () => {
-      refresh.setAttribute("disabled", "");
-      await load();
-      refresh.removeAttribute("disabled");
-      f.status(t.label("system.checked"));
-    })();
-  });
   await load();
 }
 

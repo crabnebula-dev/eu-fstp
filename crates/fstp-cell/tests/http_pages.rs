@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use fstp_auth::{EnabledMethods, Method as LoginMethod};
 use fstp_cell::http::front::CELL_CSP;
 use fstp_cell::http::pages::{
-    ASSET_ROUTES, CSS, HTML, JAVASCRIPT, MAX_ASSET, PAGE_PATHS, Pages, PagesError,
+    ASSET_ROUTES, CSS, HTML, JAVASCRIPT, MAX_ASSET, MAX_ASSETS, PAGE_PATHS, Pages, PagesError,
 };
 use fstp_cell::http::{Front, FrontConfig, MemoryLog};
 use fstp_cell::routes::memory::MemoryBackend;
@@ -182,6 +182,32 @@ fn adr003_pages_without_a_required_file_do_not_load() {
             "pages without {missing} loaded"
         );
     }
+}
+
+#[test]
+fn adr003_embedded_stylesheet_counts_towards_the_asset_limit() {
+    let (compiled, sources) = fixture();
+    // The fixture has two modules and one stylesheet.
+    for i in 3..MAX_ASSETS - 1 {
+        std::fs::write(compiled.join(format!("module-{i}.js")), b"").unwrap();
+    }
+    assert_eq!(
+        Pages::load(&compiled, &sources)
+            .unwrap()
+            .asset_paths()
+            .count(),
+        MAX_ASSETS
+    );
+    std::fs::write(sources.join("extra.css"), b"").unwrap();
+    assert_eq!(Pages::load(&compiled, &sources), Err(PagesError::TooMany));
+    std::fs::rename(sources.join("extra.css"), sources.join("ui.css")).unwrap();
+    assert_eq!(
+        Pages::load(&compiled, &sources)
+            .unwrap()
+            .asset_paths()
+            .count(),
+        MAX_ASSETS
+    );
 }
 
 /// ADR-003: a compiled file outside the asset grammar, a symbolic link

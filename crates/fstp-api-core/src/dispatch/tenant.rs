@@ -492,7 +492,8 @@ async fn with_facts<P: Seams>(
     call: &Call<'_, P>,
     ts: &TenantState,
     cmd: TenantCommand,
-) -> TenantRequest {
+) -> (TenantRequest, Option<crate::port::DomainRecords>) {
+    let mut records = None;
     let probes: Vec<fstp_tenant::ProbeKind> = fstp_tenant::queries(ts, &cmd)
         .into_iter()
         .filter_map(|q| match q {
@@ -517,7 +518,16 @@ async fn with_facts<P: Seams>(
     for kind in probes {
         let prober = call.ports.prober();
         let outcome = match &kind {
-            fstp_tenant::ProbeKind::SendingDomain(d) => prober.sending_domain(d.as_str()).await,
+            fstp_tenant::ProbeKind::SendingDomain(d) => {
+                match prober.sending_domain(d.as_str()).await {
+                    crate::port::DomainProbe::Aggregate(outcome) => outcome,
+                    crate::port::DomainProbe::Records(checked) => {
+                        let outcome = checked.outcome();
+                        records = Some(checked);
+                        outcome
+                    }
+                }
+            }
             fstp_tenant::ProbeKind::Channels => prober.channels(matrix, whatsapp).await,
         };
         let outcome = match outcome {
@@ -526,7 +536,7 @@ async fn with_facts<P: Seams>(
         };
         req.facts.probe(kind, outcome);
     }
-    req
+    (req, records)
 }
 
 /// Stores the data protection contact `s` in the cell's text store, as a
@@ -660,7 +670,7 @@ pub(super) async fn command<P: Seams>(
     }
     let mut token = None;
     let (tenant_cmd, save) = build(call, op, kind, &mut token).map_err(|e| call.refuse(e))?;
-    let mut req = with_facts(call, ts, tenant_cmd).await;
+    let (mut req, records) = with_facts(call, ts, tenant_cmd).await;
     if matches!(
         req.command,
         TenantCommand::SaveStep {
@@ -765,8 +775,16 @@ pub(super) async fn command<P: Seams>(
             let body = match &save {
                 Some(s) => {
                     let after = call.ports.engine().snapshot();
+                    // A concurrent save may have replaced the domain by the time we read.
+                    let records = records.filter(|_| {
+                        after
+                            .tenant
+                            .state()
+                            .and_then(|state| state.saved_values(s.values.step()))
+                            == Some(&s.values)
+                    });
                     ReadModel::Tenant(TenantView::Step(
-                        step_view(call, &after, s.values.step(), None)
+                        step_view(call, &after, s.values.step(), None, records)
                             .await
                             .map_err(|e| call.refuse(e))?,
                     ))
@@ -841,6 +859,7 @@ async fn step_view<P: Seams>(
     state: &EngineState,
     step: OnboardingStep,
     clearance: Option<&fstp_access::ReadClearance>,
+    records: Option<crate::port::DomainRecords>,
 ) -> Result<StepView, ApiError> {
     let ts = state.tenant.state().ok_or_else(unprovisioned)?;
     let values = match ts.saved_values(step) {
@@ -858,14 +877,19 @@ async fn step_view<P: Seams>(
     } else {
         None
     };
-    Ok(StepView::new(
+    let mut view = StepView::new(
         step,
         ts.status(step),
         ts.revision(),
         values,
         ts.saved_outcome(step),
         accepted,
-    ))
+    );
+    if step == OnboardingStep::DomainsAndEmail {
+        view.dkim_selector = call.ports.prober().dkim_selector().map(str::to_owned);
+        view.dns_records = records;
+    }
+    Ok(view)
 }
 
 /// The most delivery rows one `tenant.deliveries` read shows.
@@ -949,7 +973,7 @@ pub(super) async fn read<P: Seams>(
                 .and_then(OnboardingStep::from_name)
                 .ok_or_else(|| call.refuse(ApiError::bad_request(crate::forms::REQUEST_RULE)))?;
             TenantView::Step(
-                step_view(call, &call.state, step, Some(clearance))
+                step_view(call, &call.state, step, Some(clearance), None)
                     .await
                     .map_err(|e| call.refuse(e))?,
             )
@@ -971,9 +995,12 @@ pub(super) async fn read<P: Seams>(
                     account: *a,
                     handle: DisplayHandle(label_of(call, *a).await?),
                     verified,
+                    current: *a == account,
                 });
             }
-            TenantView::Admins(TenantAdmins::new(rows))
+            TenantView::Admins(
+                TenantAdmins::new(rows).with_invitation(ts.has_open_admin_invitation()),
+            )
         }
         ReadKind::ListSignatories => {
             // NOTE 5: each row names its account, role and handle, and no
@@ -989,7 +1016,10 @@ pub(super) async fn read<P: Seams>(
             }
             TenantView::Signatories(SignatoryList::new(rows))
         }
-        ReadKind::GetActivation => TenantView::Activation(ActivationView(ts.activation())),
+        ReadKind::GetActivation => TenantView::Activation(ActivationView {
+            state: ts.activation(),
+            onboarding_complete: ts.completed(),
+        }),
         // The parent routes the five tenant reads above here, and no other.
         _ => return Err(call.refuse(ApiError::refused(ErrorCode::Refused, "R-AC-01"))),
     };

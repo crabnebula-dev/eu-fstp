@@ -29,8 +29,8 @@ import {
 test.describe('J4 respond', () => {
   /**
    * TH-08 and P-11 (reviewer anonymity towards applicants): stage 2
-   * questions show the reviewers' pseudonymous handles only, and their
-   * times at day granularity (design section 3.6, `GetStage2Thread`).
+   * questions show the reviewers' pseudonymous handles only, in words
+   * such as "reviewer 1", and their times at day granularity (design section 3.6, `GetStage2Thread`).
    * No reviewer identity canary reaches the page or the read model.
    */
   test('th08_stage2_questions_show_handles_and_days_only', async ({ person, request }) => {
@@ -52,7 +52,9 @@ test.describe('J4 respond', () => {
       const item = items.nth(i);
       const handle = await item.getAttribute('data-handle');
       expect(stage2.handles, `question ${i} carries a seeded handle`).toContain(handle);
-      await expect(item).toContainText(handle ?? '');
+      // The page names the handle in words, "reviewer 1" in order of
+      // first question, and keeps the handle itself in data-handle.
+      await expect(item).toContainText(/reviewer \d+/);
       const times = item.locator('time');
       expect(await times.count(), `question ${i} shows its day`).toBeGreaterThan(0);
       for (const dt of await times.evaluateAll((ts) => ts.map((t) => t.getAttribute('datetime')))) {

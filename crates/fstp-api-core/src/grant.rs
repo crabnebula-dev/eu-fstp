@@ -54,7 +54,7 @@ pub enum GrantModel {
     LineReview(Box<crate::grant_lists::LineReviewView>),
     /// `report.programmes`: the programmes whose reports `report.list`
     /// serves the caller (lane m5/report-programmes, R-RP-03).
-    ReportProgrammes(Vec<ProgrammeId>),
+    ReportProgrammes(Vec<(ProgrammeId, String)>),
     /// `grant.publicity.view` (M9 lane P1, R-PB-02, I-43).
     Publicity(Box<crate::publicity::PublicityView>),
     /// `programme.funder_profile.view` (M9 finish, R-RP-01): the profile
@@ -105,10 +105,10 @@ impl ToJson for GrantModel {
             }
             GrantModel::ReportProgrammes(ps) => {
                 let mut a = Array::new();
-                for p in ps {
+                for (p, name) in ps {
                     let mut o = Object::new();
                     let _ = o.insert("id", dec(p.raw()));
-                    let _ = o.insert("name", Value::String(crate::creator::programme_name(*p)));
+                    let _ = o.insert("name", Value::String(name.clone()));
                     a.push(Value::Object(o));
                 }
                 Value::Array(a)
@@ -492,7 +492,13 @@ pub(crate) fn samples() -> Vec<GrantModel> {
             via: "team",
         }]),
         GrantModel::Grants(Vec::new()),
-        GrantModel::ReportProgrammes(vec![ProgrammeId::from_raw(1), ProgrammeId::from_raw(2)]),
+        GrantModel::ReportProgrammes(vec![
+            (ProgrammeId::from_raw(1), "Synthetic Calls".to_owned()),
+            (
+                ProgrammeId::from_raw(2),
+                crate::creator::programme_name(ProgrammeId::from_raw(2)),
+            ),
+        ]),
         GrantModel::ReportProgrammes(Vec::new()),
         GrantModel::FunderProfile(ProgrammeId::from_raw(1), None, Vec::new()),
         GrantModel::FunderProfile(

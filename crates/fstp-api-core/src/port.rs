@@ -768,6 +768,53 @@ pub enum ProbeOutcome {
     Fail,
 }
 
+/// One TXT lookup in a sending domain check. Observations contain only
+/// records relevant to that lookup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TxtCheck {
+    /// The record met the probe's validation rule.
+    Found(Vec<String>),
+    /// The lookup succeeded and contained no candidate record.
+    NotFound,
+    /// A candidate record was published but validation failed.
+    WrongValue(Vec<String>),
+    /// The lookup could not be completed.
+    Unchecked,
+}
+
+/// The three lookups made for a single domain save.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DomainRecords {
+    /// The SPF policy at the domain.
+    pub spf: TxtCheck,
+    /// The public key at the configured selector.
+    pub dkim: TxtCheck,
+    /// The DMARC policy.
+    pub dmarc: TxtCheck,
+}
+
+impl DomainRecords {
+    /// The aggregate result that is recorded in the tenant ledger.
+    pub fn outcome(&self) -> ProbeOutcome {
+        if [&self.spf, &self.dkim, &self.dmarc]
+            .iter()
+            .all(|r| matches!(r, TxtCheck::Found(_)))
+        {
+            ProbeOutcome::Pass
+        } else {
+            ProbeOutcome::Fail
+        }
+    }
+}
+
+/// A sending domain check from a record-aware or aggregate-only prober.
+pub enum DomainProbe {
+    /// Results of the three TXT lookups.
+    Records(DomainRecords),
+    /// A prober without individual observations.
+    Aggregate(ProbeOutcome),
+}
+
 /// Sessions and principals (`authentication.md`).
 pub trait Sessions: Send + Sync {
     /// The principal of the request's session.
@@ -1884,9 +1931,14 @@ pub trait Prober: Send + Sync {
     /// The sending domain probe of `domain`, the domain a tenant admin
     /// saved in the Domains and email step (ADR-026 record of lane L18).
     /// The default asks [`Prober::probe`], which names no domain.
-    fn sending_domain(&self, domain: &str) -> impl Future<Output = ProbeOutcome> + Send {
+    fn sending_domain(&self, domain: &str) -> impl Future<Output = DomainProbe> + Send {
         let _ = domain;
-        self.probe(ProbeKind::SendingDomain)
+        async { DomainProbe::Aggregate(self.probe(ProbeKind::SendingDomain).await) }
+    }
+
+    /// The DKIM selector configured for DNS setup, if available.
+    fn dkim_selector(&self) -> Option<&str> {
+        None
     }
 
     /// The channel probe of a Channels save that names a Matrix

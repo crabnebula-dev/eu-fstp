@@ -212,6 +212,14 @@ function token(k: string): string {
  *   option value, a checkbox holds a boolean, and any other control holds
  *   the leaf's text: a string as it is, an integer in decimal digits, an
  *   ADR-006 amount as its string. An empty text control is `null`.
+ * - A `select` with `data-other` offers usual tokens and "Other"
+ *   (option value `_other`). Another token is set by choosing "Other"
+ *   and filling `[data-other-for="<ptr>"]`.
+ * - A delay is a container `[data-path="<ptr>"][data-kind="delay"]` of
+ *   radios valued `now` and `after`; `after_<n>_days` checks `after` and
+ *   types n into its number field, any other token checks `now`.
+ * - A fixed value is `[data-path="<ptr>"][data-kind="fixed"]` with no
+ *   control: the platform carries out one value, which cannot be changed.
  * - A list has a container `[data-path="<ptr>"][data-kind="list"]`. Its
  *   items are `[data-item="<ptr>/<i>"]`, numbered from 0 and renumbered on
  *   removal. `[data-action="add"][data-for="<ptr>"]` appends an item, and
@@ -226,6 +234,7 @@ function token(k: string): string {
 export async function setFieldValue(page: Page, key: string, value: Json): Promise<void> {
   const group = page.locator(`[data-field="${key}"]`);
   await expect(group, `the step page shows field ${key}`).toHaveCount(1);
+  await showField(page, key);
   await setAt(group, '', value, key);
 }
 
@@ -254,12 +263,29 @@ async function setAt(scope: Locator, ptr: string, v: Json, key: string): Promise
     return;
   }
   await expect(control, `${key}: one control for ${ptr === '' ? 'the value' : ptr}`).toHaveCount(1);
+  const kind = await control.getAttribute('data-kind');
+  if (kind === 'fixed') {
+    throw new Error(`${key}: ${ptr === '' ? 'the value' : ptr} is fixed by the platform and cannot be set`);
+  }
+  if (kind === 'delay') {
+    const days = /^after_([0-9]+)_days$/.exec(String(v));
+    await control.locator(`input[type="radio"][value="${days === null ? 'now' : 'after'}"]`).check();
+    if (days !== null) await control.locator('input[inputmode="numeric"]').fill(days[1] ?? '');
+    return;
+  }
   const shape = await control.evaluate((e) => ({
     tag: e.tagName.toLowerCase(),
     type: e instanceof HTMLInputElement ? e.type : '',
   }));
   if (shape.tag === 'select') {
-    await control.selectOption(v === null ? '' : String(v));
+    const want = v === null ? '' : String(v);
+    const offered = await control.locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+    if (want !== '' && !offered.includes(want) && (await control.getAttribute('data-other')) !== null) {
+      await control.selectOption('_other');
+      await scope.locator(`[data-other-for="${ptr}"]`).fill(want);
+      return;
+    }
+    await control.selectOption(want);
   } else if (shape.type === 'checkbox') {
     if (typeof v !== 'boolean') {
       throw new Error(`${key}: a checkbox at ${ptr} for a non-boolean value`);
@@ -306,14 +332,47 @@ async function setList(scope: Locator, ptr: string, items: Json[], key: string):
   }
 }
 
-/** Accepts every template narrative the step page offers for acceptance. */
+/**
+ * Opens screen `n` of a step page without saving: "All parts"
+ * (`details.step-parts-all`), then its row `[data-show-part="<n>"]`.
+ */
+export async function showPart(page: Page, n: string): Promise<void> {
+  const all = page.locator('details.step-parts-all');
+  if ((await all.getAttribute('open')) === null) await all.locator('summary').click();
+  await page.locator(`[data-show-part="${n}"]`).click();
+}
+
+/**
+ * Opens the screen of the step page that holds field `key`. A step shows
+ * a few fields per screen, `section[data-part]`.
+ */
+export async function showField(page: Page, key: string): Promise<void> {
+  const part = page.locator(`[data-part]:has([data-field="${key}"])`);
+  if ((await part.count()) !== 1 || (await part.isVisible())) return;
+  await showPart(page, (await part.getAttribute('data-part')) ?? '');
+  await expect(part, `the screen of ${key}`).toBeVisible();
+}
+
+/**
+ * Accepts every template narrative the step page offers: one
+ * "Use template text for all fields" per screen. Returns the number of
+ * fields accepted.
+ */
 export async function acceptNarratives(page: Page): Promise<number> {
   const buttons = page.locator('[data-action="accept-narrative"]');
   let accepted = 0;
   for (let guard = 0; (await buttons.count()) > 0; guard++) {
-    expect(guard, 'accepting narratives ends').toBeLessThan(500);
-    await buttons.first().click();
-    accepted++;
+    expect(guard, 'accepting narratives ends').toBeLessThan(50);
+    const button = buttons.first();
+    const part = page.locator('[data-part]').filter({ has: button });
+    if (!(await button.isVisible())) {
+      await showPart(page, (await part.getAttribute('data-part')) ?? '');
+    }
+    const pending = part.locator('[data-note="template"]');
+    const fields = await pending.count();
+    await button.click();
+    await expect(pending, 'the template text of the screen is accepted').toHaveCount(0);
+    accepted += fields;
   }
   return accepted;
 }
@@ -445,7 +504,7 @@ export async function invite(page: Page, origin: string, p: string, email: strin
   await page.locator(PEOPLE_UI.email).fill(email);
   await page.locator(PEOPLE_UI.role).selectOption(role);
   await page.locator(PEOPLE_UI.submit).click();
-  const item = page.locator(`${PEOPLE_UI.invitations} li[data-invitation][data-email="${email}"]`);
+  const item = page.locator(`${PEOPLE_UI.invitations} tr[data-invitation][data-email="${email}"]`);
   await expect(item).toHaveCount(1);
   await expect(item).toHaveAttribute('data-sod', /^(pass|fail|unchecked)$/);
   return item;
@@ -454,7 +513,7 @@ export async function invite(page: Page, origin: string, p: string, email: strin
 /** Grants the accepted invitation of `email` on the people admin page, with its own step-up. */
 export async function grant(page: Page, origin: string, p: string, email: string): Promise<void> {
   await page.goto(`${origin}${APP.people(p)}`);
-  const item = page.locator(`${PEOPLE_UI.invitations} li[data-invitation][data-email="${email}"]`);
+  const item = page.locator(`${PEOPLE_UI.invitations} tr[data-invitation][data-email="${email}"]`);
   await expect(item).toHaveCount(1);
   await expect(item, 'the invitee accepted the terms and verified identity').toHaveAttribute('data-state', 'verified');
   await withStepUp(page, item.locator('[data-action="grant"]'));
@@ -481,48 +540,90 @@ export const ONBOARDING_VALUES = {
   bankInterface: 'not_connected',
 } as const;
 
-/** Saves the open onboarding step and expects `outcome`. */
-export async function saveOnboardingStep(page: Page, outcome: string): Promise<void> {
-  await page.locator(ONBOARDING_UI.save).click();
-  await expect(page.locator(ONBOARDING_UI.outcome)).toHaveAttribute('data-outcome', outcome);
+/** The answer each onboarding question receives in a walk, by question. */
+export const ONBOARDING_ANSWERS: Readonly<Record<string, string>> = {
+  name: 'Example organisation',
+  address: '24 Example Street\n1000 Example City',
+  privacy: ONBOARDING_VALUES.dataProtectionContact,
+  domain: ONBOARDING_VALUES.sendingDomain,
+  provider: ONBOARDING_VALUES.provider,
+  model: ONBOARDING_VALUES.primary,
+  fallbacks: '',
+};
+
+/** The question the page shows once it has drawn, or null on another page. */
+export async function currentQuestion(page: Page): Promise<string | null> {
+  await expect(page.locator('main[data-ready="true"]')).toBeVisible();
+  const form = page.locator('#onboarding-form[data-question]');
+  return (await form.count()) === 0 ? null : form.getAttribute('data-question');
 }
 
-/** Fills the form of one onboarding step, except Administrators, with the synthetic values. */
-export async function fillOnboardingStep(page: Page, step: OnboardingStepName): Promise<void> {
-  const form = page.locator(ONBOARDING_UI.form);
-  await expect(form).toHaveCount(1);
-  const v = ONBOARDING_VALUES;
-  switch (step) {
-    case 'organisation':
-      await form.locator('[name="data_protection_contact"]').fill(v.dataProtectionContact);
-      await form.locator('input[type="checkbox"][name="signatories"]').first().check();
-      return;
-    case 'agreements':
-      return;
-    case 'branding':
-      await form.locator('input[type="radio"][name="package"][value="default"]').check();
-      return;
-    case 'domains_and_email':
-      await form.locator('[name="sending_domain"]').fill(v.sendingDomain);
-      return;
-    case 'identity':
-      for (const m of v.p18) await form.locator(`input[type="checkbox"][name="p18"][value="${m}"]`).check();
-      await form.locator(`input[type="radio"][name="p45"][value="${v.p45}"]`).check();
-      return;
-    case 'inference':
-      await form.locator('[name="provider"]').fill(v.provider);
-      await form.locator('[name="primary"]').fill(v.primary);
-      return;
-    case 'payments':
-      await page.locator(`${ONBOARDING_UI.p20}[value="${v.p20}"]`).check();
-      await withStepUp(page, page.locator(ONBOARDING_UI.p20Save));
-      await form.locator(`input[type="radio"][name="bank_interface"][value="${v.bankInterface}"]`).check();
-      return;
-    case 'channels':
-      return;
-    case 'administrators':
-      return;
+/**
+ * Presses the primary action of question `q` and waits until the page
+ * leaves it or shows an outcome. Confirming payments asks for a step-up
+ * when the payment mode is not record-only yet.
+ */
+export async function pressContinue(page: Page, q: string): Promise<void> {
+  const save = page.locator(ONBOARDING_UI.save);
+  if (q === 'platform') {
+    const config = okJson(await call(page, new URL(page.url()).origin, 'GET', '/api/v1/admin/settings'), 'GET settings');
+    if (config.p20 !== 'record_only') await withStepUp(page, save);
+    else await save.click();
+  } else await save.click();
+  await expect(async () => {
+    const left = (await page.locator(`#onboarding-form[data-question="${q}"]`).count()) === 0;
+    const outcome = (await page.locator('#onboarding-outcome[data-outcome]').count()) > 0;
+    expect(left || outcome).toBe(true);
+  }).toPass();
+}
+
+/** Fills question `q` with its walk answer, if it takes one. */
+export async function answerQuestion(page: Page, q: string): Promise<void> {
+  const answer = ONBOARDING_ANSWERS[q];
+  const field = page.locator('#onboarding-form :is(input[type="text"], textarea)');
+  if (answer !== undefined && (await field.count()) === 1) await field.fill(answer);
+}
+
+/**
+ * Answers each question from the one on screen until the page shows
+ * question `stop` or leaves the questions. The DNS check runs first
+ * on the records question, then Continue.
+ */
+export async function answerUntil(page: Page, stop: string | null): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    const q = await currentQuestion(page);
+    if (q === null || q === stop) return;
+    // The walk leaves verification for later, as a person may: tests start it on the identity page.
+    const later = page.locator('#verify-later');
+    if (q === 'verify' && (await later.count()) === 1) {
+      await later.click();
+      await expect(page.locator('#onboarding-form[data-question="verify"]')).toHaveCount(0);
+      continue;
+    }
+    await answerQuestion(page, q);
+    if (q === 'records' && (await page.locator(ONBOARDING_UI.save).innerText()) !== 'Continue') {
+      await page.locator(ONBOARDING_UI.save).click();
+      await expect(page.locator('#dns-status')).toHaveText('Records found');
+    }
+    await pressContinue(page, q);
+    await expect(page.locator('#onboarding-outcome[data-outcome]'), `${q} saved`).toHaveCount(0);
   }
+  throw new Error('the walk did not reach ' + String(stop));
+}
+
+/**
+ * Saves the Administrators step from its questions, granting nothing,
+ * and expects `outcome`: the review page once validated, else the
+ * outcome on the question it affects.
+ */
+export async function saveAdministrators(page: Page, origin: string, outcome: string): Promise<void> {
+  await page.goto(origin + APP.question('financial'));
+  await expect(await currentQuestion(page)).toBe('financial');
+  await pressContinue(page, 'financial');
+  await expect(await currentQuestion(page)).toBe('legal');
+  await pressContinue(page, 'legal');
+  if (outcome === 'validated') await expect(page).toHaveURL(origin + APP.stage('review'));
+  else await expect(page.locator('#onboarding-outcome')).toHaveAttribute('data-outcome', outcome);
 }
 
 /** The onboarding status of each step, as the step navigation shows it. */
@@ -564,13 +665,8 @@ export async function firstAdmin(
  * next opens (R-TN-01).
  */
 export async function walkStepsBeforeAdministrators(page: Page, origin: string): Promise<void> {
-  for (const step of ONBOARDING_STEPS) {
-    if (step === 'administrators') return;
-    await page.goto(`${origin}${APP.onboarding(step)}`);
-    await fillOnboardingStep(page, step);
-    await saveOnboardingStep(page, 'validated');
-    await expect(page.locator(ONBOARDING_UI.next)).toHaveCount(1);
-  }
+  await page.goto(origin + APP.question('name'));
+  await answerUntil(page, 'financial');
 }
 
 /**
@@ -585,9 +681,10 @@ export async function inviteSecondAdmin(
 ): Promise<{ a2: Person; a2Account: string }> {
   const origin = control.cell.origin;
   const email = syntheticEmail('a2');
-  await a1.page.goto(`${origin}${APP.onboarding('administrators')}`);
+  await a1.page.goto(origin + APP.question('invite'));
   await a1.page.locator(ONBOARDING_UI.adminInviteEmail).fill(email);
   await withStepUp(a1.page, a1.page.locator(ONBOARDING_UI.adminInviteSubmit));
+  await expect(a1.page.locator('#checklist-invite-status')).toContainText(email);
   const a2 = await newPerson(person, email);
   await enrolByInvite(a2.page, origin, (await control.newest(email, 'admin_invitation')).link);
   const a2Account = await verifyOnIdentityPage(a2, control, origin, sameIdentityAs);
@@ -607,8 +704,7 @@ export async function grantSignatory(
   role: SignatoryRoleName,
 ): Promise<void> {
   const page = granter.page;
-  await page.goto(`${origin}${APP.onboarding('administrators')}`);
-  await expect(page.locator(ONBOARDING_UI.signatories)).toBeVisible();
+  await openSignatoryTools(page, origin);
   await page.locator(ONBOARDING_UI.signatoryAccount).selectOption(account);
   await page.locator(signatoryRoleChoice(role)).check();
   await withStepUp(page, page.locator(ONBOARDING_UI.signatoryGrant));
@@ -631,22 +727,29 @@ export async function grantSignatories(granter: Person, origin: string, account:
  */
 export async function activateOrganisation(requester: Person, approver: Person, origin: string): Promise<void> {
   const state = (p: Person): Locator => p.page.locator(ONBOARDING_UI.activationState);
-  await requester.page.goto(`${origin}${APP.onboardingSummary}`);
+  await requester.page.goto(`${origin}${APP.stage('review')}`);
   await expect(state(requester)).toHaveAttribute('data-state', 'not_requested');
   await requester.page.locator(ONBOARDING_UI.activationRequest).click();
   await expect(state(requester)).toHaveAttribute('data-state', 'requested');
-  await approver.page.goto(`${origin}${APP.onboardingSummary}`);
+  await approver.page.goto(`${origin}${APP.stage('review')}`);
   await expect(state(approver)).toHaveAttribute('data-state', 'requested');
   await approver.page.locator(ONBOARDING_UI.activationApprove).click();
   await expect(state(approver)).toHaveAttribute('data-state', 'active');
 }
 
+/** Opens the signatory tools of the review page, where any tenant admin grants or ends a role. */
+export async function openSignatoryTools(page: Page, origin: string): Promise<void> {
+  await page.goto(`${origin}${APP.stage('review')}`);
+  await expect(page.locator('main[data-ready="true"]')).toBeVisible();
+  const toggle = page.locator('#signatory-tools');
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  await expect(page.locator(ONBOARDING_UI.signatories)).toBeVisible();
+}
+
 /** Saves the Administrators step and completes onboarding on the summary page. */
 export async function completeOnboarding(page: Page, origin: string): Promise<void> {
-  await page.goto(`${origin}${APP.onboarding('administrators')}`);
-  await expect(page.locator(`${ONBOARDING_UI.admins} li[data-account]`)).toHaveCount(2);
-  await saveOnboardingStep(page, 'validated');
-  await page.goto(`${origin}${APP.onboardingSummary}`);
+  await saveAdministrators(page, origin, 'validated');
+  await page.goto(`${origin}${APP.stage('review')}`);
   await page.locator(ONBOARDING_UI.complete).click();
   await expect(page.locator(ONBOARDING_UI.completeOutcome)).toHaveAttribute('data-outcome', 'completed');
 }
@@ -716,6 +819,7 @@ export async function addProgrammeManager(
 export async function applySuperSafeTemplate(m1: Person, origin: string, p: string): Promise<void> {
   await m1.page.goto(`${origin}${APP.creatorStart(p)}`);
   await m1.page.locator('[data-start="template"][data-template="1"]').click();
+  await m1.page.locator(CREATOR_UI.startContinue).click();
   await expect(m1.page).toHaveURL((u) => u.pathname === APP.creatorStep(p, 'funder'));
 }
 

@@ -10,26 +10,8 @@
 
 import { h, type Child } from "../core/dom.js";
 import type { I18n } from "../core/i18n.js";
-import { frame, guarded, idRoute, readOp, selectEl, type JudgingPage } from "../reviewer/kit.js";
-import {
-  GRANT_PATHS,
-  act,
-  actionButton,
-  anyObject,
-  badge,
-  buttonEl,
-  can,
-  facts,
-  formEl,
-  labels,
-  link,
-  onSubmit,
-  rolesOrNull,
-  section,
-  textField,
-  type Frame,
-  type PageEnv,
-} from "../grant/kit.js";
+import { frame, guarded, idRoute, readOp, type JudgingPage } from "../reviewer/kit.js";
+import { GRANT_PATHS, act, anyObject, badge, can, facts, labels, link, rolesOrNull, type Frame, type PageEnv } from "../grant/kit.js";
 import {
   ROUTES,
   advancedBody,
@@ -44,6 +26,11 @@ import {
   type Route,
   type Version,
 } from "../grant/models.js";
+import { formEl, inlineField, onSubmit, selectField, textField } from "../ui/form.js";
+import { dataTable } from "../ui/list.js";
+import type { MenuAction } from "../ui/menu.js";
+import { button } from "../ui/button.js";
+import { card } from "../ui/layout.js";
 
 const STATES = ["drafted", "sent", "signed_by_grantee", "effective", "amendment_pending", "superseded", "terminated"];
 
@@ -55,7 +42,7 @@ export function contractStateBadge(t: I18n, s: string): HTMLElement {
 const stateBadge = contractStateBadge;
 
 function versionSection(t: I18n, v: Version): HTMLElement {
-  return section(`contract-version-${String(v.version)}`, t.label("contract.version", { n: String(v.version) }), [
+  return card({ id: `contract-version-${String(v.version)}`, titleId: `contract-version-${String(v.version)}-heading`, title: t.label("contract.version", { n: String(v.version) }), body: [
     facts([
       [t.label("contract.version_state"), stateBadge(t, v.state)],
       [t.label("contract.version_revisions"), String(v.revisions)],
@@ -83,37 +70,53 @@ function versionSection(t: I18n, v: Version): HTMLElement {
       ),
     ]),
     h("p", { class: "text-sm" }, [t.label("contract.version_immutable")]),
-  ]);
+  ] });
 }
 
 function changesSection(env: PageEnv, t: I18n, f: Frame, c: ContractView, v: Version, reload: () => Promise<void>): HTMLElement {
   const contract = c.contract ?? "";
-  const items = v.open_changes.map((n) => {
-    const decide = (accept: boolean): HTMLButtonElement =>
-      actionButton(`contract-change-${accept ? "accept" : "reject"}-${String(n)}`, t.label(accept ? "contract.changes.accept" : "contract.changes.reject", { n: String(n) }), f, async () => {
-        f.clearAlert();
-        const r = await act(env, "contract.decide_change", { contract, clause: String(n) }, decideBody(accept), anyObject);
-        if (!r.ok) {
-          f.problem(r.problem);
-          return;
-        }
-        await reload();
-        f.status(t.label("contract.changes.accepted"));
-      });
-    return h("li", { "data-change": String(n) }, [t.label("contract.changes.open", { n: String(n) }), " ", decide(true), " ", decide(false)]);
+  const decide = (n: number, accept: boolean): MenuAction => ({
+    id: `contract-change-${accept ? "accept" : "reject"}-${String(n)}`,
+    label: t.label(accept ? "contract.changes.accept" : "contract.changes.reject", { n: String(n) }),
+    onPress: async () => {
+      f.clearAlert();
+      const r = await act(env, "contract.decide_change", { contract, clause: String(n) }, decideBody(accept), anyObject);
+      if (!r.ok) {
+        f.problem(r.problem);
+        return;
+      }
+      await reload();
+      f.status(t.label("contract.changes.accepted"));
+    },
   });
-  return section("contract-changes", t.label("contract.changes.heading"), [
+  const table = dataTable<number>({
+    caption: t.label("contract.changes.caption"),
+    primary: { header: t.label("contract.changes.col_clause"), cell: (n) => ({ title: t.label("contract.changes.clause", { n: String(n) }) }) },
+    columns: [{ header: t.label("contract.changes.col_state"), cell: () => [t.label("contract.changes.waiting")] }],
+    rows: v.open_changes,
+    rowHooks: (n) => ({ data: { "data-change": String(n) } }),
+    actions: {
+      header: t.label("contract.changes.actions"),
+      menuLabel: t.label("contract.changes.actions"),
+      menuName: (n) => t.label("contract.changes.actions_for", { n: String(n) }),
+      of: (n) => [decide(n, true), decide(n, false)],
+      onFailure: f.failed,
+    },
+    missing: t.label("contract.changes.missing"),
+    empty: { title: t.label("contract.changes.none_title"), text: t.label("contract.changes.none") },
+  });
+  return card({ id: "contract-changes", titleId: "contract-changes-heading", title: t.label("contract.changes.heading"), body: [
     h("p", {}, [t.label("contract.changes.intro")]),
-    items.length === 0 ? h("p", {}, [t.label("contract.changes.none")]) : h("ul", { class: "fstp-list" }, items),
-  ]);
+    table,
+  ] });
 }
 
 function proposeSection(env: PageEnv, t: I18n, f: Frame, c: ContractView, reload: () => Promise<void>): HTMLElement {
-  const clause = textField("contract-propose-clause", t.label("contract.propose.clause"), { inputmode: "numeric" });
-  const text = textField("contract-propose-text", t.label("contract.propose.text"));
-  const submit = buttonEl("contract-propose-submit", "submit", t.label("contract.propose.submit"));
+  const clause = textField({ id: "contract-propose-clause", label: t.label("contract.propose.clause"), autocomplete: "off", extra: { inputmode: "numeric" } });
+  const text = textField({ id: "contract-propose-text", label: t.label("contract.propose.text"), autocomplete: "off" });
+  const submit = button({ kind: "submit", id: "contract-propose-submit", label: t.label("contract.propose.submit"), variant: "primary" });
   const form = formEl("contract-propose-form", [clause.root, text.root, submit]);
-  onSubmit(f, form, submit, async () => {
+  onSubmit(form, submit, async () => {
     f.clearAlert();
     const n = parseClause(clause.control.value);
     if (n === null || text.control.value.trim() === "") {
@@ -127,23 +130,22 @@ function proposeSection(env: PageEnv, t: I18n, f: Frame, c: ContractView, reload
     }
     await reload();
     f.status(t.label("contract.propose.done"));
-  });
-  return section("contract-propose", t.label("contract.propose.heading"), [form]);
+  }, f.failed);
+  return card({ id: "contract-propose", titleId: "contract-propose-heading", title: t.label("contract.propose.heading"), body: [form] });
 }
 
 function signSection(env: PageEnv, t: I18n, f: Frame, c: ContractView, reload: () => Promise<void>): HTMLElement {
-  const route = selectEl(
-    { id: "contract-sign-route", name: "route" },
-    ROUTES.map((r) => h("option", { value: r }, [t.label(`contract.sign.route.${r}`)])),
-  );
-  const submit = buttonEl("contract-sign-submit", "submit", t.label("contract.sign.submit"));
-  const form = formEl("contract-sign-form", [
-    h("div", { class: "fstp-field" }, [h("label", { for: "contract-sign-route" }, [t.label("contract.sign.route")]), route]),
-    submit,
-  ]);
-  onSubmit(f, form, submit, async () => {
+  const route = selectField({
+    id: "contract-sign-route",
+    name: "route",
+    label: t.label("contract.sign.route"),
+    options: ROUTES.map((r) => h("option", { value: r }, [t.label(`contract.sign.route.${r}`)])),
+  });
+  const submit = button({ kind: "submit", id: "contract-sign-submit", label: t.label("contract.sign.submit"), variant: "primary" });
+  const form = formEl("contract-sign-form", [inlineField(route, submit)]);
+  onSubmit(form, submit, async () => {
     f.clearAlert();
-    const chosen = ROUTES.find((r) => r === route.value) as Route | undefined;
+    const chosen = ROUTES.find((r) => r === route.control.value) as Route | undefined;
     if (chosen === undefined) {
       return;
     }
@@ -154,25 +156,27 @@ function signSection(env: PageEnv, t: I18n, f: Frame, c: ContractView, reload: (
     }
     await reload();
     f.status(t.label("contract.sign.done"));
-  });
-  return section("contract-sign", t.label("contract.sign.heading"), [h("p", {}, [t.label("contract.sign.intro")]), form]);
+  }, f.failed);
+  return card({ id: "contract-sign", titleId: "contract-sign-heading", title: t.label("contract.sign.heading"), body: [h("p", {}, [t.label("contract.sign.intro")]), form] });
 }
 
 function advancedSection(env: PageEnv, t: I18n, f: Frame, c: ContractView, v: Version, reload: () => Promise<void>): HTMLElement {
-  const party = selectEl(
-    { id: "contract-advanced-party", name: "party" },
-    v.parties.map((p) => h("option", { value: p.field }, [p.field])),
-  );
-  const reason = textField("contract-advanced-reason", t.label("contract.advanced.reason"));
-  const submit = buttonEl("contract-advanced-submit", "submit", t.label("contract.advanced.submit"));
+  const party = selectField({
+    id: "contract-advanced-party",
+    name: "party",
+    label: t.label("contract.advanced.party"),
+    options: v.parties.map((p) => h("option", { value: p.field }, [p.field])),
+  });
+  const reason = textField({ id: "contract-advanced-reason", label: t.label("contract.advanced.reason"), autocomplete: "off" });
+  const submit = button({ kind: "submit", id: "contract-advanced-submit", label: t.label("contract.advanced.submit"), variant: "primary" });
   const form = formEl("contract-advanced-form", [
-    h("div", { class: "fstp-field" }, [h("label", { for: "contract-advanced-party" }, [t.label("contract.advanced.party")]), party]),
+    party.root,
     reason.root,
     submit,
   ]);
-  onSubmit(f, form, submit, async () => {
+  onSubmit(form, submit, async () => {
     f.clearAlert();
-    const body = advancedBody(party.value, reason.control.value);
+    const body = advancedBody(party.control.value, reason.control.value);
     if (!body.ok) {
       f.alert(t.label("contract.advanced.err"));
       return;
@@ -184,15 +188,15 @@ function advancedSection(env: PageEnv, t: I18n, f: Frame, c: ContractView, v: Ve
     }
     await reload();
     f.status(t.label("contract.advanced.done"));
-  });
-  return section("contract-advanced", t.label("contract.advanced.heading"), [h("p", {}, [t.label("contract.advanced.intro")]), form]);
+  }, f.failed);
+  return card({ id: "contract-advanced", titleId: "contract-advanced-heading", title: t.label("contract.advanced.heading"), body: [h("p", {}, [t.label("contract.advanced.intro")]), form] });
 }
 
 function declineSection(env: PageEnv, t: I18n, f: Frame, c: ContractView, proposal: string): HTMLElement {
-  const reason = textField("contract-decline-reason", t.label("contract.decline.reason"));
-  const submit = buttonEl("contract-decline-submit", "submit", t.label("contract.decline.submit"));
-  const form = formEl("contract-decline-form", [reason.root, submit]);
-  onSubmit(f, form, submit, async () => {
+  const reason = textField({ id: "contract-decline-reason", label: t.label("contract.decline.reason"), autocomplete: "off" });
+  const submit = button({ kind: "submit", id: "contract-decline-submit", label: t.label("contract.decline.submit"), variant: "primary" });
+  const form = formEl("contract-decline-form", [inlineField(reason, submit)]);
+  onSubmit(form, submit, async () => {
     f.clearAlert();
     const body = reasonBody(reason.control.value);
     if (body === null) {
@@ -206,14 +210,14 @@ function declineSection(env: PageEnv, t: I18n, f: Frame, c: ContractView, propos
     }
     f.status(t.label("contract.decline.done"));
     env.navigate(GRANT_PATHS.grant(proposal));
-  });
-  return section("contract-decline", t.label("contract.decline.heading"), [h("p", {}, [t.label("contract.decline.intro")]), form]);
+  }, f.failed);
+  return card({ id: "contract-decline", titleId: "contract-decline-heading", title: t.label("contract.decline.heading"), body: [h("p", {}, [t.label("contract.decline.intro")]), form] });
 }
 
 async function mountContract(env: PageEnv, params: Readonly<Record<string, string>>): Promise<void> {
   const t = labels(env);
   const proposal = params["proposal"] ?? "";
-  const f = frame(env, t, t.label("contract.title", { id: proposal }));
+  const f = frame(env, t, t.label("contract.title"));
   const render = async (): Promise<void> => {
     const r = await readOp(env, "contract.view", { proposal }, (v): v is ContractView => decodeContract(v) !== null);
     if (!r.ok) {
@@ -232,7 +236,7 @@ async function mountContract(env: PageEnv, params: Readonly<Record<string, strin
     if (c.contract === null || c.status === null) {
       body.push(h("p", { id: "contract-none" }, [t.label("contract.none")]));
       if (pm) {
-        const b = actionButton("contract-draft-submit", t.label("contract.draft.submit"), f, async () => {
+        const b = button({ kind: "action", id: "contract-draft-submit", label: t.label("contract.draft.submit"), variant: "secondary", onPress: async () => {
           f.clearAlert();
           const d = await act(env, "contract.draft", { proposal }, {}, (v) => decodeDrawn(v, "contract"));
           if (!d.ok) {
@@ -241,9 +245,9 @@ async function mountContract(env: PageEnv, params: Readonly<Record<string, strin
           }
           await render();
           f.status(t.label("contract.draft.done"));
-        });
+        }, onFailure: f.failed });
         b.className = "fstp-primary";
-        body.push(section("contract-draft", t.label("contract.draft.heading"), [h("p", {}, [t.label("contract.draft.intro")]), b]));
+        body.push(card({ id: "contract-draft", titleId: "contract-draft-heading", title: t.label("contract.draft.heading"), body: [h("p", {}, [t.label("contract.draft.intro")]), b] }));
       }
       f.show(body);
       return;
@@ -263,7 +267,7 @@ async function mountContract(env: PageEnv, params: Readonly<Record<string, strin
         body.push(proposeSection(env, t, f, c, render));
       }
       if (latest.state === "drafted" && pm && latest.open_changes.length === 0) {
-        const b = actionButton("contract-send-submit", t.label("contract.send.submit"), f, async () => {
+        const b = button({ kind: "action", id: "contract-send-submit", label: t.label("contract.send.submit"), variant: "secondary", onPress: async () => {
           f.clearAlert();
           const s = await act(env, "contract.send", { contract: c.contract ?? "" }, {}, anyObject);
           if (!s.ok) {
@@ -272,9 +276,9 @@ async function mountContract(env: PageEnv, params: Readonly<Record<string, strin
           }
           await render();
           f.status(t.label("contract.send.done"));
-        });
+        }, onFailure: f.failed });
         b.className = "fstp-primary";
-        body.push(section("contract-send", t.label("contract.send.heading"), [h("p", {}, [t.label("contract.send.intro")]), b]));
+        body.push(card({ id: "contract-send", titleId: "contract-send-heading", title: t.label("contract.send.heading"), body: [h("p", {}, [t.label("contract.send.intro")]), b] }));
       }
       if (signing && mine) {
         body.push(signSection(env, t, f, c, render));

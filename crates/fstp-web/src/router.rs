@@ -415,6 +415,35 @@ fn public_stub(req: &Request) -> Response {
 }
 
 impl WebRouter {
+    /// Render the Security page with the session account's saved theme before first paint.
+    /// Other auth pages and guests use the unmodified shell and its device preference.
+    pub async fn auth_shell<'a>(
+        &self,
+        req: &Request,
+        shell: &'a [u8],
+    ) -> std::borrow::Cow<'a, [u8]> {
+        use fstp_api_core::brand::ThemeChoice;
+        if req.target.path() != "/auth/account" {
+            return shell.into();
+        }
+        let (Backend::Core(core), Ok(cred @ Credential::SessionCookie(_))) =
+            (&self.shared.backend, api::credential(&req.headers))
+        else {
+            return shell.into();
+        };
+        let mode = match core.theme(cred, &api::head(req)).await {
+            ThemeChoice::System => return shell.into(),
+            ThemeChoice::Light => "light",
+            ThemeChoice::Dark => "dark",
+        };
+        let Ok(html) = std::str::from_utf8(shell) else {
+            return shell.into();
+        };
+        html.replacen("<html ", &format!("<html data-theme=\"{mode}\" "), 1)
+            .into_bytes()
+            .into()
+    }
+
     /// Answers one request and sets the headers of its surface.
     pub async fn serve(&self, req: Request) -> Response {
         let path = req.target.path().to_owned();

@@ -76,7 +76,7 @@ const g = globalThis as unknown as Record<string, unknown>;
 
 /** The first Acknowledge button on the page, or null. */
 function ackButton(): FakeElement | null {
-  return (fakeDocument.body as unknown as FakeElement).descendants().find((e) => e.classList.contains("system-acknowledge")) ?? null;
+  return (fakeDocument.body as unknown as FakeElement).descendants().find((e) => e.tagName === "BUTTON" && e.getAttribute("data-finding") !== null) ?? null;
 }
 
 /** I-24, ADR-012: an open finding makes the page red and offers Acknowledge; the click sends the finding's id, and the acknowledged finding stays listed. */

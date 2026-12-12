@@ -6,30 +6,38 @@
 // Each builder takes what a server read gave and makes no request, so
 // the Node tests can build it. The pages in `pages.ts` read and call.
 //
-// - The step navigation `#creator-steps` groups the 11 creator steps
-//   under the five plain headings, each with its studio name as the
-//   secondary `.voyage-label` line. One `li[data-step][data-condition]`
-//   per step. A locked step holds no link and is not focusable. It
-//   carries `data-locked="true"` and says what it waits for.
+// - The overview step list `#creator-steps` groups the 11 creator steps
+//   under five plain headings. One `li[data-step][data-condition]` per
+//   step, with a status pill. A locked step holds no link, is not
+//   focusable and carries `data-locked="true"`. One line under the list
+//   says what the locked steps wait for.
+// - `#studio-continue` resumes at the first open step not validated yet.
 // - `#creator-step-next` is a link only when the current step validated.
 
-import { VISUALLY_HIDDEN_CLASS } from "../core/a11y.js";
+import { nameWords } from "../ui/format.js";
 import { h, safeUrl } from "../core/dom.js";
 import type { Label } from "../core/i18n.js";
 import { fieldLabel } from "../creator/editor.js";
 import { labelOr, t } from "../creator/i18n.js";
-import { CREATOR_STEPS, activationGate, type ProposalRow, type Report } from "../creator/model.js";
+import { activationGate, type ProposalRow, type Report } from "../creator/model.js";
 import type { MyRoles } from "../home/model.js";
+import { emptyItem, emptyState } from "../ui/feedback.js";
 import {
   STUDIOS,
   awaitingConfirmation,
   mayApproveCalls,
   returnsCallToDraft,
-  studioOf,
   type CallRow,
   type StepId,
   type StepState,
 } from "./model.js";
+import { section } from "../ui/layout.js";
+import { stepper, type StepperItem } from "../ui/kit.js";
+
+/** The words of a call state, or the state as a plain phrase when the catalogue has none (R-NF-04). */
+export function callStateWords(state: string): string {
+  return labelOr(`studio.calls.state.${state}`, () => nameWords(state).toLowerCase() as Label);
+}
 
 /** The page paths of the studio. */
 export const STUDIO_PATHS = {
@@ -62,73 +70,81 @@ function stepName(id: string): Label {
   return labelOr(`creator.step.${id}`, () => t.label("creator.step.unnamed"));
 }
 
-/** The number of creator step `id`, as text. */
-function numberOf(id: string): string {
-  return String(CREATOR_STEPS.find((s) => s.id === id)?.number ?? 0);
-}
-
-const GLYPH: Readonly<Record<StepState["condition"], string>> = {
-  valid: "✓",
-  warnings: "!",
-  failures: "✗",
-  unknown: "○",
-};
-
-/** One step of the navigation. */
-function stepItem(p: string, s: StepState, current: StepId | null, states: readonly StepState[]): HTMLElement {
-  const status = s.open ? t.label(`studio.status.${s.condition}`) : t.label("studio.status.locked");
-  const text = t.label("studio.step.item", { n: String(s.number), name: stepName(s.id), status });
-  const mark = h("span", { class: "mark", "aria-hidden": "true" }, [s.open ? GLYPH[s.condition] : GLYPH.unknown]);
-  const attrs: Record<string, string> = { "data-step": s.id, "data-condition": s.condition };
-  const here = s.id === current;
-  const words: (HTMLElement | string)[] = [mark, " ", text];
-  if (here) words.push(h("span", { class: VISUALLY_HIDDEN_CLASS }, [t.label("studio.step.current")]));
-  if (s.open || here) {
-    const linkAttrs: Record<string, string> = here ? { "aria-current": "step" } : {};
-    const href = safeUrl(stepPath(p, s.id));
-    const target = href === null ? h("span", linkAttrs, words) : h("a", { ...linkAttrs, href }, words);
-    if (!s.open) attrs["data-locked"] = "true";
-    return h("li", attrs, [target]);
-  }
-  attrs["data-locked"] = "true";
-  // A step waits for an earlier step's failures, or for a report at all.
-  const blocker = states.find((x) => x.id === s.waitsFor);
-  const reason =
-    blocker === undefined || blocker.condition === "unknown"
-      ? t.label("studio.step.waits_report")
-      : t.label("studio.step.waits", { n: String(blocker.number) });
-  return h("li", attrs, [h("span", { "aria-disabled": "true" }, words), " ", h("span", { class: "fstp-hint" }, [reason])]);
+/** One step of the overview for the kit stepper: its number, its name and its status in words. */
+function stepItem(p: string, s: StepState): StepperItem {
+  const attrs: Record<string, string> = { "data-condition": s.condition };
+  // A locked step holds no link and is not focusable. Why it is locked is
+  // said once, under the list (`lockedNote`).
+  if (!s.open) attrs["data-locked"] = "true";
+  return {
+    key: s.id,
+    number: s.number,
+    name: stepName(s.id),
+    status: s.open ? t.label(`studio.status.${s.condition}`) : t.label("studio.status.locked"),
+    state: !s.open ? "locked" : s.condition === "valid" ? "done" : s.condition === "warnings" || s.condition === "failures" ? "attention" : "todo",
+    href: s.open ? stepPath(p, s.id) : null,
+    current: false,
+    attrs,
+  };
 }
 
 /**
- * The step navigation, `nav#creator-steps` "Set-up steps": the five
- * studios as an ordered list, each with its plain heading, its studio
- * name and its steps. `current` is the step of the page, or null.
+ * The one line that says why the later steps are locked: they open once
+ * the first step with failures validates, or once the report can be read.
+ * Null when no step is locked.
  */
-export function studioNav(p: string, states: readonly StepState[], current: StepId | null): HTMLElement {
-  const groups = STUDIOS.map((g) =>
-    h("li", { "data-studio": g.id }, [
-      h("h2", {}, [t.label(`studio.group.${g.id}`)]),
-      h("p", { class: "voyage-label" }, [t.label(`studio.voyage.${g.id}`)]),
-      h(
-        "ol",
-        {},
-        states.filter((s) => g.steps.includes(s.id)).map((s) => stepItem(p, s, current, states)),
-      ),
-    ]),
-  );
-  return h("nav", { id: "creator-steps", class: "studio-nav", "aria-label": t.label("creator.steps.nav") }, [
-    h("ol", {}, groups),
-  ]);
+export function lockedNote(states: readonly StepState[]): HTMLElement | null {
+  const locked = states.find((x) => !x.open);
+  if (locked === undefined) return null;
+  const blocker = states.find((x) => x.id === locked.waitsFor);
+  const text =
+    blocker === undefined || blocker.condition === "unknown"
+      ? t.label("studio.locked.report")
+      : t.label("studio.locked.until", { n: String(blocker.number), name: stepName(blocker.id) });
+  return h("p", { class: "fstp-hint studio-locked", "data-note": "locked" }, [text]);
 }
 
-/** "Evaluation, money and contract, step 6 of 11". */
-export function kicker(step: StepId): Label {
-  const g = studioOf(step);
-  return t.label("studio.kicker", {
-    group: g === null ? "" : t.label(`studio.group.${g.id}`),
-    n: numberOf(step),
-    total: String(CREATOR_STEPS.length),
+/**
+ * The step a person continues with: the first open step that has not
+ * validated yet, else the last open step. Null without any open step.
+ */
+export function resumeStep(states: readonly StepState[]): StepState | null {
+  const open = states.filter((x) => x.open);
+  return open.find((x) => x.condition !== "valid") ?? open[open.length - 1] ?? null;
+}
+
+/** Whether every step is open and validated: the draft has nothing left to fill in. */
+export function allStepsDone(states: readonly StepState[]): boolean {
+  return states.length > 0 && states.every((x) => x.open && x.condition === "valid");
+}
+
+/**
+ * The one primary of the overview, `#studio-continue`, to the step to
+ * resume. With every step done it leads to the last step to review the
+ * programme, instead of naming a step to continue with.
+ */
+export function continueControl(p: string, states: readonly StepState[]): HTMLElement | null {
+  const next = resumeStep(states);
+  if (next === null) return null;
+  const label = allStepsDone(states) ? t.label("studio.review_all") : t.label("studio.continue", { n: String(next.number), name: stepName(next.id) });
+  return link(stepPath(p, next.id), label, {
+    id: "studio-continue",
+    class: "fstp-primary fstp-button-link",
+  });
+}
+
+/**
+ * The step list of the overview, `nav#creator-steps` "Set-up steps": the
+ * steps under five plain headings, each with a status pill, and one line
+ * that says why the later steps are locked.
+ */
+export function studioNav(p: string, states: readonly StepState[]): HTMLElement {
+  const note = lockedNote(states);
+  return stepper(states.map((s) => stepItem(p, s)), {
+    id: "creator-steps",
+    label: t.label("creator.steps.nav"),
+    groups: STUDIOS.map((g) => ({ title: t.label(`studio.group.${g.id}`), keys: g.steps, attrs: { "data-studio": g.id } })),
+    ...(note === null ? {} : { note }),
   });
 }
 
@@ -157,7 +173,8 @@ export function notOpenNote(): HTMLElement {
  */
 export function afterApprovalNote(key: string, status: "draft" | "active"): HTMLElement | null {
   if (status !== "active" || !returnsCallToDraft(key)) return null;
-  return h("p", { class: "fstp-note", "data-note": "returns-to-draft" }, [t.label("studio.after_approval")]);
+  // I-96: the formal name of the state the calls return to, hidden until the Voyage line is on.
+  return h("p", { class: "fstp-note", "data-note": "returns-to-draft" }, [t.label("studio.after_approval"), " ", h("span", { class: "state-name" }, ["(DRAFT)"])]);
 }
 
 /** The I-12 note of a step page of an active programme. */
@@ -249,12 +266,12 @@ export function callsPanel(
     h("li", { "data-call": c.call, "data-state": c.state }, [
       t.label("studio.calls.item", {
         call: callName(c, name),
-        state: c.state,
+        state: callStateWords(c.state),
         open: c.open ? t.label("studio.calls.open") : t.label("studio.calls.closed"),
       }),
     ]),
   );
-  if (items.length === 0) items.push(h("li", {}, [t.label("studio.calls.none")]));
+  if (items.length === 0) items.push(emptyItem({ icon: "megaphone", title: t.label("studio.calls.none_title"), text: t.label("studio.calls.none") }));
   const parts: HTMLElement[] = [
     h("h2", { id: "seal-calls-title" }, [t.label("studio.calls.title")]),
     h("p", {}, [t.label("studio.calls.intro")]),
@@ -295,10 +312,7 @@ export function callControls(): CallForm {
 /** The "Change after approval" section (R-PC-03 NOTE), shown before any edit. */
 export function changePanel(): HTMLElement {
   const note = afterApprovalNote("call.text", "active");
-  return h("section", { id: "seal-change", "aria-labelledby": "seal-change-title" }, [
-    h("h2", { id: "seal-change-title" }, [t.label("studio.change.title")]),
-    ...(note === null ? [] : [note]),
-  ]);
+  return section({ id: "seal-change", titleId: "seal-change-title", title: t.label("studio.change.title"), body: (note === null ? [] : [note]) });
 }
 
 /**
@@ -313,7 +327,7 @@ export function importsPanel(p: string, rows: readonly ProposalRow[] | null): HT
   } else {
     const waiting = awaitingConfirmation(rows);
     if (waiting.length === 0) {
-      parts.push(h("p", {}, [t.label("studio.imports.none")]));
+      parts.push(emptyState({ title: t.label("studio.imports.none_title"), text: t.label("studio.imports.none") }));
     } else {
       parts.push(
         h("p", {}, [t.label("studio.imports.waiting")]),

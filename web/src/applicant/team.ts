@@ -21,22 +21,14 @@ import { isEmail } from "./email.js";
 import { type LeadInvitation, decodeLeadInvitations } from "./invitations.js";
 import { loadProposal } from "./load.js";
 import { guardianAddOffered, leadActionsOffered, teamEditable } from "./rules.js";
-import {
-  APP,
-  type Frame,
-  button,
-  clearAlert,
-  fieldError,
-  frame,
-  instantTime,
-  run,
-  setStatus,
-  showFailure,
-  statusRegion,
-  t,
-  textInput,
-} from "./ui.js";
+import { APP, type Frame, frame, instantTime, run, showFailure, t } from "./ui.js";
 import { decodeAccepted } from "./wire.js";
+import { button } from "../ui/button.js";
+import { inlineField, showFieldError, textField } from "../ui/form.js";
+import { badge, setStatus, statusRegion } from "../ui/feedback.js";
+import { dataTable } from "../ui/list.js";
+import type { Tone } from "../ui/types.js";
+import { section } from "../ui/layout.js";
 
 /** One invitation form: its operation and the ids and texts it uses. */
 interface Invite {
@@ -52,24 +44,22 @@ const GUARDIAN: Invite = { op: "proposal.add_guardian", prefix: "team-guardian",
 
 function inviteForm(f: Frame, id: string, invite: Invite, reload: () => void): HTMLElement {
   const heading = `${invite.prefix}-heading`;
-  const email = textInput(`${invite.prefix}-email`, t(`${invite.keys}.email`), {
-    type: "email",
+  const email = textField({ id: `${invite.prefix}-email`, label: t(`${invite.keys}.email`), type: "email",
     autocomplete: "off",
-    maxlength: 254,
-  });
-  const send = button(`${invite.prefix}-send`, t(`${invite.keys}.send`), "submit");
-  const status = statusRegion(`${invite.prefix}-status`);
-  const form = h("form", { novalidate: true, "aria-labelledby": heading }, [email.root, h("p", {}, [send])]);
+    maxLength: 254 });
+  const send = button({ kind: "submit", id: `${invite.prefix}-send`, label: t(`${invite.keys}.send`), variant: invite === GUARDIAN ? "secondary" : "primary" });
+  const status = statusRegion({ id: `${invite.prefix}-status` });
+  const form = h("form", { novalidate: true, "aria-labelledby": heading }, [inlineField(email, send)]);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    clearAlert(f);
+    f.alerts.clear();
     const to = email.control.value.trim();
     if (!isEmail(to)) {
-      fieldError(email.control, email.error, t("team.email_invalid"));
+      showFieldError(email.control, email.error, t("team.email_invalid"));
       email.control.focus();
       return;
     }
-    fieldError(email.control, email.error, null);
+    showFieldError(email.control, email.error, null);
     send.disabled = true;
     setStatus(status, "saving", "");
     run(f, async () => {
@@ -86,12 +76,7 @@ function inviteForm(f: Frame, id: string, invite: Invite, reload: () => void): H
       reload();
     });
   });
-  return h("section", { "aria-labelledby": heading }, [
-    h("h2", { id: heading }, [t(`${invite.keys}.heading`)]),
-    h("p", {}, [t(`${invite.keys}.intro`)]),
-    form,
-    status,
-  ]);
+  return section({ titleId: heading, title: t(`${invite.keys}.heading`), body: [h("p", {}, [t(`${invite.keys}.intro`)]), form, status] });
 }
 
 /** The browser's zone, for the expiry. */
@@ -103,45 +88,68 @@ function zone(): string {
   }
 }
 
-/** One row of the lead's invitations, with Withdraw while it is open. */
-function invitationRow(f: Frame, id: string, i: LeadInvitation, reload: () => void): HTMLElement {
-  const kids: (HTMLElement | string)[] = [
-    h("span", { "data-email": "" }, [i.email]),
-    " ",
-    t(`team.invitations.role.${i.role}`),
-    " ",
-    h("span", { class: "badge", "data-state": i.state }, [t(`team.invitations.state.${i.state}`)]),
-  ];
-  const row = h("li", { "data-invitation": i.invitation }, kids);
-  if (i.state === "open") {
-    row.append(" ", h("span", { class: "fstp-meta" }, [t("team.invitations.expires"), " ", instantTime(i.expires, zone())]));
-    const withdraw = button(`team-invitation-${i.invitation}-withdraw`, t("team.invitations.withdraw"));
-    withdraw.addEventListener("click", () => {
-      clearAlert(f);
-      withdraw.disabled = true;
-      run(f, async () => {
-        const r = await call(
-          "proposal.withdraw_team_invitation",
-          { proposal: id, invitation: i.invitation },
-          {},
-          decodeAccepted,
-        );
-        if (!r.ok) {
-          withdraw.disabled = false;
-          showFailure(f, r.failure);
-          return;
-        }
-        reload();
-      });
-    });
-    row.append(" ", withdraw);
+/** The tone of an invitation's state badge. */
+function stateTone(i: LeadInvitation): Tone {
+  switch (i.state) {
+    case "open":
+      return "info";
+    case "joined":
+      return "success";
+    case "not_joined":
+      return "neutral";
   }
-  return row;
+}
+
+/** The lead's invitations as a data table, `#team-invitations`, with Withdraw while one is open. */
+function invitationsTable(f: Frame, id: string, rows: readonly LeadInvitation[], reload: () => void): HTMLElement {
+  return dataTable<LeadInvitation>({
+    id: "team-invitations",
+    caption: t("team.invitations.caption"),
+    primary: { header: t("team.invitations.col.email"), cell: (i) => ({ title: i.email }) },
+    columns: [
+      { header: t("team.invitations.col.role"), cell: (i) => [t(`team.invitations.role.${i.role}`)] },
+      {
+        header: t("team.invitations.col.state"),
+        kind: "badges",
+        cell: (i) => [badge({ tone: stateTone(i), text: t(`team.invitations.state.${i.state}`), data: { "data-state": i.state } })],
+      },
+      { header: t("team.invitations.expires"), cell: (i) => (i.state === "open" ? [instantTime(i.expires, zone())] : []) },
+    ],
+    rows,
+    rowHooks: (i) => ({ data: { "data-invitation": i.invitation, "data-state": i.state } }),
+    actions: {
+      header: t("team.invitations.col.actions"),
+      menuLabel: t("team.invitations.col.actions"),
+      menuName: (i) => t("team.invitations.menu_name", { email: i.email }),
+      of: (i) =>
+        i.state === "open"
+          ? [
+              {
+                id: `team-invitation-${i.invitation}-withdraw`,
+                label: t("team.invitations.withdraw"),
+                danger: true,
+                onPress: async () => {
+                  f.alerts.clear();
+                  const r = await call("proposal.withdraw_team_invitation", { proposal: id, invitation: i.invitation }, {}, decodeAccepted);
+                  if (!r.ok) {
+                    showFailure(f, r.failure);
+                    return;
+                  }
+                  reload();
+                },
+              },
+            ]
+          : [],
+      onFailure: () => f.alerts.show([t("error.invalid")]),
+    },
+    missing: t("team.invitations.missing"),
+    empty: { icon: "users", title: t("team.invitations.none_title"), text: t("team.invitations.none") },
+  });
 }
 
 /** The lead's invitations of proposal `id`, reloaded after each change. */
 function invitationsSection(f: Frame, id: string): { readonly root: HTMLElement; readonly reload: () => void } {
-  const list = h("ul", { id: "team-invitations", class: "stack" }, []);
+  const holder = h("div", {}, []);
   const reload = (): void => {
     run(f, async () => {
       const r = await call("proposal.team_invitations", { proposal: id }, undefined, decodeLeadInvitations);
@@ -149,17 +157,10 @@ function invitationsSection(f: Frame, id: string): { readonly root: HTMLElement;
         showFailure(f, r.failure);
         return;
       }
-      list.replaceChildren(
-        ...(r.value.length === 0
-          ? [h("li", {}, [t("team.invitations.none")])]
-          : r.value.map((i) => invitationRow(f, id, i, reload))),
-      );
+      holder.replaceChildren(invitationsTable(f, id, r.value, reload));
     });
   };
-  const root = h("section", { "aria-labelledby": "team-invitations-heading" }, [
-    h("h2", { id: "team-invitations-heading" }, [t("team.invitations.heading")]),
-    list,
-  ]);
+  const root = section({ titleId: "team-invitations-heading", title: t("team.invitations.heading"), body: [holder] });
   return { root, reload };
 }
 

@@ -553,6 +553,7 @@ pub(super) async fn report_programmes<P: Seams>(call: &Call<'_, P>) -> Result<Op
                 )
                 .is_ok()
         })
+        .map(|p| (p, crate::creator::programme_label(&call.state.creator, p)))
         .collect();
     call.accept(ReadModel::Grant(GrantModel::ReportProgrammes(rows)))
 }

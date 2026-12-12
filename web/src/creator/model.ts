@@ -120,6 +120,8 @@ export interface ReportResult {
   readonly step: string | null;
   /** The values the result names, such as the P-05 and P-58 amounts of `CapAboveCeiling`. */
   readonly values: readonly string[];
+  /** The decision reference, shown only in help. */
+  readonly rule: string | null;
 }
 
 /** The validation report of one draft revision. */
@@ -155,7 +157,7 @@ function optString(o: Readonly<Record<string, unknown>>, k: string): string | nu
 /**
  * Reads `{revision, results: [{check, severity, acknowledged, key?,
  * field?, step?, detail?}]}`. `detail` is an object of string values,
- * shown as text. Null when the body has another shape.
+ * with a separate rule reference. Null when the body has another shape.
  */
 export function readReport(body: unknown): Report | null {
   const o = record(body);
@@ -175,6 +177,7 @@ export function readReport(body: unknown): Report | null {
     const step = optString(r, "step");
     if (key === undefined || field === undefined || step === undefined) return null;
     const values: string[] = [];
+    let rule: string | null = null;
     const detail = r["detail"];
     if (detail !== undefined && detail !== null) {
       const d = record(detail);
@@ -182,10 +185,11 @@ export function readReport(body: unknown): Report | null {
       for (const k of Object.keys(d).sort()) {
         const v = d[k];
         if (typeof v !== "string") return null;
-        values.push(v);
+        if (k === "rule") rule = v;
+        else values.push(v);
       }
     }
-    results.push({ check, severity, acknowledged, key: key ?? check, field, step, values });
+    results.push({ check, severity, acknowledged, key: key ?? check, field, step, values, rule });
   }
   return { revision: o["revision"], results };
 }
@@ -251,6 +255,19 @@ export function draftValue(d: Draft, key: string): unknown {
   const step = record(d.spec[f.step]);
   const v = step === null ? undefined : step[f.member];
   return v === undefined ? null : v;
+}
+
+/**
+ * The name people know a programme by: the draft's programme name, else a
+ * listed name. A listed name that only repeats the id ("Programme 12")
+ * is no name. Null when the programme has none yet: a page then says
+ * "Untitled programme" and never shows the id.
+ */
+export function programmeName(d: Draft | null, listed: string | null = null): string | null {
+  const own = d === null ? null : draftValue(d, "identity.name");
+  if (typeof own === "string" && own.trim() !== "") return own.trim();
+  if (listed === null || listed.trim() === "" || /^Programme [0-9A-Za-z_-]+$/.test(listed.trim()) && /\d/.test(listed)) return null;
+  return listed.trim();
 }
 
 /** A programme id as the routes carry it. */
@@ -511,4 +528,14 @@ export function canonicalJson(v: unknown): string | null {
     parts.push(`${JSON.stringify(k)}:${c}`);
   }
   return `{${parts.join(",")}}`;
+}
+
+/** The message key of the review page's one-line summary: what still blocks activation, in words (I-66). */
+export function activationSummaryKey(g: { readonly failures: number; readonly unacknowledged: number }):
+  | "creator.review.summary_failures"
+  | "creator.review.summary_warnings"
+  | "creator.review.summary_ready" {
+  if (g.failures > 0) return "creator.review.summary_failures";
+  if (g.unacknowledged > 0) return "creator.review.summary_warnings";
+  return "creator.review.summary_ready";
 }

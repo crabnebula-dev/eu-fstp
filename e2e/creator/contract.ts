@@ -81,6 +81,9 @@ export const REVIEW_STEP = 'review';
  */
 export const APP = {
   onboarding: (step: OnboardingStepName): string => `/app/admin/onboarding/${step}`,
+  stage: (stage: string): string => '/app/admin/onboarding/stages/' + stage,
+  /** One onboarding question screen, such as `name` or `records`. */
+  question: (q: string): string => '/app/admin/onboarding/questions/' + q,
   onboardingSummary: '/app/admin/onboarding/summary',
   /** The signed-in person's identity verification page (J0, `me.begin_verification`). */
   identity: '/app/me/identity',
@@ -201,8 +204,8 @@ export const ONBOARDING_UI = {
   p20: 'input[type="radio"][name="p20"]',
   p20Save: '#setting-p20-save',
   /** The Administrators step: invite an admin (high-risk) and the admin list. */
-  adminInviteEmail: '#admin-invite-email',
-  adminInviteSubmit: '#admin-invite-submit',
+  adminInviteEmail: '#checklist-invite-email',
+  adminInviteSubmit: '#onboarding-save',
   admins: '#admins',
   /** The Administrators step: the signatory holders and the grant form (SoD-14, SoD-15). */
   signatories: '#signatories',
@@ -230,7 +233,7 @@ export function signatoryHolder(role: SignatoryRoleName, account: string): strin
 
 /**
  * Tenant setting pages (`/app/admin/settings/{param}`). `#setting-value`
- * is the control, `#setting-save` the high-risk save, and
+ * is the control (for P-69 a select of SPDX identifiers, with Other), `#setting-save` the high-risk save, and
  * `#setting-current` shows the value in force.
  */
 export const SETTING_UI = {
@@ -255,21 +258,34 @@ export const IDENTITY_UI = {
  * - `/app/creator/new`: `#creator-open` opens a draft with the default
  *   funder profile (high-risk). The page then shows the starting point
  *   page of the new programme.
- * - Starting point page: one button per option, `[data-start="blank"]`,
+ * - Starting point page: one card per option, `[data-start="blank"]`,
  *   `[data-start="clone"]`, `[data-start="import"]`, and one
  *   `[data-start="template"][data-template="<id>"]` per template, where the
  *   shipped SuperSAFE template has id `1` (`fstp_programme::SUPERSAFE_TEMPLATE`).
- *   The import option opens a file input `#import-file` and `#import-upload`.
- * - Step pages: `#creator-steps` is a `nav` with one `li[data-step]` per
- *   step. Each field of the step is one element `[data-field="<key>"]`,
- *   where the key is `<step member>.<field member>` of the spec JSON, such
- *   as `money.p05_recipient_cap`. Its value controls follow the field value
- *   contract of `support.ts` (`setFieldValue`). A narrative field whose
- *   text came from a template and is not yet accepted holds a button
- *   `[data-action="accept-narrative"]`.
- * - `#creator-step-save` saves the step. `#creator-step-status` then
- *   carries `data-state="saved"`, and `#creator-step-checks` lists the
- *   step's check results as `li[data-check][data-severity]`.
+ *   A card only chooses; `#creator-start-continue`, the one primary,
+ *   applies the choice. After the import card, Continue opens the upload
+ *   screen: a file input `#import-file` and `#import-upload`.
+ * - Overview `/app/programmes/<p>/studio`: `#creator-steps` is a `nav` with
+ *   one `li[data-step]` per step and one `[data-note="locked"]` line when
+ *   later steps are locked. `#studio-continue` resumes at the first open
+ *   step not validated yet.
+ * - Step pages show no step list. `#creator-overview-link` leads back to
+ *   the overview. Each field of the step is one element
+ *   `[data-field="<key>"]`, where the key is `<step member>.<field member>`
+ *   of the spec JSON, such as `money.p05_recipient_cap`. Its value
+ *   controls follow the field value contract of `support.ts`
+ *   (`setFieldValue`). A step shows a few fields per screen,
+ *   `section[data-part="<n>"]`, under "Part n of m". "All parts",
+ *   `details.step-parts-all`, holds one row `[data-show-part="<n>"]` per
+ *   screen.
+ *   A fixed value, such as the funder profile, is `[data-field][data-fact]`
+ *   with no control. A narrative field whose text came from a template and
+ *   is not yet accepted holds `[data-note="template"]`, and its screen holds
+ *   one `[data-action="accept-narrative"]` for all of them.
+ * - `#creator-step-save` saves every changed field of the step and opens
+ *   the next screen. `#creator-step-status` then carries
+ *   `data-state="saved"`, and `#creator-step-checks` lists the step's
+ *   check results as `li[data-check][data-severity]`.
  * - `#creator-step-next` links to the next step.
  * - Review page: `#report` lists `li[data-check][data-severity]
  *   [data-acknowledged]`. A warning not yet acknowledged holds
@@ -293,6 +309,7 @@ export const CREATOR_UI = {
   activationStatus: '#activation-status',
   importFile: '#import-file',
   importUpload: '#import-upload',
+  startContinue: '#creator-start-continue',
 } as const;
 
 /**
@@ -300,10 +317,10 @@ export const CREATOR_UI = {
  *
  * - `#invite-form` with `#invite-email`, `#invite-role` (a `select` whose
  *   option values are the role keys of [`ROLE_KEYS`]) and `#invite-submit`.
- * - `#invitations` lists `li[data-invitation][data-email]`. `data-sod` is
- *   `pass`, `fail` or `unchecked` (the live SoD check, D3), and
- *   `data-state` is `invited`, `accepted`, `verified` or `granted`.
- * - On the people admin page, the item of an invitee who accepted the
+ * - `#invitations` is a table of `tr[data-invitation][data-email]`.
+ *   `data-sod` is `pass`, `fail` or `unchecked` (the live SoD check,
+ *   D3), and `data-state` is `invited`, `accepted`, `verified` or `granted`.
+ * - On the people admin page, the row of an invitee who accepted the
  *   terms and verified identity (`data-state="verified"`, SoD-09) holds
  *   `[data-action="grant"]`, a high-risk action. While the programme is a
  *   draft, only a programme manager invitation offers it (D1).
@@ -342,10 +359,10 @@ export const INVITATION_UI = {
 
 /**
  * The approval inbox (`/app/admin/approvals`). Each pending approval is
- * `li[data-approval="activation"][data-programme="<p>"]` with
+ * `tr[data-approval="activation"][data-programme="<p>"]` with
  * `[data-action="approve"]`, a high-risk action. A tenant admin's grant
  * of a role to their own account (SoD-07) is
- * `li[data-approval="self_grant"][data-id="<approval>"]`, approved the
+ * `tr[data-approval="self_grant"][data-id="<approval>"]`, approved the
  * same way by a second admin. A tenant admin who built the draft sees no
  * approve action. Its item holds the override form of ADR-022 instead:
  * `textarea[name="reason"]` and `[data-action="override"]`, a high-risk
@@ -354,8 +371,8 @@ export const INVITATION_UI = {
  */
 export const APPROVAL_UI = {
   error: '#approval-error',
-  item: (p: string): string => `li[data-approval="activation"][data-programme="${p}"]`,
-  selfGrant: (a: string): string => `li[data-approval="self_grant"][data-id="${a}"]`,
+  item: (p: string): string => `tr[data-approval="activation"][data-programme="${p}"]`,
+  selfGrant: (a: string): string => `tr[data-approval="self_grant"][data-id="${a}"]`,
 } as const;
 
 /**

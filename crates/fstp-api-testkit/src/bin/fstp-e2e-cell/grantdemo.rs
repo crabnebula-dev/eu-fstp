@@ -33,11 +33,11 @@ const P36_HOLD_DAYS: i64 = 30;
 
 /// The clock links of the demo page: query value and link text.
 pub(crate) const CLOCK_LINKS: [(&str, &str); 5] = [
-    ("milestone_start", "Advance to the first milestone start"),
-    ("p36", "Advance past the P-36 bank hold"),
-    ("due_minus_14", "Advance to milestone due minus 14 days"),
-    ("due", "Advance to the milestone due date"),
-    ("due_plus_7", "Advance to milestone due plus 7 days"),
+    ("milestone_start", "To the first milestone start"),
+    ("p36", "Past the payment hold"),
+    ("due_minus_14", "14 days before the milestone is due"),
+    ("due", "To the milestone due date"),
+    ("due_plus_7", "7 days after the milestone is due"),
 ];
 
 /// Moves the clock of `inner` as `to` says. A target in the past leaves

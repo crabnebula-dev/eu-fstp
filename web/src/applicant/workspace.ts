@@ -13,22 +13,11 @@ import { type AutosaveStatus, createAutosave } from "./autosave.js";
 import { call } from "./client.js";
 import { loadProposal } from "./load.js";
 import { draftEditable, teamReadsOffered } from "./rules.js";
-import {
-  APP,
-  button,
-  clearAlert,
-  frame,
-  proposalSteps,
-  run,
-  setStatus,
-  showAlert,
-  showFailure,
-  statusRegion,
-  t,
-  textArea,
-  textInput,
-} from "./ui.js";
+import { APP, frame, proposalSteps, run, showFailure, t } from "./ui.js";
 import { decodeAccepted, decodeWorkspace } from "./wire.js";
+import { button } from "../ui/button.js";
+import { setStatus, statusRegion } from "../ui/feedback.js";
+import { textArea, textField } from "../ui/form.js";
 
 /**
  * The longest neutral summary. Interim, pending Daniel (Q9 A): the
@@ -72,20 +61,18 @@ export function mountWorkspace(id: string): void {
       );
       return;
     }
-    const title = textInput("ws-title", t("ws.title"), { maxlength: TITLE_MAX });
-    const summary = textArea("ws-summary", t("ws.summary"), {
-      hint: t("ws.summary_hint", { max: String(SUMMARY_MAX) }),
-      maxlength: SUMMARY_MAX,
-      rows: 4,
-    });
-    const narrative = textArea("ws-narrative", t("ws.narrative"), { rows: 16 });
+    const title = textField({ id: "ws-title", label: t("ws.title"), maxLength: TITLE_MAX });
+    const summary = textArea({ id: "ws-summary", label: t("ws.summary"), hint: t("ws.summary_hint", { max: String(SUMMARY_MAX) }),
+      maxLength: SUMMARY_MAX,
+      rows: 4 });
+    const narrative = textArea({ id: "ws-narrative", label: t("ws.narrative"), rows: 16 });
     title.control.value = w.value.title;
     summary.control.value = w.value.summary;
     narrative.control.value = w.value.narrative;
 
-    const status = statusRegion("ws-status");
+    const status = statusRegion({ id: "ws-status" });
     setStatus(status, "idle", t("ws.status.idle"));
-    const retry = button("ws-retry", t("ws.retry"));
+    const retry = button({ kind: "plain", id: "ws-retry", label: t("ws.retry"), variant: "secondary" });
     retry.hidden = true;
 
     // Whether the page held a navigation because a save failed.
@@ -110,7 +97,7 @@ export function mountWorkspace(id: string): void {
           retry.hidden = s !== "failed";
           if (s === "saved" && warned) {
             warned = false;
-            clearAlert(f);
+            f.alerts.clear();
           }
         },
       },
@@ -148,7 +135,7 @@ export function mountWorkspace(id: string): void {
         return true;
       }
       warned = true;
-      showAlert(f, t("ws.leave_failed"));
+      f.alerts.show([t("ws.leave_failed")]);
       return false;
     });
     whenLeft(() => {

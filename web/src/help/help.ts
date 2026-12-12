@@ -9,9 +9,11 @@
 //   `aria-controls` point to the help region, which is hidden by default
 //   and sits under the label, never as a tooltip. A click toggles it. A
 //   native button turns Enter and Space into that click.
-// - On a `legend`, the button sits inside it, beside the legend text.
-//   The group is then named by that text alone through
-//   `aria-labelledby`, so the button's name never joins the group's.
+// - `attachHelp` puts the button inside the label or legend, in one
+//   no-wrap span with the last word, so it never sits alone on a line
+//   when the text wraps. The control or the group is then named through
+//   `aria-labelledby` by the spans of the text alone, so the button's
+//   name never joins its name.
 //
 // The texts come from `help/messages.en.ts`. A missing text adds no
 // control, so a page never breaks on it; the SA-13 completeness tests
@@ -19,6 +21,8 @@
 
 import { h } from "../core/dom.js";
 import { createI18n, type I18n, type Label } from "../core/i18n.js";
+import { fieldHelp, type Help } from "../ui/help.js";
+export { helpToggle, type Help } from "../ui/help.js";
 import { HELP_CATALOGUE } from "./messages.en.js";
 
 /** The help catalogue. */
@@ -34,35 +38,6 @@ export function fieldHelpId(key: string): string {
   return `help.field.${key}`;
 }
 
-/** An "i" button and the help region it shows and hides. */
-export interface Help {
-  readonly button: HTMLElement;
-  readonly region: HTMLElement;
-}
-
-/**
- * The button and region of help text `text` for the field labelled
- * `field`. `base` is an identifier unique on the page; the region's id is
- * `<base>-help`.
- */
-export function helpToggle(base: string, field: string, text: string): Help {
-  const id = `${base}-help`;
-  const region = h("div", { id, class: "fstp-help", hidden: true }, [h("p", {}, [text])]);
-  const button = h("button", {
-    type: "button",
-    class: "fstp-info",
-    "aria-label": ht.label("help.about", { field }),
-    "aria-expanded": "false",
-    "aria-controls": id,
-  });
-  button.addEventListener("click", () => {
-    const open = button.getAttribute("aria-expanded") !== "true";
-    button.setAttribute("aria-expanded", open ? "true" : "false");
-    region.toggleAttribute("hidden", !open);
-  });
-  return { button, region };
-}
-
 /**
  * A label for control `id`, followed by its "i" button and help region,
  * for a page to place where the bare label went. Without a help text it
@@ -72,8 +47,23 @@ export function labelWithHelp(id: string, label: string, helpId: string): HTMLEl
   const l = h("label", { for: id }, [label]);
   const text = helpText(helpId);
   if (text === null) return [l];
-  const help = helpToggle(id, label, text);
+  const help = fieldHelp(id, label, text, helpId);
   return [l, help.button, help.region];
+}
+
+/**
+ * The label of `control`, named `label`, with the "i" button of help
+ * text `helpId` after its last word, then the help region. The control
+ * is named by the label text alone. Without a text, the label alone.
+ */
+export function labelWithInlineHelp(control: HTMLElement, label: string, helpId: string): HTMLElement[] {
+  const id = control.getAttribute("id") ?? "";
+  const l = h("label", { for: id }, [label]);
+  const text = helpText(helpId);
+  if (text === null) return [l];
+  const help = fieldHelp(id, label, text, helpId);
+  control.setAttribute("aria-labelledby", textThenButton(l, id, help.button));
+  return [l, help.region];
 }
 
 /** Inserts `nodes` into `parent` after its child `ref`. */
@@ -83,26 +73,55 @@ function insertAfter(parent: Node, ref: Node, nodes: readonly Node[]): void {
   for (const n of nodes) parent.insertBefore(n, next);
 }
 
+/** The element below `root` whose id is `id`, or null. */
+function byId(root: Element, id: string): Element | null {
+  for (const c of Array.from(root.children)) {
+    if (c.getAttribute("id") === id) return c;
+    const deeper = byId(c, id);
+    if (deeper !== null) return deeper;
+  }
+  return null;
+}
+
+/**
+ * Rebuilds `el` as its text with `button` after the last word, both in a
+ * no-wrap span, and returns the ids of the spans that hold the text
+ * alone, for `aria-labelledby`.
+ */
+function textThenButton(el: HTMLElement, base: string, button: HTMLElement): string {
+  const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+  const cut = text.lastIndexOf(" ");
+  const head = cut < 0 ? "" : text.slice(0, cut + 1);
+  const last = cut < 0 ? text : text.slice(cut + 1);
+  const headId = `${base}-name`;
+  const lastId = `${base}-name-end`;
+  el.replaceChildren(
+    ...(head === "" ? [] : [h("span", { id: headId }, [head])]),
+    h("span", { class: "fstp-label-end" }, [h("span", { id: lastId }, [last]), button]),
+  );
+  return head === "" ? lastId : `${headId} ${lastId}`;
+}
+
 /**
  * Puts help text `helpId` on `label`, a `label` or `legend` already in
- * its parent. A label gets the button and region after it. A legend
- * holds the button beside its text, its group is named by that text, and
- * the region follows the legend. `base` is an identifier unique on the
- * page. Returns null, and changes nothing, without a text or a parent.
+ * its parent. The button goes inside it, after the last word, and the
+ * region follows it. The labelled control, or the legend's group, is
+ * named by the text alone. `base` is an identifier unique on the page.
+ * Returns null, and changes nothing, without a text or a parent.
  */
 export function attachHelp(label: HTMLElement, base: string, helpId: string): Help | null {
   const text = helpText(helpId);
   const parent = label.parentElement;
   if (text === null || parent === null) return null;
-  const help = helpToggle(base, label.textContent ?? "", text);
+  const help = fieldHelp(base, (label.textContent ?? "").replace(/\s+/g, " ").trim(), text, helpId);
+  const names = textThenButton(label, base, help.button);
   if (label.localName === "legend") {
-    const nameId = `${base}-name`;
-    const name = h("span", { id: nameId }, Array.from(label.childNodes));
-    label.replaceChildren(name, help.button);
-    parent.setAttribute("aria-labelledby", nameId);
-    insertAfter(parent, label, [help.region]);
+    parent.setAttribute("aria-labelledby", names);
   } else {
-    insertAfter(parent, label, [help.button, help.region]);
+    const target = label.getAttribute("for");
+    const control = target === null ? null : byId(parent, target);
+    control?.setAttribute("aria-labelledby", names);
   }
+  insertAfter(parent, label, [help.region]);
   return help;
 }

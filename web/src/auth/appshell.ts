@@ -1,3 +1,4 @@
+import { accountMenu } from './accountmenu.js';
 // The app shell of the account page `/auth/account` (Daniel,
 // 2026-11-14: the account page must match the rest of the design).
 //
@@ -21,11 +22,12 @@
 // answers, and the Mailbox link shows its open count once `me.mailbox`
 // answers. A failed read leaves the links every signed-in person has.
 
-import { type Reply, get, ok, record } from './api.js';
+import { type Reply, get, ok, record, saveTheme } from './api.js';
 import { h } from './dom.js';
-import { fillFunding } from './funding.js';
+import { tenantBrand } from './tenant.js';
+import { themeSwitch } from './theme.js';
 import { navIcon } from './icons.js';
-import { PATHS, legalFooterParts, t } from './layout.js';
+import { PATHS, authFooter, t } from './layout.js';
 import { AUTH_EN, type AuthMessageId } from './messages.en.js';
 import { type NavRoles, type SiteLink, navRolesOf, siteLinks } from './sitenav.js';
 
@@ -111,21 +113,18 @@ function item(l: SiteLink): HTMLElement {
   return h('li', {}, [h('a', attrs, [...navIcon(l.kind), t(`account.nav.${l.kind}`)])]);
 }
 
-/** The sidebar list for `roles`: every link but Account, which the top bar holds. */
+/** The page links for the current roles. Account links have their own group. */
 function fillNav(list: HTMLElement, roles: NavRoles | null): void {
   list.replaceChildren(...siteLinks(roles).filter((l) => l.kind !== 'account').map(item));
 }
 
 /** The top bar: the tenant mark, Mailbox and Notifications. */
-function topBar(mailbox: HTMLElement): HTMLElement {
+function topBar(mailbox: HTMLElement, account: HTMLElement): HTMLElement {
   // Two class tokens, joined so no literal holds a space (the R-NF-04
   // literal scan of e2e/r-nf-03-auth-and-vault-pages.spec.ts).
   return h('header', { class: ['site-header', 'site-header--app'].join(' ') }, [
     h('div', { class: 'topbar' }, [
-      h('a', { class: 'brand', href: APP.home, 'data-brand': 'home' }, [
-        h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, ['F']),
-        h('span', {}, [t('top.brand'), h('span', { class: 'sr-only' }, [t('shell.brand_home')])]),
-      ]),
+      h('a', { class: 'brand', href: APP.home, 'data-brand': 'home' }, tenantBrand(t('top.brand'), t('shell.brand_home'))),
       h('span', { class: 'topbar-spacer' }),
       h('ul', { class: 'topbar-tools' }, [
         h('li', {}, [mailbox]),
@@ -133,21 +132,10 @@ function topBar(mailbox: HTMLElement): HTMLElement {
           h('a', { class: 'tool-link', href: APP.notices, 'data-tool': 'notices' }, [...navIcon('notices'), t('shell.notifications')]),
         ]),
       ]),
+      ...accountMenu(account),
+      themeSwitch(saveTheme, (next) => t(next === 'dark' ? 'shell.dark' : 'shell.light')),
     ]),
   ]);
-}
-
-/** The footer, as the PublicLayout and the app pages show it. */
-function footer(): HTMLElement {
-  const f = h('footer', { class: 'site-footer' }, [
-    h('div', { class: 'inner' }, [
-      // ADR-037: links to the legal pages.
-      ...legalFooterParts(),
-    ]),
-  ]);
-  // ADR-034: the funding card of each active programme (I-69).
-  void fillFunding(f);
-  return f;
 }
 
 /**
@@ -168,15 +156,25 @@ export function appShell(main: HTMLElement): void {
   const security: Record<string, string> = { href: PATHS.account, 'data-nav': 'account' };
   if (location.pathname === PATHS.account) security['aria-current'] = 'page';
   // As the `/app/` shell: who is signed in, the site navigation, then the account group.
+  const menu = h('button', {
+    type: 'button', class: 'shell-menu', 'aria-controls': 'workspace-links', 'aria-expanded': 'false',
+  }, [t('shell.menu')]);
+  menu.addEventListener('click', () => {
+    menu.setAttribute('aria-expanded', String(menu.getAttribute('aria-expanded') !== 'true'));
+  });
+  const account = h('nav', { class: ['main-nav', 'account-nav'].join(' '), 'aria-label': t('shell.tools'), 'data-slot': 'account' }, [
+        h('p', { class: 'sidebar-label', 'aria-hidden': 'true' }, [t('shell.tools_heading')]),
+        h('ul', { class: 'fstp-nav' }, [
+          h('li', { class: 'sidebar-account' }, [h('a', profile, [...navIcon('profile'), t('account.nav.account')])]),
+          h('li', { class: 'sidebar-account' }, [h('a', security, [...navIcon('account'), t('shell.security')])]),
+        ]),
+      ]);
   const aside = h('aside', { class: 'sidebar', 'aria-label': t('account.nav') }, [
     h('div', { class: 'sidebar-me' }, [chip]),
-    h('nav', { id: 'site-nav', class: 'main-nav', 'aria-label': t('account.nav'), 'data-slot': 'nav' }, [list]),
-    h('nav', { class: 'main-nav account-nav', 'aria-label': t('shell.tools'), 'data-slot': 'account' }, [
-      h('p', { class: 'sidebar-label', 'aria-hidden': 'true' }, [t('shell.tools_heading')]),
-      h('ul', { class: 'fstp-nav' }, [
-        h('li', { class: 'sidebar-account' }, [h('a', profile, [...navIcon('profile'), t('account.nav.account')])]),
-        h('li', { class: 'sidebar-account' }, [h('a', security, [...navIcon('account'), t('shell.security')])]),
-      ]),
+    menu,
+    h('div', { id: 'workspace-links' }, [
+      h('nav', { id: 'site-nav', class: 'main-nav', 'aria-label': t('account.nav'), 'data-slot': 'nav' }, [list]),
+
     ]),
   ]);
   const body = h('div', { class: 'page-body' });
@@ -185,8 +183,8 @@ export function appShell(main: HTMLElement): void {
   // No skip link, as on the other auth pages (`layout.ts` `chrome`): a
   // fragment link would mount the page again, and the landmarks lead to
   // `main` (WCAG 2.2 SC 2.4.1).
-  body.before(topBar(mailbox));
-  body.after(footer());
+  body.before(topBar(mailbox, account));
+  body.after(authFooter());
   setup = loadShell(list, chip, mailbox);
 }
 
@@ -225,7 +223,13 @@ async function loadShell(list: HTMLElement, chip: HTMLElement, mailbox: HTMLElem
     const r = await get(ME_ROLES);
     if (!ok(r)) return isSetupRefusal(r);
     const roles = navRolesOf(r.body);
-    chip.replaceChildren(chipText(chipRolesOf(r.body)));
+    const named = chipRolesOf(r.body);
+    const full = chipText(named);
+    const rolesText = named.map(roleLabel).filter((role): role is string => role !== null).join(t('shell.role_join'));
+    chip.replaceChildren(h('span', { class: 'role-chip__text', title: full }, [
+      ...(rolesText ? [h('span', { class: 'sr-only' }, [t('shell.signed_in'), ' '])] : []),
+      rolesText || full,
+    ]));
     if (roles === null) return false;
     if (roles.tenantAdmin && (await awaitingActivation())) {
       fillNav(list, { ...roles, setup: true });

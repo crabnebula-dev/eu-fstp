@@ -1,7 +1,7 @@
 // The page kit of the Judging pages (lane W4c, M4 design sections 2.2,
 // 3.6 and 3.9, ADR-014). It holds the page frame, API calls through the
 // generated operation table, and closed response checks. It also holds
-// field errors and the one conflict declaration form.
+// the one conflict declaration form. Controls come from `web/src/ui/`.
 //
 // The coordinator, reviewer, committee and IRC pages build on it. It
 // shows server text only through text nodes (`core/dom.ts`), and it
@@ -21,10 +21,15 @@
 // - The read models are this lane's reading of design section 3.6. Each
 //   check is closed: an unknown or missing member refuses the answer.
 
+import { stateBadge } from "../ui/format.js";
+import { ruleHelp } from "../ui/help.js";
 import { createApi, type ApiClient, type ApiOutcome, type OperationRef } from "../core/api.js";
-import { clearError, linkError } from "../core/a11y.js";
-import { h, type AttrValue, type Child } from "../core/dom.js";
+import { h, type Child } from "../core/dom.js";
+import { button } from "../ui/button.js";
+import { badge, statusRegion } from "../ui/feedback.js";
+import { choice, formEl, formErrors, inputEl, onSubmit } from "../ui/form.js";
 import { loading } from "../ui/kit.js";
+import { page, section } from "../ui/layout.js";
 import { createI18n, type I18n, type Label } from "../core/i18n.js";
 import { parseAmount } from "../core/money.js";
 import { navigate, whenLeft, type RouteDef } from "../core/router.js";
@@ -351,7 +356,7 @@ export const isAccepted: Guard<Accepted> = record<Accepted>({
 
 /** Why a call gave nothing to show. */
 export type Problem =
-  | { readonly kind: "refused"; readonly code: string; readonly rule: string | null }
+  | { readonly kind: "refused"; readonly action?: boolean; readonly code: string; readonly rule: string | null }
   | { readonly kind: "failed"; readonly reason: "network" | "invalid_response" | "request" }
   | { readonly kind: "unavailable" }
   | { readonly kind: "unexpected" };
@@ -372,10 +377,10 @@ export function opRef(name: string): OperationRef | null {
   return null;
 }
 
-function problemOf(o: ApiOutcome): Problem {
+function problemOf(o: ApiOutcome, action: boolean): Problem {
   switch (o.kind) {
     case "refused":
-      return { kind: "refused", code: o.code, rule: o.rule };
+      return { kind: "refused", code: o.code, rule: o.rule, action };
     case "failed":
       return { kind: "failed", reason: o.reason };
     default:
@@ -402,7 +407,7 @@ export async function callOp<T>(
   }
   const outcome = await env.api.call(op, params, body, check);
   if (outcome.kind !== "done") {
-    return { ok: false, problem: problemOf(outcome) };
+    return { ok: false, problem: problemOf(outcome, op.method !== "GET") };
   }
   const data: unknown = outcome.body;
   return check(data) ? { ok: true, data } : { ok: false, problem: { kind: "failed", reason: "invalid_response" } };
@@ -439,8 +444,8 @@ export function problemText(t: I18n, p: Problem): Label {
         return t.label("kit.refused_actor");
       }
       return p.rule !== null && p.rule !== ""
-        ? t.label("kit.refused_rule", { rule: p.rule })
-        : t.label("kit.refused_code", { code: p.code });
+        ? t.label("kit.refused_rule")
+        : t.label("kit.refused_code");
     case "failed":
       return p.reason === "network"
         ? t.label("kit.failed_network")
@@ -457,82 +462,6 @@ export function problemText(t: I18n, p: Problem): Label {
 // ---------------------------------------------------------------------------
 // Elements
 // ---------------------------------------------------------------------------
-
-/** `h` for an element whose type the caller needs. */
-function typed<E extends HTMLElement>(
-  ctor: abstract new () => E,
-  tag: string,
-  attrs: Readonly<Record<string, AttrValue>>,
-  children: readonly Child[] = [],
-): E {
-  const el = h(tag, attrs, children);
-  if (!(el instanceof ctor)) {
-    throw new TypeError(`the document did not create a ${tag} element`);
-  }
-  return el;
-}
-
-/** An `<input>`. */
-export function inputEl(attrs: Readonly<Record<string, AttrValue>>): HTMLInputElement {
-  return typed(HTMLInputElement, "input", attrs);
-}
-
-/** A `<textarea>`. */
-export function textareaEl(attrs: Readonly<Record<string, AttrValue>>): HTMLTextAreaElement {
-  return typed(HTMLTextAreaElement, "textarea", attrs);
-}
-
-/** A `<select>` with its options. */
-export function selectEl(attrs: Readonly<Record<string, AttrValue>>, options: readonly Child[]): HTMLSelectElement {
-  return typed(HTMLSelectElement, "select", attrs, options);
-}
-
-/** A `<button>`. A `type` other than `submit` is a plain button. */
-export function buttonEl(id: string, type: "submit" | "button", text: Label): HTMLButtonElement {
-  return typed(HTMLButtonElement, "button", { id, type }, [text]);
-}
-
-/** A `<form>` that the page validates itself, so the browser shows no bubbles of its own. */
-export function formEl(id: string, children: readonly Child[]): HTMLFormElement {
-  return typed(HTMLFormElement, "form", { id, novalidate: true }, children);
-}
-
-/** A labelled single-line text field. */
-export function textField(
-  id: string,
-  label: Label,
-  extra: Readonly<Record<string, AttrValue>> = {},
-): { readonly root: HTMLElement; readonly control: HTMLInputElement } {
-  const control = inputEl({ id, name: id, type: "text", autocomplete: "off", ...extra });
-  return { root: h("div", { class: "fstp-field" }, [h("label", { for: id }, [label]), control]), control };
-}
-
-/** A labelled text area. */
-export function textArea(id: string, label: Label): { readonly root: HTMLElement; readonly control: HTMLTextAreaElement } {
-  const control = textareaEl({ id, name: id, rows: "4" });
-  return { root: h("div", { class: "fstp-field" }, [h("label", { for: id }, [label]), control]), control };
-}
-
-/** A radio button with its label. */
-export function radio(
-  id: string,
-  name: string,
-  value: string,
-  label: Label,
-): { readonly root: HTMLElement; readonly control: HTMLInputElement } {
-  const control = inputEl({ id, name, type: "radio", value });
-  return { root: h("div", { class: "fstp-choice" }, [control, h("label", { for: id }, [label])]), control };
-}
-
-/** A checkbox with its label, never checked by default. */
-export function checkbox(
-  id: string,
-  name: string,
-  label: Label,
-): { readonly root: HTMLElement; readonly control: HTMLInputElement } {
-  const control = inputEl({ id, name, type: "checkbox" });
-  return { root: h("div", { class: "fstp-choice" }, [control, h("label", { for: id }, [label])]), control };
-}
 
 /** The paragraphs of a server text, one per non-empty line. */
 export function paragraphs(text: string): HTMLElement[] {
@@ -575,25 +504,24 @@ export function flaggedPassages(
     return [];
   }
   return [
-    h("section", { id: "flagged-passages", "aria-labelledby": "flagged-passages-heading" }, [
-      h("h3", { id: "flagged-passages-heading" }, [t.label("kit.flags.heading")]),
-      h("p", {}, [t.label("kit.flags.lead")]),
-      h("ul", {}, items),
-    ]),
+    section({ id: "flagged-passages", level: 3, title: t.label("kit.flags.heading"), body: [h("p", {}, [t.label("kit.flags.lead")]), h("ul", {}, items)] }),
   ];
 }
 
 /** The full proposal section, `#proposal-content`, with its flagged passages (ADR-035). */
 export function contentSection(t: I18n, view: ContentView): HTMLElement {
-  return h("section", { id: "proposal-content", "aria-labelledby": "proposal-content-heading" }, [
-    h("h2", { id: "proposal-content-heading" }, [t.label("kit.content.heading")]),
-    ...flaggedPassages(t, [
-      { part: "title", text: view.title, flags: view.title_flags },
-      { part: "text", text: view.text, flags: view.text_flags },
-    ]),
-    h("h3", {}, [view.title]),
-    ...paragraphs(view.text),
-  ]);
+  return section({
+    id: "proposal-content",
+    title: t.label("kit.content.heading"),
+    body: [
+      ...flaggedPassages(t, [
+        { part: "title", text: view.title, flags: view.title_flags },
+        { part: "text", text: view.text, flags: view.text_flags },
+      ]),
+      h("h3", {}, [view.title]),
+      ...paragraphs(view.text),
+    ],
+  });
 }
 
 /** "Proposal" plus its id: how Judging pages name an applicant's proposal (I-17). */
@@ -617,6 +545,8 @@ export interface Frame {
   alert(message: Label): void;
   /** Shows the alert for a problem. */
   problem(p: Problem): void;
+  /** Shows that a request this page formed failed, with no detail from `e`: an `onFailure` of the kit's buttons and forms. */
+  failed(e?: unknown): void;
   /** Removes the alert. */
   clearAlert(): void;
   /** Shows the proposal's state in `#proposal-state`. */
@@ -631,14 +561,11 @@ export interface Frame {
  * until the page shows its data (R-NF-03).
  */
 export function frame(env: PageEnv, t: I18n, title: Label): Frame {
-  document.documentElement.lang = t.locale;
-  document.title = title;
-  const heading = h("h1", { id: "page-title", tabindex: "-1" }, [title]);
   const stateSlot = h("div", {});
-  const alertSlot = h("div", {});
-  const status = h("div", { id: "page-status", role: "status", "aria-live": "polite" });
+  const status = statusRegion({ id: "page-status" });
   const body = h("div", { id: "page-body" });
-  const main = h("main", { id: "main", "aria-labelledby": "page-title" }, [heading, stateSlot, alertSlot, status, body]);
+  const p = page({ title, documentTitle: title, lang: t.locale, head: [stateSlot], body: [status, body] });
+  const { main, heading, alert } = p;
   // Whether a busy marker replaced the control that held focus.
   let lost = false;
   const busy = (): void => {
@@ -652,8 +579,8 @@ export function frame(env: PageEnv, t: I18n, title: Label): Frame {
   // The page shell: skip link, top bar, and the sidebar with the site
   // navigation (`docs/design/01-navigation-home.md`, 2026-11-01).
   env.root.replaceChildren(...appShell(main));
-  const showAlert = (message: Label): void => {
-    alertSlot.replaceChildren(h("div", { role: "alert", class: "fstp-alert" }, [message]));
+  const showAlert = (message: Label, help: HTMLElement[] = []): void => {
+    alert.show([message, ...help]);
   };
   // An in-place update that removes the focused control, such as the
   // sheet of a recorded score, moves focus to what the page says about
@@ -664,12 +591,7 @@ export function frame(env: PageEnv, t: I18n, title: Label): Frame {
     if (active !== null && active !== document.body && active.isConnected) {
       return;
     }
-    const target =
-      alertSlot.firstElementChild instanceof HTMLElement
-        ? alertSlot.firstElementChild
-        : (status.textContent ?? "").trim() !== ""
-          ? status
-          : heading;
+    const target = alert.shown() ? alert.root : (status.textContent ?? "").trim() !== "" ? status : heading;
     if (!target.hasAttribute("tabindex")) {
       target.setAttribute("tabindex", "-1");
     }
@@ -691,37 +613,32 @@ export function frame(env: PageEnv, t: I18n, title: Label): Frame {
     },
     alert: showAlert,
     problem(p) {
-      showAlert(problemText(t, p));
+      showAlert(problemText(t, p), p.kind === "refused" && p.action ? ruleHelp(p.rule) : []);
+    },
+    failed() {
+      showAlert(problemText(t, { kind: "failed", reason: "request" }));
     },
     clearAlert() {
-      alertSlot.replaceChildren();
+      alert.clear();
     },
     state(tag) {
       stateSlot.replaceChildren(
-        h("p", { id: "proposal-state", "data-state": tag }, [
-          h("span", { class: "badge badge--info" }, [t.label("kit.state", { state: t.label(`kit.state.${tag}`) })]),
-          " ",
-          h("span", { class: "state-name" }, [tag]),
-        ]),
+        h("p", { id: "proposal-state", "data-state": tag }, [stateBadge(tag)]),
       );
     },
     retitle(next) {
-      heading.replaceChildren(next);
-      document.title = next;
+      p.retitle(next, next);
     },
   };
 }
 
 /**
- * The chip of a proposal state: its label as text in a `.badge`, beside
- * its formal name (R-NF-03: state is never shown by colour alone; I-96).
+ * The chip of a proposal state: its words in a badge, the formal name kept
+ * as hidden text and `data-state` (R-NF-03: state is never shown by colour
+ * alone; I-96, as the grant pages show it).
  */
-export function stateChip(t: I18n, tag: StateTag): HTMLElement {
-  return h("span", { class: "state-chip" }, [
-    h("span", { class: "badge badge--info" }, [t.label(`kit.state.${tag}`)]),
-    " ",
-    h("span", { class: "state-name" }, [tag]),
-  ]);
+export function stateChip(_t: I18n, tag: StateTag): HTMLElement {
+  return stateBadge(tag);
 }
 
 /**
@@ -732,87 +649,8 @@ export function stateChip(t: I18n, tag: StateTag): HTMLElement {
 export async function guarded(f: Frame, act: () => Promise<void>): Promise<void> {
   try {
     await act();
-  } catch {
-    f.problem({ kind: "failed", reason: "request" });
-  }
-}
-
-/** Runs `act` with `button` disabled, so one click makes one request. */
-export async function whileBusy(button: HTMLButtonElement, act: () => Promise<void>): Promise<void> {
-  button.disabled = true;
-  try {
-    await act();
-  } finally {
-    button.disabled = false;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Field errors (R-NF-03)
-// ---------------------------------------------------------------------------
-
-/** One error to show: the control it belongs to and its message. */
-export interface ShownError {
-  readonly control: HTMLElement;
-  readonly message: Label;
-  /** Where the message goes, after this element. The control by default. */
-  readonly after?: HTMLElement;
-}
-
-/**
- * The errors of one form: an error summary that links to each field, and
- * a message after each field that `aria-describedby` points at
- * (`core/a11y.ts`).
- */
-export class FormErrors {
-  private shown: { readonly control: HTMLElement; readonly el: HTMLElement }[] = [];
-  private summary: HTMLElement | null = null;
-
-  constructor(
-    private readonly form: HTMLElement,
-    private readonly summaryId: string,
-    private readonly t: I18n,
-  ) {}
-
-  /** Removes every shown error. */
-  clear(): void {
-    for (const { control, el } of this.shown) {
-      clearError(control, el);
-      el.remove();
-    }
-    this.shown = [];
-    this.summary?.remove();
-    this.summary = null;
-  }
-
-  /** Shows `errors` in form order, after removing the earlier ones, and moves focus to the summary. */
-  show(errors: readonly ShownError[]): void {
-    this.clear();
-    if (errors.length === 0) {
-      return;
-    }
-    const items: HTMLElement[] = [];
-    const used = new Set<string>();
-    for (const e of errors) {
-      const id = e.control.getAttribute("id") ?? "";
-      let errId = `${id}-error`;
-      for (let n = 2; used.has(errId); n += 1) {
-        errId = `${id}-error-${String(n)}`;
-      }
-      used.add(errId);
-      const el = h("p", { id: errId, class: "fstp-field-error" }, [e.message]);
-      (e.after ?? e.control).after(el);
-      linkError(e.control, el);
-      this.shown.push({ control: e.control, el });
-      items.push(h("li", {}, [id === "" ? e.message : h("a", { href: `#${id}` }, [e.message])]));
-    }
-    const summary = h("div", { id: this.summaryId, class: "fstp-error-summary", role: "alert", tabindex: "-1" }, [
-      h("h2", {}, [this.t.label("kit.errors_title")]),
-      h("ul", {}, items),
-    ]);
-    this.form.prepend(summary);
-    this.summary = summary;
-    summary.focus();
+  } catch (e) {
+    f.failed(e);
   }
 }
 
@@ -822,16 +660,19 @@ export class FormErrors {
 
 /** The pre-declaration view: the title and the neutral summary only (Q9). */
 export function declarationViewSection(t: I18n, view: DeclarationView): HTMLElement {
-  return h("section", { "aria-labelledby": "declaration-heading" }, [
-    h("h2", { id: "declaration-heading" }, [t.label("kit.decl.heading")]),
-    h("p", {}, [t.label("kit.decl.intro")]),
-    h("dl", {}, [
-      h("dt", {}, [t.label("kit.decl.title")]),
-      h("dd", { id: "declaration-title" }, [view.title]),
-      h("dt", {}, [t.label("kit.decl.summary")]),
-      h("dd", { id: "declaration-summary" }, [view.neutral_summary]),
-    ]),
-  ]);
+  return section({
+    title: t.label("kit.decl.heading"),
+    titleId: "declaration-heading",
+    body: [
+      h("p", {}, [t.label("kit.decl.intro")]),
+      h("dl", { class: "facts" }, [
+        h("dt", {}, [t.label("kit.decl.title")]),
+        h("dd", { id: "declaration-title" }, [view.title]),
+        h("dt", {}, [t.label("kit.decl.summary")]),
+        h("dd", { id: "declaration-summary" }, [view.neutral_summary]),
+      ]),
+    ],
+  });
 }
 
 /** When a declaration is made: before reading, or on an active assignment. */
@@ -856,54 +697,54 @@ export function declarationForm(
   moment: DeclarationMoment = "first",
 ): HTMLFormElement {
   const later = moment === "later";
-  const no = later ? null : radio("declare-conflicted-no", "conflicted", "no", t.label("kit.decl.no"));
+  const no = later ? null : choice({ type: "radio", id: "declare-conflicted-no", name: "conflicted", value: "no", label: t.label("kit.decl.no") });
   const yes = later
-    ? checkbox("declare-conflicted-yes", "conflicted", t.label("kit.decl.later_yes"))
-    : radio("declare-conflicted-yes", "conflicted", "yes", t.label("kit.decl.yes"));
+    ? choice({ type: "checkbox", id: "declare-conflicted-yes", name: "conflicted", label: t.label("kit.decl.later_yes") })
+    : choice({ type: "radio", id: "declare-conflicted-yes", name: "conflicted", value: "yes", label: t.label("kit.decl.yes") });
   const notifiable = inputEl({ id: "declare-notifiable", name: "notifiable", type: "checkbox" });
   const legend = h("legend", {}, [later ? t.label("kit.decl.later_question") : t.label("kit.decl.question")]);
-  const submit = buttonEl("declare-submit", "submit", later ? t.label("kit.decl.later_submit") : t.label("kit.decl.submit"));
+  const submit = button({ kind: "submit", id: "declare-submit", label: later ? t.label("kit.decl.later_submit") : t.label("kit.decl.submit"), variant: later ? "secondary" : "primary" });
   const choices: Child[] = no === null ? [legend, yes.root] : [legend, no.root, yes.root];
-  const form = formEl("declare-form", [
-    h("fieldset", {}, choices),
-    h("div", { class: "fstp-choice" }, [notifiable, h("label", { for: "declare-notifiable" }, [t.label("kit.decl.notifiable")])]),
-    submit,
-  ]);
-  const errors = new FormErrors(form, "declare-errors", t);
-  form.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    void guarded(f, () =>
-      whileBusy(submit, async () => {
-        const read = readDeclaration({
-          conflicted: yes.control.checked ? "yes" : no?.control.checked === true ? "no" : null,
-          notifiable: notifiable.checked,
-        });
-        if (!read.ok) {
-          errors.show(
-            read.errors.map((e) =>
-              e.field === "conflicted"
-                ? {
-                    control: (no ?? yes).control,
-                    message: later ? t.label("kit.decl.err_later") : t.label("kit.decl.err_required"),
-                    after: legend,
-                  }
-                : { control: notifiable, message: t.label("kit.decl.err_notifiable") },
-            ),
-          );
-          return;
-        }
-        errors.clear();
-        f.clearAlert();
-        const answer = await send(read.value);
-        if (!answer.ok) {
-          f.problem(answer.problem);
-          return;
-        }
-        f.status(read.value.conflicted ? t.label("kit.decl.done_conflict") : t.label("kit.decl.done_none"));
-        await done(read.value);
-      }),
-    );
-  });
+  // R-CF-04: only a declared conflict can be notifiable, so the box shows
+  // once "Yes" is chosen, and clears when the choice goes back.
+  const notifyBox = h("div", { class: "fstp-choice", hidden: true }, [notifiable, h("label", { for: "declare-notifiable" }, [t.label("kit.decl.notifiable")])]);
+  const syncNotify = (): void => {
+    notifyBox.hidden = !yes.control.checked;
+    if (!yes.control.checked) notifiable.checked = false;
+  };
+  yes.control.addEventListener("change", syncNotify);
+  no?.control.addEventListener("change", syncNotify);
+  const form = formEl("declare-form", [h("fieldset", {}, choices), notifyBox, submit]);
+  const errors = formErrors(form, "declare-errors", t.label("kit.errors_title"));
+  onSubmit(form, submit, async () => {
+    const read = readDeclaration({
+      conflicted: yes.control.checked ? "yes" : no?.control.checked === true ? "no" : null,
+      notifiable: notifiable.checked,
+    });
+    if (!read.ok) {
+      errors.show(
+        read.errors.map((e) =>
+          e.field === "conflicted"
+            ? {
+                control: (no ?? yes).control,
+                message: later ? t.label("kit.decl.err_later") : t.label("kit.decl.err_required"),
+                after: legend,
+              }
+            : { control: notifiable, message: t.label("kit.decl.err_notifiable") },
+        ),
+      );
+      return;
+    }
+    errors.clear();
+    f.clearAlert();
+    const answer = await send(read.value);
+    if (!answer.ok) {
+      f.problem(answer.problem);
+      return;
+    }
+    f.status(read.value.conflicted ? t.label("kit.decl.done_conflict") : t.label("kit.decl.done_none"));
+    await done(read.value);
+  }, f.failed);
   return form;
 }
 
@@ -918,11 +759,11 @@ export function laterDeclarationSection(
   send: (d: Declaration) => Promise<Answer<Accepted>>,
   done: (d: Declaration) => Promise<void>,
 ): HTMLElement {
-  return h("section", { id: "declare-later", "aria-labelledby": "declare-later-heading" }, [
-    h("h2", { id: "declare-later-heading" }, [t.label("kit.decl.later_heading")]),
-    h("p", {}, [t.label("kit.decl.later_intro")]),
-    declarationForm(t, f, send, done, "later"),
-  ]);
+  return section({
+    id: "declare-later",
+    title: t.label("kit.decl.later_heading"),
+    body: [h("p", {}, [t.label("kit.decl.later_intro")]), declarationForm(t, f, send, done, "later")],
+  });
 }
 
 /** The declaration as `DeclareConflict` takes it on the wire. */

@@ -18,8 +18,9 @@ import { type ApiClient, type ApiOutcome, createApi } from "../core/api.js";
 import { isSetupRefusal } from "../core/setup.js";
 import { OPERATIONS, VALIDATORS } from "../gen/api.js";
 import { type MyRoles, isPublicPage, readMyRoles } from "./model.js";
-import { showNoRoles, showRoles, showSetup } from "./nav.js";
-import { setCallTitles } from "./titles.js";
+import { tenantName } from "../auth/tenant.js";
+import { showDisplayName, showNoRoles, showRoles, showSetup, showSignedOut, showTenantName } from "./nav.js";
+import { setCallTitles, setProgrammeNames } from "./titles.js";
 
 /** What the read of the caller's roles gave. */
 export type RolesAnswer =
@@ -91,6 +92,25 @@ async function load(): Promise<RolesAnswer> {
   return FAILED;
 }
 
+/**
+ * The caller's own display name (`me.display_name`), or null when they
+ * set none or the read fails. It never throws.
+ */
+async function readDisplayName(): Promise<string | null> {
+  const op = OPERATIONS.find((o) => o.name === "me.display_name");
+  const check = VALIDATORS["me.display_name"];
+  if (op === undefined || op.base !== "api" || check === undefined) return null;
+  client ??= createApi({ fetch: (input, init) => globalThis.fetch(input, init) });
+  try {
+    const o = await client.call(op, {}, undefined, check);
+    if (o.kind !== "done" || typeof o.body !== "object" || o.body === null) return null;
+    const n = (o.body as Readonly<Record<string, unknown>>)["display_name"];
+    return typeof n === "string" && n.trim() !== "" ? n.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The caller's roles, read once per page load. It never throws. */
 export function myRoles(): Promise<RolesAnswer> {
   pending ??= load().catch(() => FAILED);
@@ -103,6 +123,8 @@ export function myRoles(): Promise<RolesAnswer> {
  * needs one goes to the login page, which brings them back here.
  */
 export async function startSession(path: string): Promise<void> {
+  // ADR-030: the tenant's name in the brand, read beside the roles.
+  void tenantName().then(showTenantName);
   const a = await myRoles();
   if (a.kind === "roles") {
     if (a.setup) {
@@ -110,9 +132,15 @@ export async function startSession(path: string): Promise<void> {
     }
     showRoles(a.roles);
     setCallTitles(a.roles.titles);
+    setProgrammeNames(a.roles.names);
+    // ADR-021: the setup gate refuses the read until activation, so the name waits for it.
+    if (!a.setup) void readDisplayName().then(showDisplayName);
   } else if (a.kind === "signed_out" && !isPublicPage(path)) {
     location.replace(loginPathFor(path));
+  } else if (a.kind === "signed_out") {
+    showSignedOut();
   } else {
     showNoRoles();
   }
+  if (a.kind !== "roles") setProgrammeNames(new Map());
 }

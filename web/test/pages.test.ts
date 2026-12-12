@@ -5,7 +5,9 @@
 import { passkeyAsked } from "../src/auth/pages/login.js";
 import { CREATOR_STEPS } from "../src/creator/model.js";
 import { PAGES } from "../src/gen/api.js";
+import { STAGES as ONBOARDING_STAGES } from "../src/onboarding/journey.js";
 import { ONBOARDING_STEPS, SETTINGS } from "../src/onboarding/model.js";
+import { QUESTIONS } from "../src/onboarding/questions.js";
 import { STAGES } from "../src/setup/model.js";
 import { createGate, gateOf, pagePathOf } from "../src/shell/gate.js";
 import { appPatterns, appRoutes } from "../src/shell/routes.js";
@@ -24,6 +26,8 @@ test("r_ac_01_sa09_closed_page_parameters_match_the_client", () => {
   const lists: Readonly<Record<string, readonly string[]>> = {
     "/app/programmes/{programme}/creator/{step}": CREATOR_STEPS.map((s) => s.id),
     "/app/programmes/{programme}/setup/{stage}": STAGES.map((s) => s.id).filter((s) => s !== "start"),
+    "/app/admin/onboarding/stages/{stage}": [...ONBOARDING_STAGES],
+    "/app/admin/onboarding/questions/{question}": [...QUESTIONS],
     "/app/admin/onboarding/{step}": [...ONBOARDING_STEPS],
     "/app/admin/settings/{param}": [...SETTINGS],
   };

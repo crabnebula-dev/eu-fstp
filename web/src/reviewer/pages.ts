@@ -14,54 +14,41 @@
 // - I-23: a correction carries its reason.
 // - R-EV-05 and NOTE 4: questions or "no questions" in stage 2.
 
+import { handleNumbers } from "../ui/format.js";
 import { isRankingView } from "../committee/models.js";
 import { h, type Child } from "../core/dom.js";
 import type { I18n, Label } from "../core/i18n.js";
 import { findingsSection } from "../findings/panel.js";
 import { readRankingSummary, readScoreCorrection, readScoreSheet, type FieldError } from "./forms.js";
-import {
-  FormErrors,
-  buttonEl,
-  contentSection,
-  declarationBody,
-  declarationForm,
-  declarationViewSection,
-  formEl,
-  frame,
-  guarded,
-  idRoute,
-  isAssignmentSummary,
-  isContentView,
-  isDeclarationView,
-  laterDeclarationSection,
-  list,
-  ownAssignment,
-  pageI18n,
-  paragraphs,
-  proposalName,
-  readOp,
-  textArea,
-  textField,
-  whileBusy,
-  writeOp,
-  type AssignmentSummary,
-  type ContentView,
-  type Frame,
-  type JudgingPage,
-  type PageEnv,
-} from "./kit.js";
+import { contentSection, declarationBody, declarationForm, declarationViewSection, frame, guarded, idRoute, isAssignmentSummary, isContentView, isDeclarationView, laterDeclarationSection, list, ownAssignment, pageI18n, paragraphs, proposalName, readOp, writeOp, type AssignmentSummary, type ContentView, type Frame, type JudgingPage, type PageEnv } from "./kit.js";
 import { REVIEWER_LABELS } from "./messages.en.js";
 import { isScoreSheet, isStage2Thread, type ScoreSheet, type Stage2Thread } from "./models.js";
+import { badge, emptyState } from "../ui/feedback.js";
+import { dataTable } from "../ui/list.js";
+import { formErrors, formEl, onSubmit, textArea, textField } from "../ui/form.js";
+import { section } from "../ui/layout.js";
+import { button, whileBusy } from "../ui/button.js";
 
 // ---------------------------------------------------------------------------
 // My assignments
 // ---------------------------------------------------------------------------
 
-function statusOf(t: I18n, s: AssignmentSummary): Label {
+function statusOf(t: I18n, s: AssignmentSummary): HTMLElement {
   if (s.awaiting_declaration) {
-    return t.label("rev.list.awaiting");
+    return badge({ tone: "warning", text: t.label("rev.list.awaiting") });
   }
-  return s.active ? t.label("rev.list.active") : t.label("rev.list.inactive");
+  return s.active ? badge({ tone: "success", text: t.label("rev.list.active") }) : badge({ tone: "neutral", text: t.label("rev.list.inactive") });
+}
+
+/** The pages of one assignment: the assignment, its ranking summary, and stage 2 while it is open. */
+function assignmentLinks(t: I18n, s: AssignmentSummary): HTMLElement {
+  return h("div", { class: "row-actions" }, [
+    h("a", { href: `/app/assignments/${s.assignment}` }, [t.label("rev.list.open", { id: s.proposal })]),
+    h("a", { href: `/app/assignments/${s.assignment}/summary` }, [t.label("rev.list.summary", { id: s.proposal })]),
+    // The stage 2 thread opens only while the proposal is in STAGE2
+    // (review finding U5).
+    ...(s.stage2 ? [h("a", { href: `/app/assignments/${s.assignment}/stage2` }, [t.label("rev.list.stage2", { id: s.proposal })])] : []),
+  ]);
 }
 
 async function mountMyAssignments(env: PageEnv): Promise<void> {
@@ -76,53 +63,23 @@ async function mountMyAssignments(env: PageEnv): Promise<void> {
     }
     const rows = mine.data.filter((s) => s.kind === "reviewer");
     if (rows.length === 0) {
-      f.show([h("p", {}, [t.label("rev.list.none")])]);
+      f.show([emptyState({ icon: "clipboard-list", title: t.label("rev.list.none_title"), text: t.label("rev.list.none") })]);
       return;
     }
     f.show([
-      h("table", { id: "assignments-table" }, [
-        h("caption", {}, [t.label("rev.list.caption")]),
-        h("thead", {}, [
-          h("tr", {}, [
-            h("th", { scope: "col" }, [t.label("rev.list.col_proposal")]),
-            h("th", { scope: "col" }, [t.label("rev.list.col_status")]),
-            h("th", { scope: "col" }, [t.label("rev.list.col_pages")]),
-          ]),
-        ]),
-        h(
-          "tbody",
-          {},
-          rows.map((s) =>
-            h("tr", { "data-assignment": s.assignment }, [
-              h("th", { scope: "row" }, [proposalName(t, s.proposal)]),
-              h("td", {}, [statusOf(t, s)]),
-              h("td", {}, [
-                h("ul", {}, [
-                  h("li", {}, [
-                    h("a", { href: `/app/assignments/${s.assignment}` }, [t.label("rev.list.open", { id: s.proposal })]),
-                  ]),
-                  h("li", {}, [
-                    h("a", { href: `/app/assignments/${s.assignment}/summary` }, [
-                      t.label("rev.list.summary", { id: s.proposal }),
-                    ]),
-                  ]),
-                  // The stage 2 thread opens only while the proposal is in
-                  // STAGE2 (review finding U5).
-                  ...(s.stage2
-                    ? [
-                        h("li", {}, [
-                          h("a", { href: `/app/assignments/${s.assignment}/stage2` }, [
-                            t.label("rev.list.stage2", { id: s.proposal }),
-                          ]),
-                        ]),
-                      ]
-                    : []),
-                ]),
-              ]),
-            ]),
-          ),
-        ),
-      ]),
+      dataTable<AssignmentSummary>({
+        id: "assignments-table",
+        caption: t.label("rev.list.caption"),
+        primary: { header: t.label("rev.list.col_proposal"), cell: (s) => ({ title: proposalName(t, s.proposal) }) },
+        columns: [
+          { header: t.label("rev.list.col_status"), kind: "badges", cell: (s) => [statusOf(t, s)] },
+          { header: t.label("rev.list.col_pages"), cell: (s) => [assignmentLinks(t, s)] },
+        ],
+        rows,
+        rowHooks: (s) => ({ data: { "data-assignment": s.assignment } }),
+        missing: t.label("rev.list.missing"),
+        empty: { icon: "clipboard-list", title: t.label("rev.list.none_title"), text: t.label("rev.list.none") },
+      }),
     ]);
   });
 }
@@ -151,7 +108,7 @@ function sheetError(t: I18n, sheet: ScoreSheet, e: FieldError): Label {
 }
 
 /**
- * The score sheet, `#score-form`: one text field per P-01 criterion and
+ * The score sheet, `#score-form`: one bounded number field per P-01 criterion and
  * no other `input`. A recorded score shows read-only until the reviewer
  * starts a correction, which adds the reason field.
  */
@@ -165,11 +122,15 @@ function scoreForm(
   rerender: (mode: SheetMode) => Promise<void>,
 ): HTMLElement {
   const fields = sheet.criteria.map((c, i) => {
-    const field = textField(`score-${c.id}`, t.label("rev.sheet.criterion", { text: c.text, max: String(c.max) }), {
+    // A whole number bounded by the criterion's scale (P-01): the browser
+    // offers 0 to max in steps of 1, and `readScoreSheet` still checks it.
+    const field = textField({ id: `score-${c.id}`, type: "number", label: t.label("rev.sheet.criterion", { text: c.text, max: String(c.max) }), autocomplete: "off", extra: {
       inputmode: "numeric",
-      spellcheck: "false",
+      min: "0",
+      max: String(c.max),
+      step: "1",
       readonly: mode === "scored",
-    });
+    } });
     const recorded = sheet.current?.values[i];
     if (mode !== "new" && recorded !== undefined) {
       field.control.value = String(recorded);
@@ -182,19 +143,15 @@ function scoreForm(
     h("p", {}, [t.label("rev.sheet.intro")]),
     ...fields.map((x) => x.root),
   ];
-  const reason = mode === "correct" ? textArea("score-reason", t.label("rev.sheet.reason")) : null;
+  const reason = mode === "correct" ? textArea({ id: "score-reason", label: t.label("rev.sheet.reason"), rows: 4 }) : null;
   if (reason !== null) {
     children.push(reason.root);
   }
   const submit =
     mode === "scored"
       ? null
-      : buttonEl(
-          "score-submit",
-          "submit",
-          mode === "correct" ? t.label("rev.sheet.correct_submit") : t.label("rev.sheet.submit"),
-        );
-  const correct = mode === "scored" ? buttonEl("score-correct", "button", t.label("rev.sheet.correct")) : null;
+      : button({ kind: "submit", id: "score-submit", label: mode === "correct" ? t.label("rev.sheet.correct_submit") : t.label("rev.sheet.submit"), variant: "primary" });
+  const correct = mode === "scored" ? button({ kind: "plain", id: "score-correct", label: t.label("rev.sheet.correct"), variant: "secondary" }) : null;
   if (submit !== null) {
     children.push(submit);
   }
@@ -203,7 +160,7 @@ function scoreForm(
   }
   const form = formEl("score-form", children);
   form.setAttribute("aria-labelledby", "score-heading");
-  const errors = new FormErrors(form, "score-errors", t);
+  const errors = formErrors(form, "score-errors", t.label("kit.errors_title"));
   correct?.addEventListener("click", () => {
     void guarded(f, () => rerender("correct"));
   });
@@ -334,15 +291,14 @@ async function showWork(env: PageEnv, t: I18n, f: Frame, s: AssignmentSummary): 
       sheet.data.current === null
         ? []
         : [
-            h("section", { id: "summary-link", "aria-labelledby": "summary-link-heading" }, [
-              h("h2", { id: "summary-link-heading" }, [t.label("rev.summary.heading")]),
-              h("p", {}, [t.label("rev.summary.lead")]),
-              h("p", {}, [
-                h("a", { href: `/app/assignments/${s.assignment}/summary` }, [
-                  t.label("rev.summary.link", { id: s.proposal }),
-                ]),
-              ]),
-            ]),
+            section({
+              id: "summary-link",
+              title: t.label("rev.summary.heading"),
+              body: [
+                h("p", {}, [t.label("rev.summary.lead")]),
+                h("p", {}, [h("a", { href: `/app/assignments/${s.assignment}/summary` }, [t.label("rev.summary.link", { id: s.proposal })])]),
+              ],
+            }),
           ];
     // M7 lane L-UI: the assessor's findings with agree and dispute marks.
     const findings = await findingsSection(env, f, s.assignment);
@@ -442,44 +398,43 @@ async function mountSummary(env: PageEnv, params: Readonly<Record<string, string
     if (!declaredActive(t, f, s)) {
       return;
     }
-    const title = textField("summary-title", t.label("rev.summary.field_title"));
-    const neutral = textArea("summary-neutral", t.label("rev.summary.field_neutral"));
-    const rationale = textArea("summary-rationale", t.label("rev.summary.field_rationale"));
-    const submit = buttonEl("summary-submit", "submit", t.label("rev.summary.submit"));
+    // The title and neutral summary start from the proposal's own, as the
+    // declaration view gives them (a cell read, not a vault one). A failed
+    // read leaves them empty for the reviewer to write.
+    const known = await readOp(env, "review.declaration_view", { proposal: s.proposal }, isDeclarationView);
+    const title = textField({ id: "summary-title", label: t.label("rev.summary.field_title"), autocomplete: "off", ...(known.ok ? { value: known.data.title } : {}) });
+    const neutral = textArea({ id: "summary-neutral", label: t.label("rev.summary.field_neutral"), rows: 4, ...(known.ok ? { value: known.data.neutral_summary } : {}) });
+    const rationale = textArea({ id: "summary-rationale", label: t.label("rev.summary.field_rationale"), rows: 4 });
+    const submit = button({ kind: "submit", id: "summary-submit", label: t.label("rev.summary.submit"), variant: "primary" });
     const form = formEl("summary-form", [title.root, neutral.root, rationale.root, submit]);
-    const errors = new FormErrors(form, "summary-errors", t);
-    form.addEventListener("submit", (ev) => {
-      ev.preventDefault();
-      void guarded(f, () =>
-        whileBusy(submit, async () => {
-          const read = readRankingSummary({
-            title: title.control.value,
-            neutral_summary: neutral.control.value,
-            rationale: rationale.control.value,
-          });
-          if (!read.ok) {
-            errors.show(
-              read.errors.map((e) =>
-                e.field === "title"
-                  ? { control: title.control, message: t.label("rev.summary.err_title") }
-                  : e.field === "neutral_summary"
-                    ? { control: neutral.control, message: t.label("rev.summary.err_neutral") }
-                    : { control: rationale.control, message: t.label("rev.summary.err_rationale") },
-              ),
-            );
-            return;
-          }
-          errors.clear();
-          f.clearAlert();
-          const answer = await writeOp(env, "review.ranking_summary", { assignment: s.assignment }, read.value);
-          if (!answer.ok) {
-            f.problem(answer.problem);
-            return;
-          }
-          f.status(t.label("rev.summary.recorded"));
-        }),
-      );
-    });
+    const errors = formErrors(form, "summary-errors", t.label("kit.errors_title"));
+    onSubmit(form, submit, async () => {
+      const read = readRankingSummary({
+        title: title.control.value,
+        neutral_summary: neutral.control.value,
+        rationale: rationale.control.value,
+      });
+      if (!read.ok) {
+        errors.show(
+          read.errors.map((e) =>
+            e.field === "title"
+              ? { control: title.control, message: t.label("rev.summary.err_title") }
+              : e.field === "neutral_summary"
+                ? { control: neutral.control, message: t.label("rev.summary.err_neutral") }
+                : { control: rationale.control, message: t.label("rev.summary.err_rationale") },
+          ),
+        );
+        return;
+      }
+      errors.clear();
+      f.clearAlert();
+      const answer = await writeOp(env, "review.ranking_summary", { assignment: s.assignment }, read.value);
+      if (!answer.ok) {
+        f.problem(answer.problem);
+        return;
+      }
+      f.status(t.label("rev.summary.recorded"));
+    }, f.failed);
     f.show([h("p", {}, [t.label("rev.summary.intro")]), form]);
   });
 }
@@ -489,22 +444,24 @@ async function mountSummary(env: PageEnv, params: Readonly<Record<string, string
 // ---------------------------------------------------------------------------
 
 function threadSection(t: I18n, thread: Stage2Thread): HTMLElement {
+  const numbers = handleNumbers(thread.entries.flatMap((e) => (e.kind !== "answer" && e.author !== null ? [e.author] : [])));
   const items = thread.entries.map((e) =>
-    h("li", {}, [
+    h("li", e.author === null ? {} : { "data-handle": e.author }, [
       h("p", { class: "fstp-thread-author" }, [
         e.kind === "answer"
           ? t.label("rev.stage2.answer")
           : e.author !== null
-            ? t.label("rev.stage2.question_by", { author: e.author })
+            ? t.label("rev.stage2.question_by", { n: String(numbers.get(e.author) ?? 0) })
             : t.label("rev.stage2.question"),
       ]),
       ...paragraphs(e.text),
     ]),
   );
-  return h("section", { id: "stage2-thread", "aria-labelledby": "stage2-thread-heading" }, [
-    h("h2", { id: "stage2-thread-heading" }, [t.label("rev.stage2.thread")]),
-    items.length === 0 ? h("p", {}, [t.label("rev.stage2.empty")]) : h("ol", {}, items),
-  ]);
+  return section({
+    id: "stage2-thread",
+    title: t.label("rev.stage2.thread"),
+    body: [items.length === 0 ? h("p", {}, [t.label("rev.stage2.empty")]) : h("ol", {}, items)],
+  });
 }
 
 async function mountStage2(env: PageEnv, params: Readonly<Record<string, string>>): Promise<void> {
@@ -531,70 +488,55 @@ async function mountStage2(env: PageEnv, params: Readonly<Record<string, string>
       f.state(v.state);
       const parts: Child[] = [threadSection(t, v)];
       if (v.open) {
-        const question = textArea("question-text", t.label("rev.stage2.field_question"));
-        const ask = buttonEl("question-submit", "submit", t.label("rev.stage2.ask"));
+        const question = textArea({ id: "question-text", label: t.label("rev.stage2.field_question"), rows: 4 });
+        const ask = button({ kind: "submit", id: "question-submit", label: t.label("rev.stage2.ask"), variant: "primary" });
         const form = formEl("question-form", [question.root, ask]);
-        const errors = new FormErrors(form, "question-errors", t);
-        form.addEventListener("submit", (ev) => {
-          ev.preventDefault();
-          void guarded(f, () =>
-            whileBusy(ask, async () => {
-              const text = question.control.value;
-              if (text === "") {
-                errors.show([{ control: question.control, message: t.label("rev.stage2.err_question") }]);
-                return;
-              }
-              errors.clear();
-              f.clearAlert();
-              const answer = await writeOp(env, "stage2.ask", { assignment: s.assignment }, { text });
-              if (!answer.ok) {
-                f.problem(answer.problem);
-                return;
-              }
-              f.status(t.label("rev.stage2.asked"));
-              await render();
-            }),
-          );
-        });
+        const errors = formErrors(form, "question-errors", t.label("kit.errors_title"));
+        onSubmit(form, ask, async () => {
+          const text = question.control.value;
+          if (text === "") {
+            errors.show([{ control: question.control, message: t.label("rev.stage2.err_question") }]);
+            return;
+          }
+          errors.clear();
+          f.clearAlert();
+          const answer = await writeOp(env, "stage2.ask", { assignment: s.assignment }, { text });
+          if (!answer.ok) {
+            f.problem(answer.problem);
+            return;
+          }
+          f.status(t.label("rev.stage2.asked"));
+          await render();
+        }, f.failed);
         parts.push(form);
         if (v.own_no_questions) {
           parts.push(h("p", {}, [t.label("rev.stage2.own_none")]));
         } else {
-          const none = buttonEl("no-questions", "button", t.label("rev.stage2.no_questions"));
-          none.addEventListener("click", () => {
-            void guarded(f, () =>
-              whileBusy(none, async () => {
-                f.clearAlert();
-                const answer = await writeOp(env, "stage2.no_questions", { assignment: s.assignment }, {});
-                if (!answer.ok) {
-                  f.problem(answer.problem);
-                  return;
-                }
-                f.status(t.label("rev.stage2.recorded_none"));
-                await render();
-              }),
-            );
-          });
+          const none = button({ kind: "action", id: "no-questions", label: t.label("rev.stage2.no_questions"), variant: "secondary", onFailure: f.failed, onPress: async () => {
+            f.clearAlert();
+            const answer = await writeOp(env, "stage2.no_questions", { assignment: s.assignment }, {});
+            if (!answer.ok) {
+              f.problem(answer.problem);
+              return;
+            }
+            f.status(t.label("rev.stage2.recorded_none"));
+            await render();
+          } });
           parts.push(none);
         }
       } else {
         parts.push(h("p", {}, [t.label("rev.stage2.closed")]));
         if (v.state === "STAGE2") {
-          const rank = buttonEl("rank-submit", "button", t.label("rev.stage2.rank"));
-          rank.addEventListener("click", () => {
-            void guarded(f, () =>
-              whileBusy(rank, async () => {
-                f.clearAlert();
-                const answer = await writeOp(env, "review.rank", { assignment: s.assignment }, {});
-                if (!answer.ok) {
-                  f.problem(answer.problem);
-                  return;
-                }
-                f.status(t.label("rev.stage2.ranked"));
-                await render();
-              }),
-            );
-          });
+          const rank = button({ kind: "action", id: "rank-submit", label: t.label("rev.stage2.rank"), variant: "secondary", onFailure: f.failed, onPress: async () => {
+            f.clearAlert();
+            const answer = await writeOp(env, "review.rank", { assignment: s.assignment }, {});
+            if (!answer.ok) {
+              f.problem(answer.problem);
+              return;
+            }
+            f.status(t.label("rev.stage2.ranked"));
+            await render();
+          } });
           parts.push(rank);
         }
       }

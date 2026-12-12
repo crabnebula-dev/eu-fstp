@@ -1,8 +1,9 @@
 // The Planning Studio pages (`SPEC/12-journey-ui.md` section 8.2;
 // `docs/design/05-programme-staff-studio.md`):
 //
-// - `/app/programmes/{p}/studio`, "Programme editor": the five studios
-//   with each step's validation state, the starting point, the imported
+// - `/app/programmes/{p}/studio`, "Programme editor": one Continue to
+//   the step to resume, then the steps under five plain headings with
+//   each step's validation state, the starting point, the imported
 //   values awaiting confirmation (I-65), the final report, the previews
 //   and, once active, the calls a change affects (R-PG-04, I-12).
 // - `/app/programmes/{p}/studio/approval`, "Approval and publication",
@@ -22,7 +23,7 @@
 import { h } from "../core/dom.js";
 import { busy, frame, hush, ready, warn } from "../creator/frame.js";
 import { t } from "../creator/i18n.js";
-import { readPreview, readProposals, type Draft, type ProposalRow, type Report } from "../creator/model.js";
+import { programmeName, readPreview, readProposals, type Draft, type ProposalRow, type Report } from "../creator/model.js";
 import { anyObject, call, report } from "../creator/ops.js";
 import { PATHS, link, loadDraft, loadReport } from "../creator/pages/common.js";
 import { readMyRoles, type MyRoles } from "../home/model.js";
@@ -33,13 +34,17 @@ import {
   callControls,
   callsPanel,
   changePanel,
+  continueControl,
   gateLine,
   gateOf,
   impactPanel,
   importsPanel,
   programmeStatus,
   studioNav,
+  callStateWords,
 } from "./view.js";
+import { section } from "../ui/layout.js";
+import { badge } from "../ui/feedback.js";
 
 /** The draft status as the studio names it. */
 function statusOf(d: Draft): "draft" | "requested" | "active" {
@@ -51,19 +56,18 @@ function callName(c: string): string {
   return t.label("studio.calls.name", { call: c });
 }
 
-/** The secondary line under the page heading. */
-function specName(key: string): HTMLElement {
-  return h("p", { class: "voyage-label" }, [t.label(key)]);
-}
-
 /** Mounts "Programme editor" of programme `p`. */
 export function mountOverview(p: string): void {
   const { main, alert } = frame({ title: t.label("creator.studio.title"), alertId: "studio-error" });
-  const status = h("p", { id: "studio-status" });
+  const status = h("p", { id: "studio-status", class: "programme-line" });
   const steps = h("div", { id: "studio-steps" });
   const reportBox = h("section", { id: "studio-report", "aria-labelledby": "studio-report-title" });
   const imports = h("div", {});
-  main.append(specName("studio.spec_name"), status, steps);
+  const resume = h("div", { class: "question-actions studio-resume" });
+  // Everything else about the programme, as one quiet list of rows under
+  // the steps: each row names a place and links it.
+  const more = h("div", { class: "studio-rows" });
+  main.append(status, resume, steps, more);
 
   void (async () => {
     const d = await loadDraft(p, alert);
@@ -71,44 +75,65 @@ export function mountOverview(p: string): void {
     const r = await loadReport(p, alert);
     const s = statusOf(d);
     status.setAttribute("data-status", s);
-    status.textContent = t.label("studio.overview.status", { programme: p, status: programmeStatus(s) });
-    steps.replaceChildren(studioNav(p, stepStates(r), null));
+    // The programme by name, with its status as a badge; never its id.
+    status.replaceChildren(
+      h("span", { class: "programme-line__name" }, [programmeName(d) ?? t.label("creator.programme.untitled")]),
+      badge({ tone: s === "active" ? "success" : "neutral", text: programmeStatus(s), data: { "data-condition": s === "active" ? "valid" : "unknown" } }),
+    );
+    const states = stepStates(r);
+    // One primary: resume at the first open step that has not validated.
+    const go = continueControl(p, states);
+    resume.replaceChildren(...(go === null ? [] : [go]));
+    steps.replaceChildren(studioNav(p, states));
     if (s === "draft") {
-      main.append(
-        h("section", { id: "studio-start", "aria-labelledby": "studio-start-title" }, [
-          h("h2", { id: "studio-start-title" }, [t.label("studio.overview.start")]),
-          h("p", {}, [t.label("studio.overview.start_intro")]),
-          h("p", {}, [link(PATHS.start(p), t.label("studio.overview.start_link"))]),
-        ]),
+      more.append(
+        section({
+          id: "studio-start",
+          titleId: "studio-start-title",
+          title: t.label("studio.overview.start"),
+          body: [
+            h("p", {}, [t.label("studio.overview.start_intro"), " ", link(PATHS.start(p), t.label("studio.overview.start_link"))]),
+          ],
+        }),
       );
     }
-    main.append(imports);
+    more.append(imports);
     const o = await call("import.list", [p], undefined, (v) => readProposals(v) !== null);
     const rows: ProposalRow[] | null = o.kind === "done" ? readProposals(o.body) : null;
-    imports.replaceWith(importsPanel(p, rows));
+    // With nothing imported there is nothing to say about imports.
+    if (rows !== null && rows.length === 0) imports.remove();
+    else imports.replaceWith(importsPanel(p, rows));
     reportBox.replaceChildren(
       h("h2", { id: "studio-report-title" }, [t.label("studio.overview.report")]),
       gateLine(r),
       h("p", {}, [link(STUDIO_PATHS.approval(p), t.label("studio.overview.approval_link"))]),
     );
     reportBox.setAttribute("data-gate", gateOf(r));
-    main.append(
+    more.append(
       reportBox,
-      h("section", { id: "studio-previews", "aria-labelledby": "studio-previews-title" }, [
-        h("h2", { id: "studio-previews-title" }, [t.label("studio.overview.previews")]),
-        h("p", {}, [link(STUDIO_PATHS.guide(p), t.label("studio.overview.guide_link"))]),
-      ]),
+      section({
+        id: "studio-previews",
+        titleId: "studio-previews-title",
+        title: t.label("studio.overview.previews"),
+        body: [
+          h("p", {}, [link(STUDIO_PATHS.guide(p), t.label("studio.overview.guide_link"))]),
+        ],
+      }),
       // SA-12 (Daniel, 2026-11-15 night): every reader of this page may
       // set the programme up, a tenant admin included, so the other set-up
       // pages are one click away. The server decides each act again.
-      h("section", { id: "studio-more", "aria-labelledby": "studio-more-title" }, [
-        h("h2", { id: "studio-more-title" }, [t.label("studio.overview.more")]),
-        h("ul", { class: "fstp-list" }, [
-          h("li", {}, [link(STUDIO_PATHS.setupProgress(p), t.label("studio.overview.setup_link"), { id: "studio-setup-link" })]),
-          h("li", {}, [link(STUDIO_PATHS.knockOuts(p), t.label("studio.overview.knock_outs_link"), { id: "studio-knock-outs-link" })]),
-          h("li", {}, [link(PATHS.people(p), t.label("studio.overview.people_link"), { id: "studio-people-link" })]),
-        ]),
-      ]),
+      section({
+        id: "studio-more",
+        titleId: "studio-more-title",
+        title: t.label("studio.overview.more"),
+        body: [
+          h("ul", { class: "fstp-list" }, [
+            h("li", {}, [link(STUDIO_PATHS.setupProgress(p), t.label("studio.overview.setup_link"), { id: "studio-setup-link" })]),
+            h("li", {}, [link(STUDIO_PATHS.knockOuts(p), t.label("studio.overview.knock_outs_link"), { id: "studio-knock-outs-link" })]),
+            h("li", {}, [link(PATHS.people(p), t.label("studio.overview.people_link"), { id: "studio-people-link" })]),
+          ]),
+        ],
+      }),
     );
     if (s === "active") {
       // The impact read runs when asked, since the cell cannot answer it
@@ -123,7 +148,7 @@ export function mountOverview(p: string): void {
           panel.replaceWith(impactPanel(io.kind === "done" ? readImpact(io.body) : null, callName));
         }),
       );
-      main.append(panel);
+      more.append(panel);
     }
     ready(main);
   })();
@@ -146,7 +171,6 @@ export function mountApproval(p: string): void {
   const activation = h("div", {});
   const calls = h("div", {});
   main.append(
-    specName("studio.approval.spec_name"),
     h("p", {}, [link(STUDIO_PATHS.overview(p), t.label("studio.back"))]),
     activation,
     calls,
@@ -207,7 +231,7 @@ export function mountApproval(p: string): void {
         const waiting = w.kind === "done" ? (readWaitingCalls(w.body) ?? []) : [];
         const list = panel.querySelector("#seal-call-list");
         for (const c of waiting) {
-          list?.append(h("li", { "data-call": c.call, "data-state": c.state }, [t.label("studio.calls.waiting", { call: callName(c.call), state: c.state })]));
+          list?.append(h("li", { "data-call": c.call, "data-state": c.state }, [t.label("studio.calls.waiting", { call: callName(c.call), state: callStateWords(c.state) })]));
         }
         const first = waiting[0];
         if (approves && first !== undefined && controls.number instanceof HTMLInputElement && controls.number.value === "") {

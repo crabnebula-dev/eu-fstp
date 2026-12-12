@@ -676,12 +676,15 @@ pub struct AdminRow {
     pub handle: DisplayHandle,
     /// Whether the vault answered `IsVerified` for the account.
     pub verified: bool,
+    /// Whether this account is the administrator reading the list.
+    pub current: bool,
 }
 
 /// `tenant.list_admins`: the tenant's admins, in account order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TenantAdmins {
     admins: Vec<AdminRow>,
+    invitation_open: bool,
 }
 
 impl TenantAdmins {
@@ -694,7 +697,15 @@ impl TenantAdmins {
             .filter(|r| seen.insert(r.account))
             .collect();
         admins.sort_by_key(|r| r.account);
-        TenantAdmins { admins }
+        TenantAdmins {
+            admins,
+            invitation_open: false,
+        }
+    }
+
+    pub(crate) fn with_invitation(mut self, open: bool) -> Self {
+        self.invitation_open = open;
+        self
     }
 
     /// The rows.
@@ -715,13 +726,17 @@ impl ToJson for AdminRow {
             ("account", dec(self.account.raw())),
             ("handle", Value::from(self.handle.0.as_str())),
             ("verified", Value::Bool(self.verified)),
+            ("current", Value::Bool(self.current)),
         ])
     }
 }
 
 impl ToJson for TenantAdmins {
     fn to_json(&self) -> Value {
-        object(vec![("admins", array(&self.admins))])
+        object(vec![
+            ("admins", array(&self.admins)),
+            ("invitation_open", Value::Bool(self.invitation_open)),
+        ])
     }
 }
 
@@ -2189,7 +2204,7 @@ pub(crate) mod reply_shape_tests {
     /// A `me.roles` reply (design section 15.0, I-86): with every
     /// optional member set when `full`, else a caller with no role.
     fn my_roles(full: bool) -> crate::dispatch::me_roles::MyRoles {
-        use crate::dispatch::me_roles::{CallItem, MyRoles, RoleItem, RoundItem};
+        use crate::dispatch::me_roles::{CallItem, MyRoles, ProgrammeItem, RoleItem, RoundItem};
         if !full {
             return MyRoles {
                 tenant_admin: false,
@@ -2197,6 +2212,7 @@ pub(crate) mod reply_shape_tests {
                 calls: Vec::new(),
                 rounds: Vec::new(),
                 drafts: Vec::new(),
+                programmes: Vec::new(),
                 signatories: Vec::new(),
             };
         }
@@ -2231,6 +2247,10 @@ pub(crate) mod reply_shape_tests {
                 call: CallId::from_raw(1),
             }],
             drafts: vec![ProgrammeId::from_raw(1)],
+            programmes: vec![ProgrammeItem {
+                programme: ProgrammeId::from_raw(1),
+                name: "Synthetic Calls".to_owned(),
+            }],
             signatories: vec![Role::FinancialSignatory, Role::LegalSignatory],
         }
     }
@@ -2408,6 +2428,7 @@ pub(crate) mod reply_shape_tests {
                     account: AccountId::from_raw(1),
                     handle: DisplayHandle("admin-1".to_owned()),
                     verified: true,
+                    current: true,
                 },
             ]))),
             ReadModel::Creator(crate::creator::CreatorModel::Opened {
@@ -2418,9 +2439,10 @@ pub(crate) mod reply_shape_tests {
                 invitation(Some("SoD-09")),
                 invitation(None),
             ])),
-            ReadModel::Creator(crate::creator::CreatorModel::Programmes(vec![
+            ReadModel::Creator(crate::creator::CreatorModel::Programmes(vec![(
                 ProgrammeId::from_raw(1),
-            ])),
+                "Synthetic Calls".to_owned(),
+            )])),
             ReadModel::Creator(crate::creator::CreatorModel::Templates(vec![(
                 1,
                 1,
@@ -3320,6 +3342,7 @@ pub(crate) mod reply_shape_tests {
             account: AccountId::from_raw(a),
             handle: DisplayHandle(format!("admin-{a}")),
             verified,
+            current: a == 1,
         };
         let list = TenantAdmins::new([row(2, true), row(1, false), row(2, false)]);
         assert_fits("tenant.list_admins", &list);

@@ -248,8 +248,8 @@ test("r_sb_01_application_section_shows_the_plan_read_only", async () => {
       eq(tasks.children.length, 2, "two tasks");
       const milestones = part.descendants().filter((e) => e.getAttribute("class") === "fstp-plan-milestone");
       eq(milestones.length, 3, "three milestones");
-      assert(milestones[1]?.textContent.includes("250.50") === true, "the amount as the cell sent it");
-      assert(byId(part, "application-plan-total")?.textContent.includes("1350.49") === true, "the total the cell sent");
+      assert(milestones[1]?.textContent.includes("€250.50") === true, "the amount the cell sent, with the euro sign");
+      assert(byId(part, "application-plan-total")?.textContent.includes("€1,350.49") === true, "the total the cell sent, grouped");
       eq(byId(part, "application-plan-text")?.textContent, PLAN_TEXT, "the work plan text, unchanged");
       eq(part.getElementsByTagName("input").length + part.getElementsByTagName("textarea").length, 0, "no control");
     }

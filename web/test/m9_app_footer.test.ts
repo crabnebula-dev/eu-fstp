@@ -1,8 +1,8 @@
 // The programme footer of the `/app/` shell (Daniel, 2026-11-15 late;
 // I-69, M9 design section 2.4): a page inside one programme shows the
 // funder visibility elements of that programme's pinned profile, and a
-// tenant-wide page shows none. The wording stays the TODO(legal)
-// placeholder.
+// tenant-wide page shows none. An element with no approved wording yet
+// (TODO(legal)) keeps its key and shows no text.
 
 import { programmeOfPath, profileElements } from "../src/shell/brand.js";
 import { assert, eq, test } from "./support/harness.js";
@@ -13,7 +13,7 @@ const HE = {
   periods: [],
 };
 
-/** I-69: a programme page gets one element per visibility key of its programme's profile, with placeholder wording. */
+/** I-69: a programme page gets one element per visibility key of its programme's profile; with no approved wording yet it shows no text. */
 test("i69_programme_page_footer_shows_its_profile_elements", () => {
   eq(programmeOfPath("/app/programmes/7/reports"), "7", "a programme page");
   eq(programmeOfPath("/app/programmes/7"), "7", "the programme root");
@@ -25,7 +25,8 @@ test("i69_programme_page_footer_shows_its_profile_elements", () => {
     ["funder_visibility.emblem"],
     "the keys",
   );
-  assert(got.every((e) => e.text.includes("approved wording is pending") && e.text.includes("horizon-europe")), "placeholder wording");
+  // I-72, I-94: no placeholder and no reworded text stands in for missing approved wording.
+  eq(got.map((e) => e.text), [null], "no approved wording yet, so no text");
 });
 
 /** I-69: a tenant-wide page, a page of another programme and a programme with no profile show no element. */

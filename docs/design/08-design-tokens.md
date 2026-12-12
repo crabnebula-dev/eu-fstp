@@ -8,34 +8,32 @@ One set of CSS custom properties for every screen, overridable per tenant (I-72)
 
 ## How ratios were checked
 
-Every ratio below was computed with the WCAG 2.x relative luminance formula, using a small in-house Node script on this machine. The script is not part of the deliverable. Thresholds: 4.5:1 for normal text, 3:1 for large text and non-text UI (WCAG 1.4.3, 1.4.11).
-
-Some ratios in the brief's starting palette were optimistic. The measured values are used here. Two pairs fail and are handled by usage rules or replaced tokens. Both are listed under "Corrections".
+The tables use WCAG relative luminance. Normal text needs 4.5:1. Large text and non-text controls need 3:1 (WCAG 1.4.3 and 1.4.11).
 
 ## Theme switching
 
 - Light is the default in `:root`.
 - Dark applies under `prefers-color-scheme: dark` unless `html[data-theme="light"]`.
-- `html[data-theme="dark"]` forces dark. The `/app/me` theme choice sets this attribute server-side.
+- `html[data-theme="dark"]` forces dark. Security and the signed-in app use the account’s saved theme. Other auth pages follow the device.
 
 ## Colour tokens
 
 | Token | Light | Dark | Use and measured ratio |
 | --- | --- | --- | --- |
-| `--color-brand` | #2563EB | #3B82F6 | Fills, links on fills. Light 5.17:1 on surface-0, 4.86:1 on surface-1. Dark 5.07:1 on surface-0, 4.71:1 on surface-1. |
-| `--color-brand-hover` | #1D4ED8 | #60A5FA | Hover fill. On-brand text: light 6.70:1, dark 7.02:1. |
-| `--color-brand-text` | #1E40AF | #93C5FD | Links. Light 8.72:1 on surface-0. Dark 10.34:1 on surface-0, 9.60:1 on surface-1. Light 8.21:1 on surface-1. |
-| `--color-on-brand` | #FFFFFF | #0F172A | Text on brand. Light 5.17:1. Dark 4.85:1 (white would be 3.68:1, a fail). |
-| `--color-surface-0` | #FFFFFF | #0F1318 | Page |
-| `--color-surface-1` | #F7F8FA | #161B21 | Cards, header, sidebar |
+| `--color-brand` | #2563EB | #3B82F6 | Button fills. On surface-0, 5.17:1 light and 5.41:1 dark. |
+| `--color-brand-hover` | #1D4ED8 | #60A5FA | Text on a hovered button measures 6.70:1 light and 7.02:1 dark. |
+| `--color-brand-text` | #1E40AF | #93C5FD | Link text. On surface-1, 8.36:1 light and 10.46:1 dark. |
+| `--color-on-brand` | #FFFFFF | #0F172A | Button text. On brand, 5.17:1 light and 4.85:1 dark. |
+| `--color-surface-0` | #FFFFFF | #09090B | Page |
+| `--color-surface-1` | #FAFAFA | #111113 | Cards, header, sidebar |
 | `--color-surface-2` | #EEF1F4 | #1D232B | Table heads, insets, the current navigation row |
 | `--color-surface-3` | #D8DEE4 | #313943 | Borders, dividers. Decorative only. |
-| `--color-border-strong` | #848D97 | #6E7781 | Form control borders. Light 3.37:1, dark 4.10:1. Meets 3:1 non-text. |
-| `--color-text-1` | #1D2329 | #E7ECF1 | Body. Light 15.85:1 (13.98:1 on surface-2). Dark 15.68:1 (13.31:1 on surface-2). |
-| `--color-text-2` | #3E4751 | #C3CAD2 | Secondary. Light 9.44:1 (8.33:1 on surface-2). Dark 11.27:1 (9.57:1 on surface-2). |
-| `--color-text-3` | #5D6773 | #949DA8 | Placeholder, muted. Light 5.75:1 on surface-0, 5.41:1 on surface-1, 5.07:1 on surface-2. Dark 6.79:1, 6.31:1 on surface-1, 5.76:1 on surface-2. |
-| `--color-danger` | #B91C1C | #F87171 | Danger fills. On-danger text: light 6.47:1 (white), dark 6.45:1 (#0F172A). |
-| `--color-focus` | #2563EB | #60A5FA | Focus outline. Light 5.17:1, dark 7.33:1 against surface-0. |
+| `--color-border-strong` | #848D97 | #6E7781 | Form control borders. On surface-0, 3.37:1 light and 4.38:1 dark. |
+| `--color-text-1` | #1D2329 | #E7ECF1 | Body text. On surface-0, 15.85:1 light and 16.74:1 dark. |
+| `--color-text-2` | #3E4751 | #C3CAD2 | Secondary text. On surface-0, 9.44:1 light and 12.03:1 dark. |
+| `--color-text-3` | #5D6773 | #949DA8 | Muted text. On surface-2, 5.07:1 light and 5.76:1 dark. |
+| `--color-danger` | #B91C1C | #F87171 | Text on a danger button measures 6.47:1 light and 6.45:1 dark. |
+| `--color-focus` | #2563EB | #60A5FA | Focus outline. On surface-0, 5.17:1 light and 7.83:1 dark. |
 
 ## State colour pairs
 
@@ -43,11 +41,11 @@ Each state has a background, a border and a text colour. Text is measured on its
 
 | State | Light bg / border / text | Light ratio | Dark bg / border / text | Dark ratio |
 | --- | --- | --- | --- | --- |
-| Success | #F0FDF4 / #86EFAC / #15803D | 4.79:1 on bg, 5.02:1 on surface-0 | #052E16 / #15803D / #4ADE80 | 8.55:1 on bg, 10.70:1 on surface-0 |
-| Warning | #FFFBEB / #FCD34D / #B45309 | 4.84:1 on bg, 5.02:1 on surface-0 | #422006 / #B45309 / #FCD34D | 10.11:1 on bg, 12.93:1 on surface-0 |
-| Error | #FEF2F2 / #FCA5A5 / #B91C1C | 5.91:1 on bg, 6.47:1 on surface-0 | #450A0A / #B91C1C / #F87171 | 5.84:1 on bg, 6.74:1 on surface-0 |
-| Info | #EFF6FF / #93C5FD / #1D4ED8 | 6.16:1 on bg, 6.70:1 on surface-0 | #172554 / #1D4ED8 / #93C5FD | 8.15:1 on bg, 10.34:1 on surface-0 |
-| Neutral | #EEF1F4 / #CCD3DB / #3E4751 | 8.33:1 on bg | #1D232B / #3A434E / #C3CAD2 | 9.57:1 on bg |
+| Success | #F0FDF4 / #86EFAC / #15803D | 4.79:1 on bg, 5.02:1 on surface-0 | #052E16 / #15803D / #4ADE80 | 8.55:1 on bg, 11.42:1 on surface-0 |
+| Warning | #FFFBEB / #FCD34D / #B45309 | 4.84:1 on bg, 5.02:1 on surface-0 | #422006 / #B45309 / #FCD34D | 10.11:1 on bg, 13.80:1 on surface-0 |
+| Error | #FEF2F2 / #FCA5A5 / #B91C1C | 5.91:1 on bg, 6.47:1 on surface-0 | #450A0A / #B91C1C / #F87171 | 5.84:1 on bg, 7.19:1 on surface-0 |
+| Info | #EFF6FF / #93C5FD / #1D4ED8 | 6.16:1 on bg, 6.70:1 on surface-0 | #172554 / #1D4ED8 / #93C5FD | 8.15:1 on bg, 11.03:1 on surface-0 |
+| Neutral | #EEF1F4 / #CCD3DB / #3E4751 | 8.33:1 on bg, 9.44:1 on surface-0 | #1D232B / #3A434E / #C3CAD2 | 9.57:1 on bg, 12.03:1 on surface-0 |
 
 Body text inside callouts uses `--color-text-1`, which passes on every state background.
 
@@ -64,15 +62,6 @@ Used for SVG strokes, glyphs and list borders. Each status also has a glyph and 
 | `--color-journey-terminal-negative` | #B91C1C | #F87171 | filled square, dotted stroke, square corners |
 
 All five meet 3:1 against surface-0 in both themes (non-text minimum). Fill tokens reuse the state backgrounds.
-
-## Corrections to the starting palette
-
-| Issue | Measured | Fix |
-| --- | --- | --- |
-| White text on dark `--color-brand` #3B82F6 | 3.68:1, fails | Added `--color-on-brand`, #0F172A in dark (4.85:1) |
-| `--color-text-3` #71717A on light surface-2 | 4.40:1, fails | Usage rule: text-3 only on surface-0 and surface-1. Use text-2 on surface-2. |
-| Dark error text #F87171 on dark surface-2 | 4.47:1, fails | Usage rule: error text never on surface-2. Use it on surface-0, surface-1 or the error bg. |
-| Stated ratios in the brief (for example 5.74:1 for brand) | Brand is 5.17:1 | Measured values replace stated values. All still pass where used. |
 
 ## Focus
 
@@ -113,32 +102,20 @@ Added 2026-11-01 for the sidebar shell (`01-navigation-home.md`, "Sidebar layout
 | Token | Value | Use |
 | --- | --- | --- |
 | `--sidebar-width` | 220px | Sidebar width from 900px up |
-| `--topbar-height` | 3.75rem | Sticky offset and height of the sidebar |
+| `--topbar-height` | 3.5rem | Sticky offset and height of the sidebar |
 | `--main-max` | 960px | Maximum width of main beside the sidebar |
 | `--color-sidebar-bg` | `--color-surface-1` | Sidebar background |
-| `--color-nav-active-bg` | `--color-state-info-bg` | Active link background |
-| `--color-nav-active-text` | `--color-brand-text` | Active link text |
+| `--color-nav-active-bg` | `--color-surface-2` | Active link background |
+| `--color-nav-active-text` | `--color-text-1` | Active link text |
 | `--color-nav-active-accent` | `--color-brand` | 4px left bar on the active link |
 | `--color-masquerade-bg` | `--color-state-warning-bg` | Masquerade banner background |
 | `--color-masquerade-accent` | `--color-state-warning-text` | 4px left bar on the banner |
 
 The brief named `--color-primary` for the active accent. This palette has no such token, so `--color-brand` is used. No alias was added.
 
-New contrast pairs, computed with the WCAG 2.2 formula:
+Active link text on its background measures 13.98:1 in light mode and 13.31:1 in dark mode. The active link also has a leading bar. Phone controls have a 44px minimum target. At narrow widths the Menu button opens both navigation groups.
 
-| Pair | Light | Dark | Minimum | Result |
-| --- | --- | --- | --- | --- |
-| Link text (`--color-text-1`) on sidebar | 17.06:1 | 13.35:1 | 4.5:1 | Pass |
-| "Navigation" label and role chip (`--color-text-2`) on sidebar | 9.90:1 | 9.85:1 | 4.5:1 | Pass |
-| Active link text on active background | 8.01:1 | 8.15:1 | 4.5:1 | Pass |
-| Active left bar on active background | 4.75:1 | 4.00:1 | 3:1 non-text | Pass |
-| Active left bar on sidebar | 4.94:1 | 3.98:1 | 3:1 non-text | Pass |
-| Banner text (`--color-text-1`) on banner | 17.22:1 | 13.30:1 | 4.5:1 | Pass |
-| "Exit masquerade" link (`--color-brand-text`) on banner | 8.41:1 | 8.08:1 | 4.5:1 | Pass |
-| Banner border (`--color-state-warning-border`) on sidebar | 1.38:1 | 2.91:1 | 3:1 non-text | Fail, fixed |
-| Banner left bar (`--color-masquerade-accent`) on sidebar | 4.80:1 | 10.15:1 | 3:1 non-text | Pass |
-
-Fix for the failing pair: the warning border alone could not mark the banner edge. The banner now has a 4px left bar in `--color-masquerade-accent`, which passes in both themes. The thin warning border stays as decoration. The text "Masquerading as" also identifies the banner without colour.
+The release page and card colours also serve as the canvases for saved branding. Replaying an accepted palette uses those same colours. The logo upload preview and the server both measure the logo against the header surface.
 
 The sidebar divider uses `--color-surface-3`, like the existing header and footer dividers. It is decorative, because the background and position already separate the sidebar from main.
 

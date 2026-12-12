@@ -87,7 +87,7 @@ test("th29_no_check_left_offers_none", () => {
   });
   assert(v !== null, "decodes");
   assert(!canRun(v), "no check is left");
-  eq(instantText(v.remaining.next ?? "0"), "2026-10-31 09:00 UTC", "next instant");
+  assert(/^3[01] October 2026 at \d\d:\d\d \S+/.test(instantText(v.remaining.next ?? "0")), `next instant in words: ${instantText(v.remaining.next ?? "0")}`);
 });
 
 /** I-10, M7 design section 7: the coordinator's status carries counts only. */

@@ -16,7 +16,8 @@
 //   report, the invitation list and the programme's calls. It adds no
 //   read of its own.
 
-import { type Report } from "../creator/model.js";
+import { fieldsOf } from "../creator/fields.js";
+import { stepOfResult, type Report, type ReportResult } from "../creator/model.js";
 import { type InvitationRow, type InvitationState } from "../people/model.js";
 import { stepStates, type StepId } from "../studio/model.js";
 
@@ -76,6 +77,127 @@ export const SETUP_PATHS = {
   stage: (p: string, stage: DraftStageId): string => `/app/programmes/${p}/setup/${stage}`,
   progress: (p: string): string => `/app/programmes/${p}/setup/progress`,
 } as const;
+
+// ---------------------------------------------------------------------------
+// Sub-steps
+// ---------------------------------------------------------------------------
+
+/**
+ * The sub-steps of the long stages: each a few related fields under one
+ * name, saved with their own "Save and continue". A stage not listed
+ * here is one screen. The keys are creator field keys.
+ */
+const SUB_STEP_PLAN: Readonly<Partial<Record<StageId, readonly (readonly [string, readonly string[]])[]>>> = {
+  programme: [
+    ["funder", fieldsOf("funder").map((f) => f.key)],
+    ["identity", fieldsOf("identity").map((f) => f.key)],
+  ],
+  evaluation: [
+    [
+      "scoring",
+      [
+        "evaluation.p01_criteria",
+        "evaluation.p02_threshold",
+        "evaluation.p09_knock_outs",
+        "evaluation.p24_effective_score",
+        "evaluation.p28_rubric_bands",
+        "evaluation.p06_cadence",
+        "evaluation.p07_stage2_window",
+        "evaluation.p08_notification_deadline",
+      ],
+    ],
+    [
+      "reviewers",
+      [
+        "evaluation.p03_reviewers",
+        "evaluation.p39_reviewer_organisations",
+        "evaluation.p10_read_access",
+        "evaluation.p11_anonymity",
+        "evaluation.p42_calibration_consent",
+        "evaluation.p15_irc_members",
+        "evaluation.p16_voting",
+        "evaluation.p14_irc_exemptions",
+      ],
+    ],
+    ["assessment", ["evaluation.p21_inference", "evaluation.p23_precheck", "evaluation.p75_agent_content_reads", "evaluation.p77_mcp_binding_actions"]],
+    ["money", fieldsOf("money").map((f) => f.key)],
+    ["contract", fieldsOf("contract").map((f) => f.key)],
+    ["support", fieldsOf("support").map((f) => f.key)],
+  ],
+};
+
+/** One sub-step of a stage: its id and the field keys it shows. */
+export interface SubStep {
+  readonly id: string;
+  readonly fields: readonly string[];
+}
+
+/**
+ * The sub-steps of `stage`, in order. A field of the stage's steps that
+ * no sub-step names goes on the last one, so no field is ever lost. A
+ * stage with no plan is one sub-step with every field.
+ */
+export function subStepsOf(stage: Stage): SubStep[] {
+  const all = stage.steps.flatMap((st) => fieldsOf(st).map((f) => f.key));
+  const plan = SUB_STEP_PLAN[stage.id] ?? [];
+  const subs = plan.map(([id, keys]) => ({ id, fields: keys.filter((k) => all.includes(k)) })).filter((x) => x.fields.length > 0);
+  const placed = new Set(subs.flatMap((x) => x.fields));
+  const rest = all.filter((k) => !placed.has(k));
+  const last = subs[subs.length - 1];
+  if (last === undefined) return [{ id: "all", fields: all }];
+  if (rest.length > 0) subs[subs.length - 1] = { id: last.id, fields: [...last.fields, ...rest] };
+  return subs;
+}
+
+/** The place of sub-step `wanted` (the `part` of the page address) in `subs`, or 0 for none or an unknown one. */
+export function subStepIndex(subs: readonly SubStep[], wanted: string | null): number {
+  const i = wanted === null ? -1 : subs.findIndex((x) => x.id === wanted);
+  return i < 0 ? 0 : i;
+}
+
+/** The path of sub-step `sub` of stage `stage` of programme `p`. The first one is the stage's own path. */
+export function subStepPath(p: string, stage: DraftStageId, subs: readonly SubStep[], sub: number): string {
+  const base = SETUP_PATHS.stage(p, stage);
+  const s = subs[sub];
+  return sub <= 0 || s === undefined ? base : `${base}?part=${s.id}`;
+}
+
+/**
+ * The sub-step a report result is about: the one that shows its field,
+ * else the last one that shows a field of its step. Null when the stage
+ * shows neither, or when it is one screen.
+ */
+export function subStepOfResult(subs: readonly SubStep[], r: ReportResult): number | null {
+  if (subs.length <= 1) return null;
+  if (r.field !== null) {
+    const i = subs.findIndex((x) => x.fields.includes(r.field ?? ""));
+    if (i >= 0) return i;
+  }
+  const step = stepOfResult(r);
+  if (step === null) return null;
+  for (let i = subs.length - 1; i >= 0; i--) {
+    if ((subs[i]?.fields ?? []).some((k) => k.startsWith(`${step}.`))) return i;
+  }
+  return null;
+}
+
+/**
+ * Where "Save and continue" goes from sub-step `sub` once it is saved:
+ * the next sub-step, or, from the last, the next stage when the report
+ * validates the stage. `stay` when a failure of this sub-step remains,
+ * or, on the last one, when any failure of the stage remains.
+ */
+export function afterSubStep(
+  subs: readonly SubStep[],
+  sub: number,
+  results: readonly ReportResult[],
+  stageDone: boolean,
+): { readonly kind: "sub"; readonly sub: number } | { readonly kind: "stage" } | { readonly kind: "stay" } {
+  const last = sub >= subs.length - 1;
+  if (last) return stageDone ? { kind: "stage" } : { kind: "stay" };
+  const mine = results.some((r) => r.severity === "failure" && subStepOfResult(subs, r) === sub);
+  return mine ? { kind: "stay" } : { kind: "sub", sub: sub + 1 };
+}
 
 /**
  * How a stage stands: `done` once the report validates each of its steps

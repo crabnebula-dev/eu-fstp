@@ -65,14 +65,20 @@ pub(crate) async fn route(site: &Site, req: &Request) -> Option<Response> {
     })
 }
 
-/// The scene's line on the demo page, under "Scenes".
-pub(crate) fn links_html() -> String {
-    "<p id=\"demo-fast-flow\">Fast flow (criteria and the early decision): \
-<a href=\"/demo/fast\">fast_flow</a> | \
-<a href=\"/demo/fast/submit\">Submit the synthetic proposals to call 1</a> \
-<span class=\"muted\">(once a programme manager has published call 1)</span></p>\n"
-        .to_owned()
-}
+/// The scene's links on the demo page, under "Choose a scene": each
+/// `href`, its name and one line on what it does.
+pub(crate) const LINKS: [(&str, &str, &str); 2] = [
+    (
+        "/demo/fast",
+        "Fast flow",
+        "Criteria and the early decision on call 1.",
+    ),
+    (
+        "/demo/fast/submit",
+        "Submit to call 1",
+        "Submits the synthetic proposals once call 1 is published.",
+    ),
+];
 
 /// A fresh cell in the scene: the review cast, M1 and D1, the active
 /// programme and call 1 in DRAFT.

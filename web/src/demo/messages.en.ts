@@ -13,6 +13,8 @@ const MESSAGES = {
   'notice.text': 'Demo sign-in',
   'notice.switch': 'Demo sign-in. Switch person',
   'notice.switch_as': 'Demo sign-in: {name}. Switch person',
+  'invitation.collected': 'The demo collected the invitation for {email}. Read it on the demo page under',
+  'invitation.mail': 'Mail through the dispatcher',
   'switch.title': 'Switch person',
   'switch.scene': 'Scene: {scene}. Choose a person to sign in as them in this tab. Their home page opens.',
   'switch.loading': 'Loading the people of this scene.',

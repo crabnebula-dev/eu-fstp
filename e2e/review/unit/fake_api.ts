@@ -27,6 +27,18 @@ export interface FakeOp {
 /** A fake answer: the data of a completed call for `METHOD /api/v1/...`. */
 export type Answers = Readonly<Record<string, unknown>>;
 
+/** A fake refusal: the cell answers `status` with `{code, rule}` in place of data. */
+export class Refused {
+  readonly status: number;
+  readonly code: string;
+  readonly rule: string | null;
+  constructor(status: number, code: string, rule: string | null) {
+    this.status = status;
+    this.code = code;
+    this.rule = rule;
+  }
+}
+
 /** One request the page made below `/api/v1`. */
 export interface SeenRequest {
   readonly key: string;
@@ -110,10 +122,15 @@ export async function serve(page: Page, ops: readonly FakeOp[], answers: Answers
         await route.fulfill({ status: 404, contentType: 'application/json', body: '{"code":"not_found","rule":null}' });
         return;
       }
+      const answer = answers[key];
+      if (answer instanceof Refused) {
+        await route.fulfill({ status: answer.status, contentType: 'application/json', body: JSON.stringify({ code: answer.code, rule: answer.rule }) });
+        return;
+      }
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify(answers[key]),
+        body: JSON.stringify(answer),
       });
       return;
     }

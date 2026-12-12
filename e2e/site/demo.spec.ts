@@ -246,6 +246,9 @@ test.describe('demo sign-in with the flag', () => {
       try {
         const page = await clickSignIn(bare.page, c, who);
         await expectDemoHome(page, c.cell.origin, label);
+        // R-NF-03: a demo session is signed in, so the top bar keeps the Account menu and offers no Sign in.
+        await expect(page.locator('header [data-user-menu]'), `${label}: the Account menu`).toBeVisible();
+        await expect(page.locator('header [data-sign-in]'), `${label}: no Sign in`).toHaveCount(0);
         const link = page.locator(SITE.workLink(work)).first();
         await expect(link, `${label}: the home page lists the ${work} work of that person`).toBeVisible();
         await link.click();
@@ -294,7 +297,7 @@ test.describe('demo sign-in with the flag', () => {
       const dialog = page.locator(SITE.stepup.dialog);
       const confirm = page.locator(SITE.stepup.confirm);
 
-      await page.locator(SETTING_UI.value).fill(next);
+      await page.locator(SETTING_UI.value).selectOption(next);
       await page.locator(SETTING_UI.save).click();
       await expect(dialog, 'R-LG-03: the step-up still opens').toBeVisible();
       await expect(confirm).toHaveAccessibleName(DEMO_CONFIRM);
@@ -303,7 +306,7 @@ test.describe('demo sign-in with the flag', () => {
       await page.reload();
       await expect(page.locator(SETTING_UI.current), 'R-LG-03: a cancelled step-up changes nothing').toHaveText(was);
 
-      await page.locator(SETTING_UI.value).fill(next);
+      await page.locator(SETTING_UI.value).selectOption(next);
       await page.locator(SETTING_UI.save).click();
       await expect(dialog).toBeVisible();
       await confirm.click();

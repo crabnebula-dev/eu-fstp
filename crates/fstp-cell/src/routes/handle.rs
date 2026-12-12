@@ -117,6 +117,8 @@ pub(crate) struct Ctx<B> {
     pub(crate) backend: Arc<B>,
     /// The configuration.
     pub(crate) cfg: CellCfg,
+    /// The web adapter that resolves the account theme from its session.
+    pub(crate) web: Option<Arc<fstp_web::WebRouter>>,
     /// The rate counters of the public routes (ADR-024).
     pub(crate) limits: crate::routes::limits::Limits,
     /// The live registration codes (ADR-008 "Registration code").
@@ -469,7 +471,7 @@ async fn dispatch<B: Backend>(
         (Endpoint::PasskeyLogin, _) => auth::login(ctx, req).await,
         (Endpoint::MagicRequest, _) => auth::magic_request(ctx, req).await,
         (Endpoint::MagicConfirm, _) => auth::magic_confirm(ctx),
-        (Endpoint::PageShell, _) => auth::page_shell(ctx),
+        (Endpoint::PageShell, _) => auth::page_shell(ctx, req).await,
         (Endpoint::PageAsset, _) => auth::page_asset(ctx, req, ""),
         (Endpoint::PageModule, _) => auth::page_asset(ctx, req, "pages/"),
         (Endpoint::MagicConsume, _) => auth::magic_consume(ctx, req).await,

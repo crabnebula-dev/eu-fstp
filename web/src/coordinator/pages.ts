@@ -18,41 +18,13 @@ import { act, anyObject } from "../grant/kit.js";
 import { findingsStatusSection } from "../findings/panel.js";
 import { h, type Child } from "../core/dom.js";
 import type { I18n } from "../core/i18n.js";
-import {
-  FormErrors,
-  buttonEl,
-  checkbox,
-  contentSection,
-  declarationBody,
-  declarationForm,
-  declarationViewSection,
-  formEl,
-  frame,
-  guarded,
-  idRoute,
-  isContentView,
-  isDeclarationView,
-  pageI18n,
-  proposalName,
-  radio,
-  readOp,
-  selectEl,
-  textArea,
-  whileBusy,
-  writeOp,
-  type ContentView,
-  type Frame,
-  type JudgingPage,
-  type PageEnv,
-  type ShownError,
-  type StateTag,
-  stateChip,
-  callName,
-  titleWithCall,
-} from "../reviewer/kit.js";
+import { contentSection, declarationBody, declarationForm, declarationViewSection, frame, guarded, idRoute, isContentView, isDeclarationView, pageI18n, proposalName, readOp, writeOp, type ContentView, type Frame, type JudgingPage, type PageEnv, type StateTag, stateChip, callName, titleWithCall } from "../reviewer/kit.js";
 import { readKnockOut, type KnockOutChoice } from "./forms.js";
-import { isParties, partiesTable, unmaskControl } from "./unmask.js";
+import { isParties, partiesTable, unmaskPanel } from "./unmask.js";
 import { COORDINATOR_LABELS } from "./messages.en.js";
+import { emptyState } from "../ui/feedback.js";
+import { section } from "../ui/layout.js";
+import { dataTable } from "../ui/list.js";
 import {
   isAssignmentView,
   isBoard,
@@ -61,13 +33,12 @@ import {
   type AssignmentView,
   type ProposalRow,
 } from "./models.js";
+import { formErrors, choice, formEl, onSubmit, textArea, type ShownError } from "../ui/form.js";
+import { button } from "../ui/button.js";
+import type { MenuAction } from "../ui/menu.js";
 
 function param(params: Readonly<Record<string, string>>, name: string): string {
   return params[name] ?? "";
-}
-
-function headRow(t: I18n, ids: readonly string[]): HTMLElement {
-  return h("thead", {}, [h("tr", {}, ids.map((id) => h("th", { scope: "col" }, [t.label(id)])))]);
 }
 
 // ---------------------------------------------------------------------------
@@ -126,12 +97,12 @@ function intakeLinks(t: I18n, proposal: string, state: string): HTMLElement {
   // declaration". It shows at once when this document recorded the
   // declaration (`declared.ts`).
   return h(
-    "ul",
-    {},
+    "div",
+    { class: "row-actions" },
     actions.map((a) => {
       const link = h("a", { href: paths[a] }, [t.label(`coord.intake.${a}`, { id: proposal })]);
       if (a !== "knock_out" || declaredHere(proposal)) {
-        return h("li", {}, [link]);
+        return link;
       }
       const id = `knock-out-${proposal}`;
       const shown = h("span", { id, hidden: true }, [link]);
@@ -145,7 +116,7 @@ function intakeLinks(t: I18n, proposal: string, state: string): HTMLElement {
         shown.hidden = !open;
         toggle.setAttribute("aria-expanded", open ? "true" : "false");
       });
-      return h("li", {}, [toggle, " ", shown]);
+      return h("span", {}, [toggle, " ", shown]);
     }),
   );
 }
@@ -163,26 +134,23 @@ async function mountIntake(env: PageEnv, params: Readonly<Record<string, string>
     }
     const rows = queue.data.proposals;
     if (rows.length === 0) {
-      f.show([h("p", {}, [t.label("coord.intake.none")])]);
+      f.show([emptyState({ icon: "clipboard-list", title: t.label("coord.intake.none_title"), text: t.label("coord.intake.none") })]);
       return;
     }
     f.show([
-      h("table", { id: "intake-table" }, [
-        h("caption", {}, [t.label("coord.intake.caption")]),
-        headRow(t, ["coord.col_proposal", "coord.col_title", "coord.col_state", "coord.col_pages"]),
-        h(
-          "tbody",
-          {},
-          rows.map((r) =>
-            h("tr", { "data-proposal": r.proposal, "data-state": r.state }, [
-              h("th", { scope: "row" }, [proposalName(t, r.proposal)]),
-              h("td", {}, [r.title]),
-              h("td", {}, [stateChip(t, r.state)]),
-              h("td", {}, [intakeLinks(t, r.proposal, r.state)]),
-            ]),
-          ),
-        ),
-      ]),
+      dataTable<ProposalRow>({
+        id: "intake-table",
+        caption: t.label("coord.intake.caption"),
+        primary: { header: t.label("coord.col_proposal"), cell: (r) => ({ title: r.title === "" ? null : r.title, detail: proposalName(t, r.proposal) }) },
+        columns: [
+          { header: t.label("coord.col_state"), kind: "badges", cell: (r) => [stateChip(t, r.state)] },
+          { header: t.label("coord.col_pages"), cell: (r) => [intakeLinks(t, r.proposal, r.state)] },
+        ],
+        rows,
+        rowHooks: (r) => ({ data: { "data-proposal": r.proposal, "data-state": r.state } }),
+        missing: t.label("coord.missing"),
+        empty: { icon: "clipboard-list", title: t.label("coord.intake.none_title"), text: t.label("coord.intake.none") },
+      }),
     ]);
   });
 }
@@ -206,13 +174,12 @@ async function mountDeclaration(env: PageEnv, params: Readonly<Record<string, st
     // prototype). Reading and recording open on the knock-out page once
     // the declaration of no conflict is recorded (R-CF-02); the steps
     // change in place when it is.
-    const section = declarationViewSection(t, view.data);
+    const summary = declarationViewSection(t, view.data);
     const read = h("div", {}, [h("p", {}, [t.label("coord.decl.locked")])]);
     const record = h("div", {}, [h("p", {}, [t.label("coord.decl.locked")])]);
-    const step = (id: string, label: string, body: Child[]): HTMLElement =>
-      h("section", { id, "aria-labelledby": `${id}-heading` }, [h("h2", { id: `${id}-heading` }, [label]), ...body]);
+    const step = (id: string, title: string, body: Child[]): HTMLElement => section({ id, title, body });
     const declare = h("div", {}, [
-      section,
+      summary,
       declarationForm(
         t,
         f,
@@ -229,7 +196,7 @@ async function mountDeclaration(env: PageEnv, params: Readonly<Record<string, st
           return answer;
         },
         async (d) => {
-          declare.replaceChildren(section);
+          declare.replaceChildren(summary);
           if (!d.conflicted) {
             markDeclared(proposal);
           }
@@ -279,13 +246,13 @@ function knockOutForm(
   criteria: readonly { readonly id: string; readonly text: string }[],
 ): HTMLFormElement {
   const groups = criteria.map((c) => {
-    const pass = radio(`knockout-${c.id}-pass`, `knockout-${c.id}`, "pass", t.label("coord.ko.pass"));
-    const fail = radio(`knockout-${c.id}-fail`, `knockout-${c.id}`, "fail", t.label("coord.ko.fail"));
+    const pass = choice({ type: "radio", id: `knockout-${c.id}-pass`, name: `knockout-${c.id}`, value: "pass", label: t.label("coord.ko.pass") });
+    const fail = choice({ type: "radio", id: `knockout-${c.id}-fail`, name: `knockout-${c.id}`, value: "fail", label: t.label("coord.ko.fail") });
     const legend = h("legend", {}, [c.text]);
     return { criterion: c, pass, fail, legend, root: h("fieldset", {}, [legend, pass.root, fail.root]) };
   });
-  const reason = textArea("knockout-reason", t.label("coord.ko.reason"));
-  const submit = buttonEl("knockout-submit", "submit", t.label("coord.ko.submit"));
+  const reason = textArea({ id: "knockout-reason", label: t.label("coord.ko.reason"), rows: 4 });
+  const submit = button({ kind: "submit", id: "knockout-submit", label: t.label("coord.ko.submit"), variant: "primary" });
   const form = formEl("knockout-form", [
     h("h2", { id: "knockout-heading" }, [t.label("coord.ko.heading")]),
     h("p", {}, [t.label("coord.ko.intro")]),
@@ -294,50 +261,45 @@ function knockOutForm(
     submit,
   ]);
   form.setAttribute("aria-labelledby", "knockout-heading");
-  const errors = new FormErrors(form, "knockout-errors", t);
-  form.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    void guarded(f, () =>
-      whileBusy(submit, async () => {
-        const results: Record<string, KnockOutChoice> = {};
-        for (const g of groups) {
-          results[g.criterion.id] = g.pass.control.checked ? "pass" : g.fail.control.checked ? "fail" : null;
-        }
-        const read = readKnockOut(
-          criteria.map((c) => c.id),
-          { results, reason: reason.control.value },
-        );
-        if (!read.ok) {
-          errors.show(
-            read.errors.map((e): ShownError => {
-              const g = groups.find((x) => x.criterion.id === e.field);
-              return g === undefined
-                ? { control: reason.control, message: t.label("coord.ko.err_reason") }
-                : {
-                    control: g.pass.control,
-                    message: t.label("coord.ko.err_choice", { text: g.criterion.text }),
-                    after: g.legend,
-                  };
-            }),
-          );
-          return;
-        }
-        errors.clear();
-        f.clearAlert();
-        const answer = await writeOp(env, "review.knock_out", { proposal: view.proposal }, read.value);
-        if (!answer.ok) {
-          f.problem(answer.problem);
-          return;
-        }
-        f.status(t.label("coord.ko.recorded"));
-        const state = await stateAfterKnockOut(env, view.call, view.proposal);
-        if (state !== null) {
-          f.state(state);
-        }
-        f.show([contentSection(t, view)]);
-      }),
+  const errors = formErrors(form, "knockout-errors", t.label("kit.errors_title"));
+  onSubmit(form, submit, async () => {
+    const results: Record<string, KnockOutChoice> = {};
+    for (const g of groups) {
+      results[g.criterion.id] = g.pass.control.checked ? "pass" : g.fail.control.checked ? "fail" : null;
+    }
+    const read = readKnockOut(
+      criteria.map((c) => c.id),
+      { results, reason: reason.control.value },
     );
-  });
+    if (!read.ok) {
+      errors.show(
+        read.errors.map((e): ShownError => {
+          const g = groups.find((x) => x.criterion.id === e.field);
+          return g === undefined
+            ? { control: reason.control, message: t.label("coord.ko.err_reason") }
+            : {
+                control: g.pass.control,
+                message: t.label("coord.ko.err_choice", { text: g.criterion.text }),
+                after: g.legend,
+              };
+        }),
+      );
+      return;
+    }
+    errors.clear();
+    f.clearAlert();
+    const answer = await writeOp(env, "review.knock_out", { proposal: view.proposal }, read.value);
+    if (!answer.ok) {
+      f.problem(answer.problem);
+      return;
+    }
+    f.status(t.label("coord.ko.recorded"));
+    const state = await stateAfterKnockOut(env, view.call, view.proposal);
+    if (state !== null) {
+      f.state(state);
+    }
+    f.show([contentSection(t, view)]);
+  }, f.failed);
   return form;
 }
 
@@ -381,15 +343,14 @@ const ASSIGNABLE: ReadonlySet<string> = new Set(["SUBMITTED", "STAGE1", "STAGE2"
 
 function checksSection(t: I18n, v: AssignmentView): HTMLElement {
   const outcome = (o: "pass" | "fail") => (o === "pass" ? t.label("coord.assign.pass") : t.label("coord.assign.fail"));
-  return h("section", { "aria-labelledby": "checks-heading" }, [
-    h("h2", { id: "checks-heading" }, [t.label("coord.assign.checks")]),
-    h("p", { id: "check-p39", "data-check": v.checks.p39 }, [
-      t.label("coord.assign.p39", { outcome: outcome(v.checks.p39) }),
-    ]),
-    h("p", { id: "check-proximity", "data-check": v.checks.proximity }, [
-      t.label("coord.assign.proximity", { outcome: outcome(v.checks.proximity) }),
-    ]),
-  ]);
+  return section({
+    titleId: "checks-heading",
+    title: t.label("coord.assign.checks"),
+    body: [
+      h("p", { id: "check-p39", "data-check": v.checks.p39 }, [t.label("coord.assign.p39", { outcome: outcome(v.checks.p39) })]),
+      h("p", { id: "check-proximity", "data-check": v.checks.proximity }, [t.label("coord.assign.proximity", { outcome: outcome(v.checks.proximity) })]),
+    ],
+  });
 }
 
 async function mountAssignments(env: PageEnv, params: Readonly<Record<string, string>>): Promise<void> {
@@ -416,23 +377,39 @@ async function mountAssignments(env: PageEnv, params: Readonly<Record<string, st
     // the reviewers to add and the assignments to remove, then confirms
     // all of them once, with one step-up (I-78).
     const removals: { readonly assignment: string; readonly control: HTMLInputElement }[] = [];
-    const assigned = v.assigned.map((a) => {
-      const item: Child[] = [a.label];
-      if (programme !== null) {
-        item.push(" ", unmaskControl(env, t, f, programme, "assignment", a.assignment, a.label));
-      }
-      if (open) {
-        const remove = checkbox(`unassign-${a.assignment}`, "unassign", t.label("coord.assign.remove", { member: a.label }));
-        removals.push({ assignment: a.assignment, control: remove.control });
-        item.push(" ", remove.root);
-      }
-      return h("li", {}, item);
+    const panel = programme === null ? null : unmaskPanel(env, t, f, programme);
+    const removeCell = (a: { readonly assignment: string; readonly label: string }): Child[] => {
+      const remove = choice({ type: "checkbox", id: `unassign-${a.assignment}`, name: "unassign", label: t.label("coord.assign.remove", { member: a.label }) });
+      removals.push({ assignment: a.assignment, control: remove.control });
+      return [remove.root];
+    };
+    const assigned = dataTable({
+      id: "assigned-list",
+      caption: t.label("coord.assign.assigned"),
+      primary: { header: t.label("coord.col_reviewer"), cell: (a) => ({ title: a.label === "" ? null : a.label }) },
+      columns: open ? [{ header: t.label("coord.col_remove"), cell: removeCell }] : [],
+      rows: v.assigned,
+      rowHooks: (a) => ({ data: { "data-assignment": a.assignment } }),
+      ...(panel === null
+        ? {}
+        : {
+            actions: {
+              header: t.label("coord.col_action"),
+              menuLabel: t.label("coord.actions"),
+              menuName: (a: { readonly assignment: string; readonly label: string }) => t.label("coord.actions_for", { name: a.label }),
+              of: (a: { readonly assignment: string; readonly label: string }) => [panel.action("assignment", a.assignment, a.label)],
+              onFailure: f.failed,
+            },
+          }),
+      missing: t.label("coord.missing"),
+      empty: { title: t.label("coord.assign.none_title"), text: t.label("coord.assign.none") },
     });
     parts.push(
-      h("section", { "aria-labelledby": "assigned-heading" }, [
-        h("h2", { id: "assigned-heading" }, [t.label("coord.assign.assigned")]),
-        assigned.length === 0 ? h("p", {}, [t.label("coord.assign.none")]) : h("ul", { id: "assigned-list" }, assigned),
-      ]),
+      section({
+        titleId: "assigned-heading",
+        title: t.label("coord.assign.assigned"),
+        body: panel === null ? [assigned] : [assigned, panel.root],
+      }),
     );
     if (programme !== null) {
       parts.push(
@@ -450,9 +427,9 @@ async function mountAssignments(env: PageEnv, params: Readonly<Record<string, st
     }
     const additions = v.candidates.map((c) => ({
       account: c.account,
-      choice: checkbox(`assign-${c.account}`, "assign", t.label("coord.assign.add", { member: c.label })),
+      choice: choice({ type: "checkbox", id: `assign-${c.account}`, name: "assign", label: t.label("coord.assign.add", { member: c.label }) }),
     }));
-    const submit = buttonEl("assign-submit", "submit", t.label("coord.assign.submit"));
+    const submit = button({ kind: "submit", id: "assign-submit", label: t.label("coord.assign.submit"), variant: "primary" });
     const form = formEl("assign-form", [
       h("fieldset", { id: "assign-candidates" }, [
         h("legend", {}, [t.label("coord.assign.reviewer")]),
@@ -461,48 +438,38 @@ async function mountAssignments(env: PageEnv, params: Readonly<Record<string, st
       h("p", { class: "fstp-hint" }, [t.label("coord.assign.once")]),
       submit,
     ]);
-    const errors = new FormErrors(form, "assign-errors", t);
-    form.addEventListener("submit", (ev) => {
-      ev.preventDefault();
-      void guarded(f, () =>
-        whileBusy(submit, async () => {
-          const assign = additions
-            .filter((a) => a.choice.control.checked)
-            .map((a) => ({ kind: { type: "Reviewer" }, reviewer: a.account }));
-          const unassign = removals.filter((r) => r.control.checked).map((r) => ({ assignment: r.assignment }));
-          if (assign.length === 0 && unassign.length === 0) {
-            errors.show([{ control: additions[0]?.choice.control ?? submit, message: t.label("coord.assign.err_reviewer") }]);
-            return;
-          }
-          errors.clear();
-          f.clearAlert();
-          const answer = await act(env, "review.assign_batch", { proposal }, { assign, unassign }, anyObject);
-          if (!answer.ok) {
-            f.problem(answer.problem);
-            return;
-          }
-          f.status(t.label("coord.assign.applied"));
-          await render();
-        }),
-      );
-    });
+    const errors = formErrors(form, "assign-errors", t.label("kit.errors_title"));
+    onSubmit(form, submit, async () => {
+      const assign = additions
+        .filter((a) => a.choice.control.checked)
+        .map((a) => ({ kind: { type: "Reviewer" }, reviewer: a.account }));
+      const unassign = removals.filter((r) => r.control.checked).map((r) => ({ assignment: r.assignment }));
+      if (assign.length === 0 && unassign.length === 0) {
+        errors.show([{ control: additions[0]?.choice.control ?? submit, message: t.label("coord.assign.err_reviewer") }]);
+        return;
+      }
+      errors.clear();
+      f.clearAlert();
+      const answer = await act(env, "review.assign_batch", { proposal }, { assign, unassign }, anyObject);
+      if (!answer.ok) {
+        f.problem(answer.problem);
+        return;
+      }
+      f.status(t.label("coord.assign.applied"));
+      await render();
+    }, f.failed);
     parts.push(form);
     if (v.state === "SUBMITTED") {
-      const admit = buttonEl("admit-submit", "button", t.label("coord.assign.admit"));
-      admit.addEventListener("click", () => {
-        void guarded(f, () =>
-          whileBusy(admit, async () => {
-            f.clearAlert();
-            const answer = await writeOp(env, "review.admit", { proposal }, {});
-            if (!answer.ok) {
-              f.problem(answer.problem);
-              return;
-            }
-            f.status(t.label("coord.assign.admitted"));
-            await render();
-          }),
-        );
-      });
+      const admit = button({ kind: "action", id: "admit-submit", label: t.label("coord.assign.admit"), variant: "secondary", onFailure: f.failed, onPress: async () => {
+        f.clearAlert();
+        const answer = await writeOp(env, "review.admit", { proposal }, {});
+        if (!answer.ok) {
+          f.problem(answer.problem);
+          return;
+        }
+        f.status(t.label("coord.assign.admitted"));
+        await render();
+      } });
       parts.push(admit);
     }
     f.show(parts);
@@ -546,42 +513,51 @@ async function mountBoard(env: PageEnv, params: Readonly<Record<string, string>>
       return;
     }
     if (board.data.length === 0) {
-      f.show([h("p", {}, [t.label("coord.board.none")])]);
+      f.show([emptyState({ icon: "clipboard-list", title: t.label("coord.board.none_title"), text: t.label("coord.board.none") })]);
       return;
     }
-    const rows = board.data.map((r) => {
-      const action: Child[] = [];
-      if (r.state === "STAGE1") {
-        // NOTE 3: the coordinator records the close; the button states no outcome.
-        const close = buttonEl(`close-stage1-${r.proposal}`, "button", t.label("coord.board.close", { id: r.proposal }));
-        close.addEventListener("click", () => {
-          void guarded(f, () =>
-            whileBusy(close, async () => {
-              f.clearAlert();
-              const answer = await writeOp(env, "review.close_stage1", { proposal: r.proposal }, {});
-              if (!answer.ok) {
-                f.problem(answer.problem);
-                return;
-              }
-              f.status(t.label("coord.board.closed", { id: r.proposal }));
-              await render();
-            }),
-          );
-        });
-        action.push(close);
-      }
-      // ADR-023: the people of the proposal, each with an Unmask control.
-      action.push(
-        h("a", { id: `unmask-link-${r.proposal}`, href: `/app/proposals/${r.proposal}/parties` }, [
-          t.label("coord.unmask.link", { id: r.proposal }),
-        ]),
-      );
-      return h("tr", { "data-proposal": r.proposal, "data-state": r.state }, [
-        h("th", { scope: "row" }, [proposalName(t, r.proposal)]),
-        h("td", {}, [r.title]),
-        h("td", {}, [stateChip(t, r.state)]),
-        h("td", {}, [h("div", { class: "row-actions" }, action)]),
-      ]);
+    // NOTE 3: the coordinator records the close; the button states no outcome.
+    const closeAction = (r: ProposalRow): MenuAction => ({
+      id: `close-stage1-${r.proposal}`,
+      label: t.label("coord.board.close", { id: r.proposal }),
+      onPress: async () => {
+        f.clearAlert();
+        const answer = await writeOp(env, "review.close_stage1", { proposal: r.proposal }, {});
+        if (!answer.ok) {
+          f.problem(answer.problem);
+          return;
+        }
+        f.status(t.label("coord.board.closed", { id: r.proposal }));
+        await render();
+      },
+    });
+    const table = dataTable<ProposalRow>({
+      id: "board-table",
+      caption: t.label("coord.board.caption"),
+      primary: { header: t.label("coord.col_proposal"), cell: (r) => ({ title: r.title === "" ? null : r.title, detail: proposalName(t, r.proposal) }) },
+      columns: [
+        { header: t.label("coord.col_state"), kind: "badges", cell: (r) => [stateChip(t, r.state)] },
+        // ADR-023: the people of the proposal, each with an Unmask control.
+        {
+          header: t.label("coord.col_people"),
+          cell: (r) => [
+            h("a", { id: `unmask-link-${r.proposal}`, href: `/app/proposals/${r.proposal}/parties` }, [
+              t.label("coord.unmask.link", { id: r.proposal }),
+            ]),
+          ],
+        },
+      ],
+      rows: board.data,
+      rowHooks: (r) => ({ data: { "data-proposal": r.proposal, "data-state": r.state } }),
+      actions: {
+        header: t.label("coord.col_action"),
+        menuLabel: t.label("coord.actions"),
+        menuName: (r) => t.label("coord.actions_for", { name: proposalName(t, r.proposal) }),
+        of: (r) => (r.state === "STAGE1" ? [closeAction(r)] : []),
+        onFailure: f.failed,
+      },
+      missing: t.label("coord.missing"),
+      empty: { icon: "clipboard-list", title: t.label("coord.board.none_title"), text: t.label("coord.board.none") },
     });
     // NOTE 3, R-EV-01: a selected proposal keeps counting as selected once
     // it moves past STAGE2. Each close is recorded on its own, so while a
@@ -606,11 +582,7 @@ async function mountBoard(env: PageEnv, params: Readonly<Record<string, string>>
         : []),
       ...(ranked ? [h("p", { class: "fstp-hint" }, [t.label("coord.board.summary_note")])] : []),
       h("p", {}, [t.label("coord.board.note")]),
-      h("table", { id: "board-table" }, [
-        h("caption", {}, [t.label("coord.board.caption")]),
-        headRow(t, ["coord.col_proposal", "coord.col_title", "coord.col_state", "coord.col_action"]),
-        h("tbody", {}, rows),
-      ]),
+      table,
       ...(assessment === null ? [] : [assessment]),
     ]);
   };
@@ -639,7 +611,7 @@ async function mountNotifiable(env: PageEnv, params: Readonly<Record<string, str
     f.show([
       h("p", {}, [t.label("coord.notif.intro")]),
       h("ul", { id: "notifiable-list" }, items),
-      ...(items.length === 0 ? [h("p", {}, [t.label("coord.notif.none")])] : []),
+      ...(items.length === 0 ? [emptyState({ title: t.label("coord.notif.none_title"), text: t.label("coord.notif.none") })] : []),
     ]);
   });
 }

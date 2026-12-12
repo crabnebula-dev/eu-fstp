@@ -380,8 +380,10 @@ fn r_wl_03_transparent_png_reaches_pdf_with_alpha() {
 #[test]
 fn i70_contrast_advice_on_each_header() {
     let white = real_png(64, 32, false);
-    let light = fstp_creator::Rgb::hex(0xFA_FA_FA);
-    let dark = fstp_creator::Rgb::hex(0x11_11_13);
+    let light = fstp_brand::Surface::Surface1.colour(fstp_brand::ThemeMode::Light);
+    let dark = fstp_brand::Surface::Surface1.colour(fstp_brand::ThemeMode::Dark);
+    let grey = png_of(16, 16, [0x91, 0x91, 0x91, 0xff].repeat(16 * 16)).expect("opaque logo");
+    assert_eq!(header_contrast(&grey, light), Some(301));
     let on_light = header_contrast(&white, light).expect("ink");
     let on_dark = header_contrast(&white, dark).expect("ink");
     assert!(on_light < ADVICE_BELOW_X100, "{on_light}");

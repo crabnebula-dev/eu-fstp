@@ -10,14 +10,17 @@
 // never shows two alerts at once.
 
 import { h } from "../core/dom.js";
-import { button, callout, skeleton } from "./kit.js";
+import { button } from "./button.js";
+import { banner } from "./feedback.js";
+import { skeleton } from "./kit.js";
+import type { Text } from "./types.js";
 
 /** The words a loading part shows. */
 export interface SectionWords {
   /** The line above the reason when the read failed. */
-  readonly failed: string;
+  readonly failed: Text;
   /** The text of the Retry button. */
-  readonly retry: string;
+  readonly retry: Text;
 }
 
 /** What `loadSection` needs. */
@@ -62,14 +65,18 @@ export async function loadSection<T>(box: HTMLElement, opts: SectionOptions<T>):
     box.replaceChildren(...content);
     return value;
   }
-  const retry = button(opts.words.retry, "secondary", { "data-retry": "true" });
+  const retry = button({ kind: "plain", label: opts.words.retry, variant: "secondary", data: { "data-retry": "true" } });
   retry.addEventListener("click", () => {
     void loadSection(box, opts);
   });
+  const refusal = why.hasAttribute("data-rule");
   box.replaceChildren(
-    callout("error", [h("p", { class: "ui-callout__title" }, [opts.words.failed]), h("p", {}, [why]), retry], {
-      role: "status",
-      "data-load-failed": "true",
+    banner({
+      tone: refusal ? "neutral" : "error",
+      ...(refusal ? {} : { title: opts.words.failed }),
+      body: [why, retry],
+      live: "polite",
+      data: { "data-load-failed": "true" },
     }),
   );
   return null;

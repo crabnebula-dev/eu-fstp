@@ -96,7 +96,9 @@ test.describe('mailbox decisions of 2026-11-13', () => {
     if (own === null) throw new Error('the cell did not start');
     const page = await mailboxOf(browser, own, '/demo/review?stage=submitted', DOOR.c1);
     const grant = page.locator('#mailbox-notice-list li[data-kind="role.granted"]').first();
-    await expect(grant).toContainText(/You hold a new role in programme \d+/);
+    await expect(grant).toContainText(/You hold a new role in .+\. Your home page lists your roles/);
+    // R-NF-04: the programme by its name, never its number.
+    await expect(grant).not.toContainText(/programme \d+/);
     await expect(grant.locator('[data-read]')).toHaveAttribute('data-read', 'false');
     await grant.locator('a').click();
     await page.waitForURL((u) => u.pathname === HOME);

@@ -23,14 +23,16 @@ import {
   type Row,
   type SystemReply,
 } from "../src/admin/system/model.js";
-import { SYSTEM_PAGES } from "../src/admin/system/page.js";
+import { SYSTEM_PAGES, lightTone, systemBody } from "../src/admin/system/page.js";
+import { createI18n } from "../src/core/i18n.js";
+import { h } from "../src/core/dom.js";
 import type { ApiClient, ApiOutcome, OperationRef } from "../src/core/api.js";
 import { OPERATIONS, PAGES, VALIDATORS } from "../src/gen/api.js";
 import { WORK_PATHS } from "../src/home/model.js";
 import { HOME_LABELS } from "../src/home/messages.en.js";
 import type { PageEnv } from "../src/reviewer/kit.js";
 import { appPatterns } from "../src/shell/routes.js";
-import { FakeElement, fakeDocument, freshDom } from "./support/fakedom.js";
+import { FakeElement, asFake, fakeDocument, freshDom } from "./support/fakedom.js";
 import { assert, eq, test } from "./support/harness.js";
 
 const NOW = 1_795_000_000_000_000n;
@@ -288,8 +290,8 @@ function byId(id: string): FakeElement {
 
 const ADMINS = {
   admins: [
-    { account: "41", handle: "synthetic-a1", verified: true },
-    { account: "42", handle: "synthetic-a2", verified: false },
+    { account: "41", handle: "synthetic-a1", verified: true, current: true },
+    { account: "42", handle: "synthetic-a2", verified: false, current: false },
   ],
 };
 
@@ -308,8 +310,12 @@ test("adr028_l20_r_nf_03_page_renders_lights_actors_and_admins", async () => {
   assert(text.includes(SYSTEM_LABELS["system.light.red"] ?? "?"), "the light is a word, not only a colour");
   assert(text.includes(SYSTEM_LABELS["system.actor.host"] ?? "?"), "who acts");
   assert(text.includes(SYSTEM_LABELS["system.next.verify_admins"] ?? "?"), "the host's next thing");
-  assert(text.includes("synthetic-a1: identity checked."), "a checked admin");
-  assert(text.includes("synthetic-a2: identity not checked yet."), "an admin not checked yet");
+  const admin = (handle: string): FakeElement | undefined =>
+    byId("system-admins").children.find((li) => (li.textContent ?? "").startsWith(handle)) as FakeElement | undefined;
+  eq(admin("synthetic-a1")?.getAttribute("data-verified"), "true", "a checked admin");
+  assert((admin("synthetic-a1")?.textContent ?? "").includes(SYSTEM_LABELS["system.admins.checked"] ?? "?"), "a checked admin says so in words");
+  eq(admin("synthetic-a2")?.getAttribute("data-verified"), "false", "an admin not checked yet");
+  assert((admin("synthetic-a2")?.textContent ?? "").includes(SYSTEM_LABELS["system.admins.unchecked"] ?? "?"), "an unchecked admin says so in words");
   assert(!text.includes("41") && !text.includes("42"), "no account number, handles only");
   assert(text.includes(SYSTEM_LABELS["system.admins.checklist"] ?? "?"), "the checklist link");
   assert(text.includes("5 minutes"), "the report's age in words");
@@ -488,4 +494,42 @@ test("adr012_kpr_snapshot_row_names_the_failed_step", () => {
   ]) {
     eq(decodeSystem(JSON.parse(JSON.stringify(bad))), null, JSON.stringify(bad));
   }
+});
+
+/** R-NF-03: each light maps to its own tone, so the badge colour follows the word. */
+test("r_nf_03_system_light_tones", () => {
+  eq((["green", "amber", "red", "unknown"] as const).map(lightTone), ["success", "warning", "error", "neutral"], "one tone per light");
+});
+
+function systemText(): ReturnType<typeof createI18n> {
+  return createI18n({ catalogues: [{ locale: "en", labels: SYSTEM_LABELS, approved: {} }], locale: "en" });
+}
+
+/** R-NF-03, R-NF-04: the body shows the overall light as a banner, each part as a fact row with a word badge, and no raw key or JSON. */
+test("r_nf_03_system_body_is_sections_of_fact_rows_in_words", () => {
+  freshDom();
+  const host = h("div", {}, systemBody(systemText(), decoded({ mail: "fails" }), [{ account: "41", handle: "synthetic-a1", verified: true, current: true }]));
+  fakeDocument.body.append(asFake(host));
+  const text = host.textContent ?? "";
+  eq(byId("system-overall").getAttribute("class"), "ui-callout ui-callout--error", "a red banner");
+  const mail = byId("system-parts-rows").children.find((li) => li.getAttribute("data-row") === "mail");
+  eq(mail?.getAttribute("data-light"), "red", "the mail row is red");
+  eq(mail?.children.map((c) => c.getAttribute("class")), ["ui-fact__label", "ui-fact__badge", "ui-fact__value", "ui-fact__detail"], "name, light, sentence, who acts");
+  assert(!/system\.|[{}"]|_/.test(text), `no catalogue key, JSON or token: ${text.slice(0, 200)}`);
+  eq(fakeDocument.getElementById("system-findings"), null, "no findings section without findings");
+});
+
+/** ADR-012: without an acknowledge handler, an open finding's button is disabled; an acknowledged one has none. */
+test("adr012_system_finding_button_disabled_without_handler", () => {
+  freshDom();
+  const finding = (id: string, at: string | null): Record<string, unknown> => ({ id, kind: "possible_deletion", chain: "vault", from: "3", to: "3", acknowledged_at: at });
+  const host = h("div", {}, systemBody(systemText(), decoded({ findings: [finding("5", null), finding("6", "1")] }), null));
+  fakeDocument.body.append(asFake(host));
+  const rowsOf = byId("system-findings-rows").children;
+  const buttons = (rowsOf[0] as FakeElement).getElementsByTagName("button");
+  eq(buttons.length, 1, "one button on the open finding");
+  eq(buttons[0]?.hasAttribute("disabled"), true, "disabled without a handler");
+  eq((rowsOf[1] as FakeElement).getElementsByTagName("button").length, 0, "none on the acknowledged one");
+  assert((rowsOf[0]?.textContent ?? "").startsWith(SYSTEM_LABELS["system.findings.chain.vault"] ?? "?"), "the log in words");
+  byId("system-admins-unavailable");
 });

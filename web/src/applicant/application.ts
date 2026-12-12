@@ -31,6 +31,7 @@
 // `h` (ADR-014), never as markup. The answers sit in a description list,
 // each under its question, and keep their line breaks (`fstp-text`).
 
+import { moneyWords, handleNumbers } from "../ui/format.js";
 import { h } from "../core/dom.js";
 import { type Outcome } from "./client.js";
 import { type ProposalRole, type ProposalState, isTerminal, stage2Readable, teamReadsOffered } from "./rules.js";
@@ -46,6 +47,7 @@ import {
   decodeStage2Thread,
   decodeWorkspace,
 } from "./wire.js";
+import { section } from "../ui/layout.js";
 
 /** Where the section's text comes from, which its source line names. */
 export type ApplicationSource =
@@ -128,6 +130,7 @@ function stage2Answer(a: Stage2Answer): HTMLElement {
 export function stage2Part(thread: Stage2Thread): HTMLElement {
   const { questions, answers } = thread;
   const under = (n: number): HTMLElement[] => answers.filter((a) => a.after === n).map(stage2Answer);
+  const numbers = handleNumbers(questions.map((q) => q.handle));
   const body: HTMLElement[] =
     questions.length === 0
       ? [h("p", {}, [t("stage2.none")])]
@@ -136,8 +139,8 @@ export function stage2Part(thread: Stage2Thread): HTMLElement {
             "ol",
             { id: "application-stage2-questions", class: "fstp-list" },
             questions.map((q: Question, i: number) =>
-              h("li", {}, [
-                h("p", { class: "fstp-meta" }, [t("stage2.from", { handle: q.handle }), " ", t("stage2.asked"), " ", dayTime(q.asked)]),
+              h("li", { "data-handle": q.handle }, [
+                h("p", { class: "fstp-meta" }, [t("stage2.from", { n: String(numbers.get(q.handle) ?? 0) }), " ", t("stage2.asked"), " ", dayTime(q.asked)]),
                 h("p", { class: "fstp-text" }, [q.text]),
                 ...under(i + 1),
               ]),
@@ -151,10 +154,7 @@ export function stage2Part(thread: Stage2Thread): HTMLElement {
   if (answers.length === 0) {
     body.push(h("p", { id: "application-stage2-answers" }, [t("application.stage2.answers")]));
   }
-  return h("section", { id: "application-stage2", "aria-labelledby": "application-stage2-heading" }, [
-    h("h3", { id: "application-stage2-heading" }, [t("application.stage2.heading")]),
-    ...body,
-  ]);
+  return section({ id: "application-stage2", level: 3, title: t("application.stage2.heading"), body });
 }
 
 /**
@@ -180,7 +180,7 @@ export function planPart(plan: PlanRead | null): HTMLElement {
               { class: "fstp-items" },
               ms.map((m, j) =>
                 h("li", { class: "fstp-plan-milestone" }, [
-                  t("application.plan.milestone", { milestone: String(j + 1), amount: m.amount }),
+                  t("application.plan.milestone", { milestone: String(j + 1), amount: moneyWords(m.amount) ?? m.amount }),
                   " ",
                   dayTime(m.start),
                   " ",
@@ -195,7 +195,7 @@ export function planPart(plan: PlanRead | null): HTMLElement {
       ),
     );
     if (plan.total !== undefined) {
-      body.push(h("p", { id: "application-plan-total" }, [t("application.plan.total", { amount: plan.total })]));
+      body.push(h("p", { id: "application-plan-total" }, [t("application.plan.total", { amount: moneyWords(plan.total) ?? plan.total })]));
     }
     body.push(h("h4", { id: "application-plan-text-heading" }, [t("plan.description")]));
     // ADR-007: an erased text reads as erased, never as a missing one.
@@ -209,10 +209,7 @@ export function planPart(plan: PlanRead | null): HTMLElement {
             : h("p", { id: "application-plan-text", class: "fstp-text" }, [plan.text]),
     );
   }
-  return h("section", { id: "application-plan", "aria-labelledby": "application-plan-heading" }, [
-    h("h3", { id: "application-plan-heading" }, [t("application.plan.heading")]),
-    ...body,
-  ]);
+  return section({ id: "application-plan", level: 3, title: t("application.plan.heading"), body });
 }
 
 /** What the section shows: the reads' values, or why one gave none. */
@@ -224,10 +221,7 @@ export interface ApplicationData {
 
 /** A part whose read failed: its heading and the reason, inside the section. */
 function failedPart(id: string, heading: string, failure: Parameters<typeof failureText>[0]): HTMLElement {
-  return h("section", { id, "aria-labelledby": `${id}-heading` }, [
-    h("h3", { id: `${id}-heading` }, [t(heading)]),
-    h("p", { id: `${id}-error` }, [failureText(failure)]),
-  ]);
+  return section({ id, level: 3, title: t(heading), body: [h("p", { id: `${id}-error` }, [failureText(failure)])] });
 }
 
 /**

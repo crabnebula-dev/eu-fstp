@@ -8,11 +8,11 @@
 // The cell never sees them (I-17). The cell decides every rule again: who
 // may record, and for whom.
 
-import { h } from "../../core/dom.js";
 import type { I18n } from "../../core/i18n.js";
 import { post, record } from "../../auth/api.js";
 import { randomHex } from "../../auth/encoding.js";
-import { buttonEl, guarded, whileBusy, type Frame } from "../../reviewer/kit.js";
+import type { Frame } from "../../reviewer/kit.js";
+import type { MenuAction } from "../../ui/menu.js";
 
 /** The cell route that issues a verification ticket. */
 export const VERIFICATIONS = "/api/v1/verifications";
@@ -78,28 +78,25 @@ export function isVaultWriteUrl(to: string, here: { readonly protocol: string; r
   );
 }
 
-/** The "Record verification" control of the person `account`, for an applicant of `proposal`. */
-export function verifyControl(t: I18n, f: Frame, account: string, proposal: string | null = null): HTMLElement {
-  const id = proposal === null ? `verify-${account}` : `verify-${proposal}-${account}`;
-  const button = buttonEl(id, "button", t.label("team.verify.open"));
-  button.addEventListener("click", () => {
-    void guarded(f, () =>
-      whileBusy(button, async () => {
-        f.clearAlert();
-        const r = await post(VERIFICATIONS, verificationRequest(account, randomHex(16), proposal));
-        const url = record(r.body)?.["url"];
-        if (r.status !== 200 || typeof url !== "string") {
-          f.alert(t.label("team.verify.refused"));
-          return;
-        }
-        if (!isVaultWriteUrl(url, location)) {
-          f.alert(t.label("team.verify.refused"));
-          return;
-        }
-        f.status(t.label("team.verify.opening"));
-        location.assign(url);
-      }),
-    );
-  });
-  return h("div", { class: "fstp-verify" }, [button]);
+/** The "Record verification" row action of the person `account`, for an applicant of `proposal`. */
+export function verifyAction(t: I18n, f: Frame, account: string, proposal: string | null = null): MenuAction {
+  return {
+    id: proposal === null ? `verify-${account}` : `verify-${proposal}-${account}`,
+    label: t.label("team.verify.open"),
+    onPress: async () => {
+      f.clearAlert();
+      const r = await post(VERIFICATIONS, verificationRequest(account, randomHex(16), proposal));
+      const url = record(r.body)?.["url"];
+      if (r.status !== 200 || typeof url !== "string") {
+        f.alert(t.label("team.verify.refused"));
+        return;
+      }
+      if (!isVaultWriteUrl(url, location)) {
+        f.alert(t.label("team.verify.refused"));
+        return;
+      }
+      f.status(t.label("team.verify.opening"));
+      location.assign(url);
+    },
+  };
 }

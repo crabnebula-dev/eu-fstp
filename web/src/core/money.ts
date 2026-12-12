@@ -124,3 +124,30 @@ export function parseAmount(input: unknown, currency: Currency): MoneyResult {
 export function amountText(amount: Amount): string {
   return amount.text;
 }
+
+/**
+ * `text` with its whole euros grouped by three, such as "2,000,000.00" for
+ * "2000000.00", as a money field shows it. A text that is not an amount
+ * is returned as it is, so a person's typing is never rewritten.
+ */
+export function groupedAmount(text: string): string {
+  const r = parseAmount(text, "EUR");
+  if (!r.ok) return text;
+  const [whole = "0", cents = "00"] = r.amount.text.split(".");
+  return `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${cents}`;
+}
+
+/** Whole euros grouped by three with commas, then the cents: "2,000,000.00". */
+const GROUPED = /^[1-9][0-9]{0,2}(,[0-9]{3})+\.[0-9]{2}$/;
+
+/**
+ * The text a money field sends to `parseAmount`: `text` without the
+ * spaces around it and, when its commas group the whole euros by three,
+ * without those commas. Any other comma stays, so the amount grammar
+ * refuses it. This removes display separators only: the digits and the
+ * scale are never changed, so a spelling ADR-006 refuses is still refused.
+ */
+export function ungroupedAmount(text: string): string {
+  const t = text.trim();
+  return GROUPED.test(t) ? t.replace(/,/g, "") : t;
+}

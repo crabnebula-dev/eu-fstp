@@ -529,7 +529,7 @@ mod tests {
     /// Q5, ADR-026 record of lane L18: the onboarding probe checks the
     /// domain the tenant admin saved, with the configured DKIM selector. A
     /// correctly configured domain passes, another domain fails, and with
-    /// no selector the probe is absent.
+    /// no selector only the DKIM lookup is unavailable.
     #[test]
     fn q5_tenant_prober_checks_the_saved_domain() {
         use super::super::probe::{CellProber, ProbeSettings, TenantProbe};
@@ -541,10 +541,66 @@ mod tests {
         };
         let p = CellProber::new(rt.clone(), settings(Some("s1")), resolver());
         let run = |p: &CellProber<_>, d: &str| fstp_rt::future::block_on(TenantProbe::domain(p, d));
-        assert_eq!(run(&p, "calls.example.org"), ProbeOutcome::Pass);
-        assert_eq!(run(&p, "other.example.org"), ProbeOutcome::Fail);
-        let none = CellProber::new(rt, settings(None), resolver());
-        assert_eq!(run(&none, "calls.example.org"), ProbeOutcome::Absent);
+        use fstp_api_core::port::{DomainRecords, TxtCheck};
+        let good = run(&p, "calls.example.org");
+        assert_eq!(
+            good,
+            DomainRecords {
+                spf: TxtCheck::Found(vec!["v=spf1 -all".into()]),
+                dkim: TxtCheck::Found(vec!["v=DKIM1; p=MIIB".into()]),
+                dmarc: TxtCheck::Found(vec!["v=DMARC1; p=reject".into()]),
+            }
+        );
+        assert_eq!(
+            run(&p, "other.example.org"),
+            DomainRecords {
+                spf: TxtCheck::Unchecked,
+                dkim: TxtCheck::Unchecked,
+                dmarc: TxtCheck::Unchecked,
+            }
+        );
+        let none = CellProber::new(rt.clone(), settings(None), resolver());
+        assert_eq!(
+            run(&none, "calls.example.org"),
+            DomainRecords {
+                dkim: TxtCheck::Unchecked,
+                ..good
+            }
+        );
+        let mut partial = records("v=DMARC1; p=bad");
+        partial.0.insert(
+            "calls.example.org".into(),
+            vec![b"provider-verification=123".to_vec()],
+        );
+        partial.0.remove("s1._domainkey.calls.example.org");
+        let p = CellProber::new(rt.clone(), settings(Some("s1")), Some(Arc::new(partial)));
+        assert_eq!(
+            run(&p, "calls.example.org"),
+            DomainRecords {
+                spf: TxtCheck::NotFound,
+                dkim: TxtCheck::Unchecked,
+                dmarc: TxtCheck::WrongValue(vec!["v=DMARC1; p=bad".into()]),
+            }
+        );
+        let mut duplicate = records("v=DMARC1; p=none");
+        duplicate
+            .0
+            .get_mut("calls.example.org")
+            .unwrap()
+            .extend([b"unrelated=value".to_vec(), b"v=spf1 ~all".to_vec()]);
+        duplicate.0.insert(
+            "s1._domainkey.calls.example.org".into(),
+            vec![b"v=DKIM1; p=".to_vec()],
+        );
+        let p = CellProber::new(rt, settings(Some("s1")), Some(Arc::new(duplicate)));
+        assert_eq!(
+            run(&p, "calls.example.org"),
+            DomainRecords {
+                spf: TxtCheck::WrongValue(vec!["v=spf1 -all".into(), "v=spf1 ~all".into()]),
+                dkim: TxtCheck::WrongValue(vec!["v=DKIM1; p=".into()]),
+                dmarc: TxtCheck::Found(vec!["v=DMARC1; p=none".into()]),
+            }
+        );
     }
 
     /// ADR-027: the sending domain passes with SPF, DKIM and DMARC through

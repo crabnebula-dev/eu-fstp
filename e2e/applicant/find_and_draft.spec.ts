@@ -26,6 +26,17 @@ import {
   startProposal,
 } from './support';
 
+/**
+ * An ADR-006 amount as the page shows it (R-NF-04): the same digits in
+ * euros, grouped by thousands, with the cents only when they are not
+ * zero. "400000.00" reads "€400,000". Built here with Intl, apart from
+ * the page's own formatter.
+ */
+function euros(canonical: string): string {
+  const whole = canonical.endsWith('.00');
+  return new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'EUR', minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 }).format(Number(canonical));
+}
+
 /** A regular expression that finds `text` with no digit or dot glued to it. */
 function standalone(text: string): RegExp {
   const esc = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -35,8 +46,8 @@ function standalone(text: string): RegExp {
 test.describe('J4 find a call and draft', () => {
   /**
    * ADR-006 and the Guide's "Call at a glance" (`guide-for-applicants.md`):
-   * the call page shows every amount as the server's ADR-006 text, byte
-   * for byte, and the deadline as a machine-readable instant together
+   * the call page shows every amount as the server's ADR-006 text in
+   * euros, its digits regrouped and never recomputed, and the deadline as a machine-readable instant together
    * with its time zone. The browser never computes money (section 3.9).
    */
   test('adr006_call_page_shows_amounts_as_server_text_and_deadline_with_zone', async ({ person, request }) => {
@@ -53,7 +64,7 @@ test.describe('J4 find a call and draft', () => {
     await expect(amounts).toBeVisible();
     const shown = await amounts.innerText();
     for (const a of s.call.amounts) {
-      expect(shown, `the amount ${a} appears verbatim`).toMatch(standalone(a));
+      expect(shown, `the amount ${a} appears in euros`).toMatch(standalone(euros(a)));
     }
 
     const deadline = page.locator(AUI.call.deadline);

@@ -401,10 +401,10 @@ export function canRun(v: PrecheckView): boolean {
   return v.remaining.proposalToday > 0 && v.remaining.proposalCall > 0 && v.remaining.accountCall > 0;
 }
 
-/** A microsecond instant as an ISO 8601 UTC minute, for display. */
+/** A microsecond instant in words with the viewer's zone name, for display. */
 export function instantText(micros: string): string {
   const ms = Number(BigInt(micros) / 1000n);
-  return `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  return instantWords(ms) ?? `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
 // ---------------------------------------------------------------------------
@@ -460,4 +460,5 @@ export function decodeRefusedStages(v: unknown): readonly RefusedStage[] | null 
     );
   }
   return Object.freeze(out);
-}
+}import { instantWords } from "../ui/format.js";
+

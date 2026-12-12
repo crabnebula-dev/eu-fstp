@@ -9,6 +9,7 @@
 // attribute. It hands over to the vault's write page, whose ticket
 // travels in the fragment.
 
+import { formalName } from "../ui/format.js";
 import { h } from "../core/dom.js";
 import { navigate } from "../core/router.js";
 import { journeyNav } from "../journey/links.js";
@@ -16,17 +17,19 @@ import { call } from "./client.js";
 import { loadProposal } from "./load.js";
 import { NOTICE_VERSIONS } from "./messages.en.js";
 import { guardianConsentOpen, leadActionsOffered, negotiationOpen, teamReadsOffered } from "./rules.js";
-import { APP, type Frame, approved, button, clearAlert, frame, run, showAlert, showFailure, t } from "./ui.js";
+import { APP, type Frame, approved, frame, run, showFailure, t } from "./ui.js";
 import { decodeAccepted, decodeNegotiation, decodeRedirect } from "./wire.js";
+import { button } from "../ui/button.js";
+import { section } from "../ui/layout.js";
 
 function acknowledged(): HTMLElement {
   return h("p", { id: "negotiation-acknowledged", class: "fstp-done" }, [t("negotiation.acknowledged")]);
 }
 
 function acknowledge(f: Frame, id: string, slot: HTMLElement): void {
-  const b = button("negotiation-acknowledge", t("negotiation.acknowledge"));
+  const b = button({ kind: "plain", id: "negotiation-acknowledge", label: t("negotiation.acknowledge"), variant: "secondary" });
   b.addEventListener("click", () => {
-    clearAlert(f);
+    f.alerts.clear();
     b.disabled = true;
     run(f, async () => {
       const r = await call(
@@ -56,7 +59,7 @@ export function mountNegotiation(id: string): void {
       return;
     }
     if (!negotiationOpen(p.state) || !teamReadsOffered(p.role)) {
-      showAlert(f, t("negotiation.closed"));
+      f.alerts.show([t("negotiation.closed")]);
       return;
     }
     const n = await call("negotiation.view", { proposal: id }, undefined, decodeNegotiation);
@@ -64,7 +67,7 @@ export function mountNegotiation(id: string): void {
       showFailure(f, n.failure);
       return;
     }
-    f.heading.replaceChildren(t("negotiation.title"), " ", h("span", { class: "state-name fstp-visually-hidden" }, [`(${p.state})`]));
+    f.heading.replaceChildren(t("negotiation.title"), formalName(p.state));
     const slot = h("div", {});
     if (n.value.acknowledged) {
       slot.append(acknowledged());
@@ -74,28 +77,26 @@ export function mountNegotiation(id: string): void {
       slot.append(h("p", {}, [t("negotiation.lead_acknowledges")]));
     }
     f.main.append(
-      h(
-        "section",
-        {
-          id: "negotiation-notice",
-          "data-notice-version": NOTICE_VERSIONS.negotiation,
-          "aria-labelledby": "negotiation-notice-heading",
-        },
-        [
-          h("h2", { id: "negotiation-notice-heading" }, [t("negotiation.notice.heading")]),
-          h("p", {}, [approved("notice.negotiation")]),
-          slot,
+      section({
+        id: "negotiation-notice",
+        data: { "data-notice-version": NOTICE_VERSIONS.negotiation },
+        titleId: "negotiation-notice-heading",
+        title: t("negotiation.notice.heading"),
+        body: [h("p", {}, [approved("notice.negotiation")]), slot],
+      }),
+      section({
+        id: "negotiation-next-steps",
+        titleId: "negotiation-next-heading",
+        title: t("negotiation.next.heading"),
+        body: [
+          h("ol", {}, [
+            h("li", {}, [t("negotiation.next.identity")]),
+            h("li", {}, [t("negotiation.next.guardian")]),
+            h("li", {}, [t("negotiation.next.amount"), " ", h("a", { id: "negotiation-grant-link", href: `/app/grants/${id}` }, [t("negotiation.next.grant_link")])]),
+            h("li", {}, [t("negotiation.next.contract"), " ", h("a", { id: "negotiation-contract-link", href: `/app/grants/${id}/contract` }, [t("negotiation.next.contract_link")])]),
+          ]),
         ],
-      ),
-      h("section", { id: "negotiation-next-steps", "aria-labelledby": "negotiation-next-heading" }, [
-        h("h2", { id: "negotiation-next-heading" }, [t("negotiation.next.heading")]),
-        h("ol", {}, [
-          h("li", {}, [t("negotiation.next.identity")]),
-          h("li", {}, [t("negotiation.next.guardian")]),
-          h("li", {}, [t("negotiation.next.amount"), " ", h("a", { id: "negotiation-grant-link", href: `/app/grants/${id}` }, [t("negotiation.next.grant_link")])]),
-          h("li", {}, [t("negotiation.next.contract"), " ", h("a", { id: "negotiation-contract-link", href: `/app/grants/${id}/contract` }, [t("negotiation.next.contract_link")])]),
-        ]),
-      ]),
+      }),
     );
   });
 }
@@ -158,9 +159,9 @@ export function mountGuardian(id: string): void {
 
 /** The guardian's consent start: it hands over to the vault's write page. */
 function consent(f: Frame, id: string): void {
-  const start = button("guardian-consent-start", t("guardian.start"));
+  const start = button({ kind: "plain", id: "guardian-consent-start", label: t("guardian.start"), variant: "secondary" });
   start.addEventListener("click", () => {
-    clearAlert(f);
+    f.alerts.clear();
     start.disabled = true;
     run(f, async () => {
       const r = await call("guardian.begin_consent", { proposal: id }, {}, decodeRedirect);
@@ -171,7 +172,7 @@ function consent(f: Frame, id: string): void {
       }
       if (!isVaultWrite(r.value, location)) {
         start.disabled = false;
-        showAlert(f, t("guardian.bad_redirect"));
+        f.alerts.show([t("guardian.bad_redirect")]);
         return;
       }
       navigate(r.value);

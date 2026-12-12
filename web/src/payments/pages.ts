@@ -12,29 +12,12 @@
 // - I-86: the page shows no bank detail. The payee details open on the
 //   vault page.
 
+import { moneyWords, dayWords } from "../ui/format.js";
 import { h, type Child } from "../core/dom.js";
 import type { I18n, Label } from "../core/i18n.js";
-import { frame, guarded, idRoute, readOp, selectEl, type JudgingPage } from "../reviewer/kit.js";
-import {
-  GRANT_PATHS,
-  act,
-  actionButton,
-  anyObject,
-  badge,
-  buttonEl,
-  can,
-  facts,
-  formEl,
-  isVaultUrl,
-  labels,
-  link,
-  onSubmit,
-  rolesOrNull,
-  section,
-  textField,
-  type Frame,
-  type PageEnv,
-} from "../grant/kit.js";
+import { frame, guarded, idRoute, readOp, type JudgingPage } from "../reviewer/kit.js";
+import { emptyState } from "../ui/feedback.js";
+import { GRANT_PATHS, act, anyObject, badge, can, isVaultUrl, labels, link, rolesOrNull, type Frame, type PageEnv } from "../grant/kit.js";
 import {
   closeBody,
   decodeOverview,
@@ -52,6 +35,11 @@ import {
   type Overview,
   type RequestRow,
 } from "../grant/models.js";
+import { TEMPLATE_LICENCES } from "../onboarding/licences.js";
+import { formEl, inlineField, onSubmit, selectField, selectOrOther, textField } from "../ui/form.js";
+import { button } from "../ui/button.js";
+import { card } from "../ui/layout.js";
+import { keyFacts } from "../ui/list.js";
 
 /** The state badge of a request: the plain label with the formal state beside it (I-96). */
 export function statusBadge(t: I18n, s: string): HTMLElement {
@@ -65,24 +53,39 @@ function milestonesOf(r: RequestRow): string[] {
 
 /**
  * The human label of a payment request: its ordinal among the requests of
- * the grant, when known, and the milestones it claims. The 64-bit
- * reference stays in the address and in `requestReference`.
+ * the grant, when known (R-NF-04). Milestone numbers are database ids, so
+ * the label never shows them. The 64-bit reference stays in the address
+ * and in the `data-reference` of `requestReference`.
  */
 export function requestLabel(t: I18n, r: RequestRow, ordinal: number | null): Label {
-  const ms = milestonesOf(r);
-  const m = ms.join(", ");
-  if (ordinal !== null) {
-    return ms.length === 0 ? t.label("pay.request.n", { n: String(ordinal) }) : t.label(ms.length === 1 ? "pay.request.n_ms1" : "pay.request.n_msN", { n: String(ordinal), m });
+  if (ordinal !== null && ordinal > 0) {
+    return t.label("pay.request.n", { n: String(ordinal) });
   }
-  if (ms.length === 0) {
-    return t.label(r.kind === "hardship" ? "pay.request.hardship" : "pay.request.plain");
-  }
-  return t.label(ms.length === 1 ? "pay.request.ms1" : "pay.request.msN", { m });
+  return t.label(r.kind === "hardship" ? "pay.request.hardship" : "pay.request.plain");
 }
 
-/** The muted reference line of a request, for a person who needs the number. */
-function requestReference(t: I18n, r: RequestRow): HTMLElement {
-  return h("p", { class: "text-sm", id: "pay-reference" }, [t.label("pay.request.ref", { id: r.request })]);
+/** An empty marker that carries the request reference for support and tests, never shown as text. */
+/** An amount in euros, or the cell's text when it is not one. */
+function euros(a: string): string {
+  return moneyWords(a) ?? a;
+}
+
+/**
+ * The key facts of a request as rows: its status as a word badge, its
+ * kind and its automated checks. The status row keeps `#pay-status`.
+ */
+function requestFacts(t: I18n, r: RequestRow): HTMLElement {
+  return keyFacts({
+    rows: [
+      { id: "pay-status", data: { "data-status": r.status }, label: t.label("pay.detail.status"), value: [statusBadge(t, r.status)] },
+      { label: t.label("pay.list.col_kind"), value: [t.label(`pay.kind.${r.kind}`)] },
+      { label: t.label("pay.detail.checks"), value: [checks(t, r)] },
+    ],
+  });
+}
+
+function requestReference(_t: I18n, r: RequestRow): HTMLElement {
+  return h("span", { id: "pay-reference", "data-reference": r.request, hidden: true });
 }
 
 /** The position (from 1) of `request` among `rows`, ordered by reference. */
@@ -92,7 +95,13 @@ function ordinalOf(rows: readonly RequestRow[], request: string): number {
 }
 
 function total(t: I18n, r: RequestRow): HTMLElement[] {
-  return r.lines.map((l) => h("div", {}, [`${l.milestone}: ${l.requested}`, l.approved === null ? "" : ` (${t.label("pay.detail.line_approved")} ${l.approved})`]));
+  const money = (a: string): string => moneyWords(a) ?? a;
+  return r.lines.map((l, i) =>
+    h("div", { "data-milestone": l.milestone }, [
+      t.label("pay.detail.line", { n: String(i + 1), amount: money(l.requested) }),
+      l.approved === null ? "" : ` (${t.label("pay.detail.line_approved")} ${money(l.approved)})`,
+    ]),
+  );
 }
 
 /**
@@ -119,6 +128,20 @@ export function waitsForChecks(r: RequestRow, line: string): boolean {
   return !r.acceptance_checks && open.length === 1 && open[0]?.line === line;
 }
 
+/**
+ * Whether the lead may request a payment on a grant in `state`. The cell
+ * takes a request on a grant in IN_EXECUTION only, so the pages offer the
+ * form then and never before the contract is in force.
+ */
+export function requestsOpen(state: string): boolean {
+  return state === "IN_EXECUTION";
+}
+
+/** The grant state the overview reply names, or null when the read failed. */
+function overviewOf(r: { readonly ok: true; readonly data: Overview } | { readonly ok: false }): Overview | null {
+  return r.ok ? decodeOverview(r.data) : null;
+}
+
 // ---------------------------------------------------------------------------
 // The status list
 // ---------------------------------------------------------------------------
@@ -126,7 +149,7 @@ export function waitsForChecks(r: RequestRow, line: string): boolean {
 async function mountList(env: PageEnv, params: Readonly<Record<string, string>>): Promise<void> {
   const t = labels(env);
   const proposal = params["proposal"] ?? "";
-  const f = frame(env, t, t.label("pay.list.title", { id: proposal }));
+  const f = frame(env, t, t.label("pay.list.title"));
   await guarded(f, async () => {
     const r = await readOp(env, "payment.status", { proposal }, (v): v is readonly RequestRow[] => decodePayments(v) !== null);
     if (!r.ok) {
@@ -141,7 +164,14 @@ async function mountList(env: PageEnv, params: Readonly<Record<string, string>>)
       h("p", { class: "text-sm" }, [t.label("pay.callout.mode")]),
     ];
     if (can(roles, "applicant", proposal)) {
-      body.push(h("p", {}, [link(GRANT_PATHS.paymentNew(proposal), t.label("pay.list.new"))]));
+      // The overview is a cell read, not a vault one (H-07): it names the
+      // grant state, so the lead is offered a request only when the cell takes one.
+      const o = overviewOf(await readOp(env, "grant.overview", { proposal }, (v): v is Overview => decodeOverview(v) !== null));
+      if (o !== null && requestsOpen(o.state)) {
+        body.push(h("p", {}, [link(GRANT_PATHS.paymentNew(proposal), t.label("pay.list.new"))]));
+      } else if (o !== null) {
+        body.push(h("p", { "data-requests": "not-yet" }, [t.label("pay.list.not_yet")]));
+      }
     }
     for (const x of rows) {
       if (x.status === "CHECKS_FAILED") {
@@ -156,7 +186,7 @@ async function mountList(env: PageEnv, params: Readonly<Record<string, string>>)
       }
     }
     if (rows.length === 0) {
-      body.push(h("p", { id: "pay-none" }, [t.label("pay.list.none")]));
+      body.push(emptyState({ icon: "hand-coins", title: t.label("pay.list.none_title"), text: t.label("pay.list.none"), attrs: { id: "pay-none" } }));
     } else {
       body.push(
         h("table", { id: "pay-table" }, [
@@ -196,11 +226,11 @@ async function mountList(env: PageEnv, params: Readonly<Record<string, string>>)
 
 interface LineInputs {
   readonly root: HTMLElement;
-  readonly milestone: HTMLInputElement | HTMLSelectElement;
+  readonly milestone: HTMLSelectElement;
   readonly amount: HTMLInputElement;
   readonly location: HTMLInputElement;
   readonly release: HTMLInputElement;
-  readonly licence: HTMLInputElement;
+  readonly licence: () => string | null;
   readonly report: HTMLInputElement;
 }
 
@@ -218,34 +248,37 @@ function available(m: MilestoneInfo): string | null {
 }
 
 function optionLabel(t: I18n, m: MilestoneInfo): ReturnType<I18n["label"]> {
-  const args = { id: m.milestone, amount: m.amount, due: m.due ?? "-" };
+  const args = { id: m.milestone, amount: moneyWords(m.amount) ?? m.amount, due: m.due === null ? "-" : (dayWords(m.due) ?? m.due) };
   if (m.closed) {
     return t.label("pay.form.milestone_option_closed", args);
   }
-  return m.available === null ? t.label("pay.form.milestone_option", args) : t.label("pay.form.milestone_option_available", { ...args, available: m.available });
+  return m.available === null ? t.label("pay.form.milestone_option", args) : t.label("pay.form.milestone_option_available", { ...args, available: moneyWords(m.available) ?? m.available });
 }
 
 function lineInputs(t: I18n, n: number, milestones: readonly MilestoneInfo[]): LineInputs {
   const k = String(n);
-  let milestone: HTMLInputElement | HTMLSelectElement;
-  let mroot: HTMLElement;
-  if (milestones.length > 0) {
-    milestone = selectEl(
-      { id: `pay-milestone-${k}`, name: "milestone" },
-      milestones.map((m) => h("option", { value: m.milestone }, [optionLabel(t, m)])),
-    );
-    mroot = h("div", { class: "fstp-field" }, [h("label", { for: `pay-milestone-${k}` }, [t.label("pay.form.milestone_pick", { n: k })]), milestone]);
-  } else {
-    const m = textField(`pay-milestone-${k}`, t.label("pay.form.milestone", { n: k }), { inputmode: "numeric" });
-    milestone = m.control;
-    mroot = m.root;
-  }
-  const amount = textField(`pay-amount-${k}`, t.label("pay.form.amount", { n: k }), { inputmode: "decimal" });
-  const location = textField(`pay-location-${k}`, t.label("pay.form.location", { n: k }), { inputmode: "url" });
-  const release = textField(`pay-release-${k}`, t.label("pay.form.release", { n: k }));
-  const licence = textField(`pay-licence-${k}`, t.label("pay.form.licence", { n: k }));
-  const report = textField(`pay-report-${k}`, t.label("pay.form.report", { n: k }));
-  const fill = buttonEl(`pay-fill-${k}`, "button", t.label("pay.form.fill", { n: k }));
+  // The milestones are the cell's: the form is offered only when it names some.
+  const m = selectField({
+    id: `pay-milestone-${k}`,
+    name: "milestone",
+    label: t.label("pay.form.milestone_pick", { n: k }),
+    options: milestones.map((x) => h("option", { value: x.milestone }, [optionLabel(t, x)])),
+  });
+  const milestone = m.control;
+  const mroot = m.root;
+  const amount = textField({ id: `pay-amount-${k}`, label: t.label("pay.form.amount", { n: k }), autocomplete: "off", extra: { inputmode: "decimal" } });
+  const location = textField({ id: `pay-location-${k}`, label: t.label("pay.form.location", { n: k }), autocomplete: "off", extra: { inputmode: "url" } });
+  const release = textField({ id: `pay-release-${k}`, label: t.label("pay.form.release", { n: k }), autocomplete: "off" });
+  const licence = selectOrOther({
+    id: `pay-licence-${k}`,
+    label: t.label("pay.form.licence", { n: k }),
+    choose: t.label("pay.form.licence_choose"),
+    options: TEMPLATE_LICENCES.map((l) => ({ value: l, label: t.label(`pay.licence.${l}`) })),
+    other: t.label("pay.form.licence_other"),
+    otherLabel: t.label("pay.form.licence_other_value", { n: k }),
+  });
+  const report = textField({ id: `pay-report-${k}`, label: t.label("pay.form.report", { n: k }), autocomplete: "off" });
+  const fill = button({ kind: "plain", id: `pay-fill-${k}`, label: t.label("pay.form.fill", { n: k }), variant: "secondary" });
   fill.addEventListener("click", () => {
     const m = milestones.find((x) => x.milestone === milestone.value);
     const a = m === undefined ? null : available(m);
@@ -254,12 +287,12 @@ function lineInputs(t: I18n, n: number, milestones: readonly MilestoneInfo[]): L
     }
   });
   return {
-    root: h("fieldset", { class: "card" }, [mroot, amount.root, ...(milestones.length > 0 ? [fill] : []), location.root, release.root, licence.root, report.root]),
+    root: h("fieldset", { class: "card" }, [mroot, amount.root, fill, location.root, release.root, licence.root, report.root]),
     milestone,
     amount: amount.control,
     location: location.control,
     release: release.control,
-    licence: licence.control,
+    licence: licence.read,
     report: report.control,
   };
 }
@@ -268,10 +301,24 @@ async function mountForm(env: PageEnv, params: Readonly<Record<string, string>>)
   const t = labels(env);
   const proposal = params["proposal"] ?? "";
   const resubmit = params["request"];
-  const f = frame(env, t, resubmit === undefined ? t.label("pay.form.title", { id: proposal }) : t.label("pay.resubmit.title"));
+  const f = frame(env, t, resubmit === undefined ? t.label("pay.form.title") : t.label("pay.resubmit.title"));
   await guarded(f, async () => {
-    const o = await readOp(env, "grant.overview", { proposal }, (v): v is Overview => decodeOverview(v) !== null);
-    const milestones = o.ok ? (decodeOverview(o.data)?.milestones ?? []) : [];
+    const r = await readOp(env, "grant.overview", { proposal }, (v): v is Overview => decodeOverview(v) !== null);
+    if (!r.ok) {
+      f.problem(r.problem);
+      f.show([h("p", {}, [link(GRANT_PATHS.payments(proposal), t.label("pay.list.back"))])]);
+      return;
+    }
+    const o = decodeOverview(r.data);
+    const milestones = o?.milestones ?? [];
+    // A request is offered only while the cell takes one, on a milestone it names.
+    if (o === null || !requestsOpen(o.state) || milestones.length === 0) {
+      f.show([
+        h("p", {}, [link(GRANT_PATHS.payments(proposal), t.label("pay.list.back"))]),
+        h("p", { "data-requests": "not-yet" }, [t.label(o !== null && requestsOpen(o.state) ? "pay.form.no_milestones" : "pay.list.not_yet")]),
+      ]);
+      return;
+    }
     const rows: LineInputs[] = [];
     const slot = h("div", { id: "pay-lines" });
     const addRow = (): void => {
@@ -280,22 +327,22 @@ async function mountForm(env: PageEnv, params: Readonly<Record<string, string>>)
       slot.append(r.root);
     };
     addRow();
-    const more = buttonEl("pay-add", "button", t.label("pay.form.add"));
+    const more = button({ kind: "plain", id: "pay-add", label: t.label("pay.form.add"), variant: "secondary" });
     more.addEventListener("click", () => {
       if (rows.length < 8) {
         addRow();
       }
     });
-    const submit = buttonEl("pay-submit", "submit", t.label("pay.form.submit"));
+    const submit = button({ kind: "submit", id: "pay-submit", label: t.label("pay.form.submit"), variant: "primary" });
     const form = formEl("pay-form", [slot, more, h("p", { class: "text-sm" }, [t.label("pay.form.total_note")]), submit]);
-    onSubmit(f, form, submit, async () => {
+    onSubmit(form, submit, async () => {
       f.clearAlert();
       const lines: LineBody[] = [];
       for (const [i, r] of rows.entries()) {
         const b = lineBody(r.milestone.value.trim(), r.amount.value.trim(), {
           location: r.location.value,
           release: r.release.value,
-          licence: r.licence.value,
+          licence: r.licence() ?? "",
           report: r.report.value,
         });
         if (!b.ok) {
@@ -314,7 +361,7 @@ async function mountForm(env: PageEnv, params: Readonly<Record<string, string>>)
       }
       f.status(t.label("pay.form.done"));
       env.navigate(GRANT_PATHS.payments(proposal));
-    });
+    }, f.failed);
     f.show([h("p", {}, [link(GRANT_PATHS.payments(proposal), t.label("pay.list.back"))]), h("p", {}, [t.label("pay.form.intro")]), form]);
   });
 }
@@ -332,7 +379,7 @@ function simple(
   r: RequestRow,
   reload: () => Promise<void>,
 ): HTMLElement {
-  const b = actionButton(`pay-${key}-submit`, t.label(`pay.${key}.submit`), f, async () => {
+  const b = button({ kind: "action", id: `pay-${key}-submit`, label: t.label(`pay.${key}.submit`), variant: "secondary", onPress: async () => {
     f.clearAlert();
     const a = await act(env, op, { request: r.request }, {}, anyObject);
     if (!a.ok) {
@@ -341,23 +388,23 @@ function simple(
     }
     await reload();
     f.status(t.label(`pay.${key}.done`));
-  });
+  }, onFailure: f.failed });
   b.className = "fstp-primary";
-  return section(`pay-${key}`, t.label(`pay.${key}.heading`), [h("p", {}, [t.label(`pay.${key}.intro`)]), b]);
+  return card({ id: `pay-${key}`, titleId: `pay-${key}-heading`, title: t.label(`pay.${key}.heading`), body: [h("p", {}, [t.label(`pay.${key}.intro`)]), b] });
 }
 
 function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: () => Promise<void>): HTMLElement {
   const forms = r.lines.map((l, i) => {
-    const n = { line: String(i + 1), m: l.milestone };
-    const approved = textField(`pay-review-amount-${l.line}`, t.label("pay.review.approved", n), { inputmode: "decimal", value: l.requested });
-    const reason = textField(`pay-review-reason-${l.line}`, t.label("pay.review.reason", n));
-    const submit = buttonEl(`pay-review-submit-${l.line}`, "submit", t.label("pay.review.submit", n));
+    const n = { line: String(i + 1) };
+    const approved = textField({ id: `pay-review-amount-${l.line}`, label: t.label("pay.review.approved", n), autocomplete: "off", extra: { inputmode: "decimal", value: l.requested } });
+    const reason = textField({ id: `pay-review-reason-${l.line}`, label: t.label("pay.review.reason", n), autocomplete: "off" });
+    const submit = button({ kind: "submit", id: `pay-review-submit-${l.line}`, label: t.label("pay.review.submit", n), variant: "primary" });
     const held = waitsForChecks(r, l.line);
     if (held) {
       submit.disabled = true;
     }
     const form = formEl(`pay-review-form-${l.line}`, [approved.root, reason.root, submit]);
-    onSubmit(f, form, submit, async () => {
+    onSubmit(form, submit, async () => {
       f.clearAlert();
       if (held) {
         f.alert(t.label("pay.review.wait"));
@@ -375,13 +422,13 @@ function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: (
       }
       await reload();
       f.status(t.label("pay.review.done"));
-    });
+    }, f.failed);
     return form;
   });
-  const why = textField("pay-changes-reason", t.label("pay.changes.reason"));
-  const ask = buttonEl("pay-changes-submit", "submit", t.label("pay.changes.submit"));
-  const changes = formEl("pay-changes-form", [why.root, ask]);
-  onSubmit(f, changes, ask, async () => {
+  const why = textField({ id: "pay-changes-reason", label: t.label("pay.changes.reason"), autocomplete: "off" });
+  const ask = button({ kind: "submit", id: "pay-changes-submit", label: t.label("pay.changes.submit"), variant: "secondary" });
+  const changes = formEl("pay-changes-form", [inlineField(why, ask)]);
+  onSubmit(changes, ask, async () => {
     f.clearAlert();
     const b = closeBody(why.control.value);
     if (b === null) {
@@ -395,19 +442,19 @@ function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: (
     }
     await reload();
     f.status(t.label("pay.changes.done"));
-  });
+  }, f.failed);
   // I-32: while the acceptance run is not recorded, say so in plain words, and offer to look again.
   const running: Child[] = r.acceptance_checks
     ? []
     : [
         h("p", { id: "pay-review-checks-running", class: "fstp-alert", "data-callout": "checks-running" }, [t.label("pay.review.checks_running")]),
-        actionButton("pay-review-recheck", t.label("pay.review.recheck"), f, reload),
+        button({ kind: "action", id: "pay-review-recheck", label: t.label("pay.review.recheck"), variant: "secondary", onPress: reload, onFailure: f.failed }),
       ];
-  return section("pay-review", t.label("pay.review.heading"), [h("p", {}, [t.label("pay.review.intro")]), ...running, ...forms,h("h3", {}, [t.label("pay.changes.heading")]), changes]);
+  return card({ id: "pay-review", titleId: "pay-review-heading", title: t.label("pay.review.heading"), body: [h("p", {}, [t.label("pay.review.intro")]), ...running, ...forms, changes] });
 }
 
 function payeeSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow): HTMLElement {
-  const b = actionButton("pay-payee-submit", t.label("pay.payee.submit"), f, async () => {
+  const b = button({ kind: "action", id: "pay-payee-submit", label: t.label("pay.payee.submit"), variant: "secondary", onPress: async () => {
     f.clearAlert();
     const a = await act(env, "vault.bank.view_for_release", { request: r.request }, {}, decodeRedirect);
     if (!a.ok) {
@@ -419,15 +466,15 @@ function payeeSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow): HTMLEleme
       return;
     }
     location.assign(a.data);
-  });
-  return section("pay-payee", t.label("pay.payee.heading"), [h("p", {}, [t.label("pay.payee.intro")]), b]);
+  }, onFailure: f.failed });
+  return card({ id: "pay-payee", titleId: "pay-payee-heading", title: t.label("pay.payee.heading"), body: [h("p", {}, [t.label("pay.payee.intro")]), b] });
 }
 
 function closeSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: () => Promise<void>): HTMLElement {
-  const reason = textField("pay-close-reason", t.label("pay.close.reason"));
-  const submit = buttonEl("pay-close-submit", "submit", t.label("pay.close.submit"));
-  const form = formEl("pay-close-form", [reason.root, submit]);
-  onSubmit(f, form, submit, async () => {
+  const reason = textField({ id: "pay-close-reason", label: t.label("pay.close.reason"), autocomplete: "off" });
+  const submit = button({ kind: "submit", id: "pay-close-submit", label: t.label("pay.close.submit"), variant: "primary" });
+  const form = formEl("pay-close-form", [inlineField(reason, submit)]);
+  onSubmit(form, submit, async () => {
     f.clearAlert();
     const b = closeBody(reason.control.value);
     if (b === null) {
@@ -441,8 +488,8 @@ function closeSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: ()
     }
     await reload();
     f.status(t.label("pay.close.done"));
-  });
-  return section("pay-close", t.label("pay.close.heading"), [form]);
+  }, f.failed);
+  return card({ id: "pay-close", titleId: "pay-close-heading", title: t.label("pay.close.heading"), body: [form] });
 }
 
 async function mountRequest(env: PageEnv, params: Readonly<Record<string, string>>): Promise<void> {
@@ -471,18 +518,13 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
     const roles = await rolesOrNull();
     f.retitle(requestLabel(t, r, ordinalOf(decodePayments(res.data) ?? [], id)));
     const body: Child[] = [
-      h("p", {}, [link(GRANT_PATHS.payments(proposal), t.label("pay.detail.back"))]),
       requestReference(t, r),
-      h("p", { id: "pay-status", "data-status": r.status }, [t.label("pay.detail.status"), ": ", statusBadge(t, r.status)]),
-      facts([
-        [t.label("pay.list.col_kind"), t.label(`pay.kind.${r.kind}`)],
-        [t.label("pay.detail.checks"), checks(t, r)],
-      ]),
-      h("table", { id: "pay-lines-table" }, [
+      requestFacts(t, r),
+      h("table", { id: "pay-lines-table", class: "ui-table status-table" }, [
         h("caption", {}, [t.label("pay.detail.lines")]),
         h("thead", {}, [
           h("tr", {}, [
-            h("th", { scope: "col" }, [t.label("pay.detail.line_milestone")]),
+            h("th", { scope: "col" }, [t.label("pay.detail.line_col")]),
             h("th", { scope: "col" }, [t.label("pay.detail.line_requested")]),
             h("th", { scope: "col" }, [t.label("pay.detail.line_approved")]),
           ]),
@@ -490,11 +532,11 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
         h(
           "tbody",
           {},
-          r.lines.map((l) =>
-            h("tr", { "data-line": l.line }, [
-              h("th", { scope: "row" }, [l.milestone]),
-              h("td", {}, [l.requested]),
-              h("td", {}, [l.approved ?? t.label("pay.detail.line_none")]),
+          r.lines.map((l, i) =>
+            h("tr", { "data-line": l.line, "data-milestone": l.milestone }, [
+              h("th", { scope: "row" }, [t.label("pay.detail.line_name", { n: String(i + 1) })]),
+              h("td", {}, [euros(l.requested)]),
+              h("td", {}, [l.approved === null ? t.label("pay.detail.line_none") : euros(l.approved)]),
             ]),
           ),
         ),
@@ -503,11 +545,11 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
     ];
     if (r.status === "CHECKS_FAILED") {
       body.push(
-        section("pay-checks-failed", t.label("pay.detail.checks_failed_title"), [
+        card({ id: "pay-checks-failed", titleId: "pay-checks-failed-heading", title: t.label("pay.detail.checks_failed_title"), body: [
           h("p", {}, [t.label("pay.callout.checks_failed")]),
           h("p", { class: "text-sm" }, [t.label("pay.detail.checks_failed_intro")]),
           h("p", { id: "pay-checks-failed-who" }, [t.label("pay.detail.checks_failed_who")]),
-        ]),
+        ] }),
       );
     }
     const lead = can(roles, "applicant", proposal);
@@ -535,6 +577,8 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
     if (["PAID", "REJECTED", "WITHDRAWN"].includes(r.status) && can(roles, "programme_manager")) {
       body.push(closeSection(env, t, f, r, render));
     }
+    // A quiet link back to the list, after the work of the page.
+    body.push(h("p", {}, [link(GRANT_PATHS.payments(proposal), t.label("pay.detail.back"))]));
     f.show(body);
   };
   await guarded(f, render);
@@ -562,10 +606,11 @@ async function reviewerFallback(
     return false;
   }
   // R-PR-08, SoD-12 (2026-11-13): the assigned reviewer also reads the grant overview.
+  // Quiet links at the end of the page: the grant overview, then back to Operations.
   const back = h("p", {}, [
-    link(GRANT_PATHS.operations, t.label("pay.reviewer.back")),
+    h("a", { id: "pay-reviewer-grant", href: GRANT_PATHS.grant(proposal) }, [t.label("pay.reviewer.grant")]),
     " · ",
-    h("a", { id: "pay-reviewer-grant", href: GRANT_PATHS.grant(proposal) }, [t.label("pay.reviewer.grant", { id: proposal })]),
+    link(GRANT_PATHS.operations, t.label("pay.reviewer.back")),
   ]);
   const v = await readOp(env, "payment.line_review_view", { proposal, request: id }, (x): x is LineReviewView => decodeLineReview(x) !== null);
   const view = v.ok ? decodeLineReview(v.data) : null;
@@ -590,19 +635,14 @@ async function reviewerFallback(
   const ev = (line: string): LineEvidence | undefined => view.evidence.find((e) => e.line === line);
   const cell = (s: string | null | undefined): string => (s === null || s === undefined || s === "" ? "-" : s);
   f.show([
-    back,
-    requestReference(t, r),
-    h("p", { id: "pay-status", "data-status": r.status }, [t.label("pay.detail.status"), ": ", statusBadge(t, r.status)]),
     h("p", {}, [t.label("pay.reviewer.intro")]),
-    facts([
-      [t.label("pay.list.col_kind"), t.label(`pay.kind.${r.kind}`)],
-      [t.label("pay.detail.checks"), checks(t, r)],
-    ]),
-    h("table", { id: "pay-lines-table" }, [
+    requestReference(t, r),
+    requestFacts(t, r),
+    h("table", { id: "pay-lines-table", class: "ui-table status-table" }, [
       h("caption", {}, [t.label("pay.detail.lines")]),
       h("thead", {}, [
         h("tr", {}, [
-          h("th", { scope: "col" }, [t.label("pay.detail.line_milestone")]),
+          h("th", { scope: "col" }, [t.label("pay.detail.line_col")]),
           h("th", { scope: "col" }, [t.label("pay.detail.line_requested")]),
           h("th", { scope: "col" }, [t.label("pay.detail.line_approved")]),
           h("th", { scope: "col" }, [t.label("pay.reviewer.location")]),
@@ -614,12 +654,12 @@ async function reviewerFallback(
       h(
         "tbody",
         {},
-        r.lines.map((l) => {
+        r.lines.map((l, i) => {
           const e = ev(l.line);
-          return h("tr", { "data-line": l.line }, [
-            h("th", { scope: "row" }, [l.milestone]),
-            h("td", {}, [l.requested]),
-            h("td", {}, [l.approved ?? t.label("pay.detail.line_none")]),
+          return h("tr", { "data-line": l.line, "data-milestone": l.milestone }, [
+            h("th", { scope: "row" }, [t.label("pay.detail.line_name", { n: String(i + 1) })]),
+            h("td", {}, [euros(l.requested)]),
+            h("td", {}, [l.approved === null ? t.label("pay.detail.line_none") : euros(l.approved)]),
             h("td", {}, [cell(e?.location)]),
             h("td", {}, [cell(e?.release)]),
             h("td", {}, [cell(e?.licence)]),
@@ -630,6 +670,7 @@ async function reviewerFallback(
     ]),
     h("p", { class: "text-sm" }, [t.label("pay.sod")]),
     reviewSection(env, t, f, r, reload),
+    back,
   ]);
   return true;
 }

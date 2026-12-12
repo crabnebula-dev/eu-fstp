@@ -61,7 +61,7 @@ Added 2026-11-01. A Tenant admin can view the platform as another role sees it, 
 
 ## Top row
 
-The top row below describes the public layout. On signed-in pages the role links and the role chip move to the sidebar. Account moves to the sidebar on desktop.
+The top row below describes the public layout. On signed-in pages the role links and the role chip move to the sidebar. The Account menu in the header opens Your account, Security and Sign out at every width. Get help sits beside it.
 
 Order, left to right: tenant mark | role links | spacer | role chip | Notifications | Help | Account avatar.
 
@@ -150,8 +150,9 @@ Each role reaches its primary task in at most three clicks from sign-in. Sign-in
 - `aria-current="page"` marks the active item. It is also shown by weight and an underline bar, never colour alone.
 - The skip link is the first focusable element and moves focus to `<main id="main-content">`.
 - No keyboard trap. There are no menus that capture focus. Tab order follows reading order.
+- When payment reviews arrive, the sidebar adds Operations in place so keyboard focus stays on the current link.
 - The notification count has hidden text "unread" so screen readers announce "2 unread".
-- Mobile: the top row wraps to two lines and the sidebar list sits below it. Primary action buttons span the card width below 52rem. Touch targets are at least 44px.
+- Mobile: the top row wraps to two lines and the sidebar list sits below it. Primary action buttons span the card width below 52rem. Field help, account links and the demo switch each have a touch target of at least 44px in both dimensions.
 - Headings: one `h1` "Your work", then `h2` per card.
 
 ## Spec IDs

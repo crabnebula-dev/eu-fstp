@@ -11,6 +11,9 @@
 // no lane owns an application-wide frame yet. It lives here, beside the
 // creator, until the lead gives it a home in `web/src/core`.
 
+import { statusRegion as kitStatusRegion } from "../ui/feedback.js";
+import { ruleHelp } from "../ui/help.js";
+import { page } from "../ui/layout.js";
 import { h } from "../core/dom.js";
 import { navigate } from "../core/router.js";
 import type { ApprovedText, Label } from "../core/i18n.js";
@@ -93,12 +96,15 @@ export interface Frame {
  * replaced, so a second call starts the page again.
  */
 export function frame(opts: { readonly title: Label; readonly alertId: string; readonly nav?: HTMLElement }): Frame {
-  document.documentElement.lang = t.locale;
-  document.title = opts.title;
-  const alert = h("p", { id: opts.alertId, role: "alert", class: "fstp-alert" });
+  const { main, alert: region } = page({ title: opts.title, documentTitle: opts.title, lang: t.locale });
+  // The page names its alert region. `warn` and `hush` fill and empty it
+  // in place, and the sheet hides it while it is empty, so it is never
+  // hidden by attribute.
+  const alert = region.root;
+  alert.id = opts.alertId;
+  alert.hidden = false;
   // The page's own navigation, such as the creator steps, opens `main`.
-  const own: HTMLElement[] = opts.nav === undefined ? [] : [opts.nav];
-  const main = h("main", { id: "main" }, [...own, h("h1", {}, [opts.title]), alert]);
+  if (opts.nav !== undefined) main.prepend(opts.nav);
   // The page shell: skip link, top bar, and the sidebar with the site
   // navigation (`docs/design/01-navigation-home.md`, 2026-11-01).
   const parts: HTMLElement[] = [...appShell(main), footer(defaultMandatoryElements())];
@@ -134,12 +140,13 @@ export function warn(alert: HTMLElement, message: string, rule: string | null = 
     alert.removeAttribute("data-rule");
   } else {
     alert.setAttribute("data-rule", rule);
+    alert.append(...ruleHelp(rule));
   }
 }
 
 /** A `role="status"` region, empty until a message is set. */
 export function statusRegion(id: string): HTMLElement {
-  return h("p", { id, role: "status", class: "fstp-status" });
+  return kitStatusRegion({ id });
 }
 
 /** The buttons whose action is pending. */

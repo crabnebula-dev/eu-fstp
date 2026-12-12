@@ -68,6 +68,13 @@ impl AuthAssets {
                 ("text/css; charset=utf-8", read(&styles.join(&name))?),
             );
         }
+        files.insert(
+            String::from("auth/ui.css"),
+            (
+                "text/css; charset=utf-8",
+                read(&web.join("src/site/ui.css"))?,
+            ),
+        );
         // The auth pages, and the demo modules of lane m4/site
         // (`web/src/demo`), which only this cell serves, and only with
         // `--demo-signin`: the demo sign-in page and the notice of a demo
@@ -110,12 +117,12 @@ impl AuthAssets {
         })
     }
 
-    /// The shell of an M3 page, with the M3 CSP. 404 when none is loaded.
-    pub(crate) fn page(&self) -> Response {
+    /// The auth page using the same session and rendering as the production cell.
+    pub(crate) async fn auth_page(&self, web: &fstp_web::WebRouter, req: &Request) -> Response {
         let Some(shell) = &self.shell else {
             return Response::new(StatusCode::NOT_FOUND);
         };
-        self.page_with(shell)
+        self.page_with(&web.auth_shell(req, shell).await)
     }
 
     /// One loaded file by its path below `/assets/`, such as

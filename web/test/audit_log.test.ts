@@ -193,33 +193,45 @@ test("r_au_01_audit_helpers", () => {
 /**
  * R-AU-01, ADR-022, ADR-023, ADR-007: the auditor's page lists every
  * entry newest first with its event type in words, the actor's role and
- * the object, the override and the unmask included. A text shows by id
- * only, and the unmask records and the vault answers follow.
+ * the object, the override and the unmask included. People show by role
+ * and objects by kind, in words; account, object and text numbers stay
+ * in the row data (R-NF-04). The unmask records and the vault answers
+ * follow.
  */
 test("r_au_01_auditor_page_lists_entries_overrides_and_unmasks", async () => {
   prepare();
   await mount(ALL);
   const shown = text();
   for (const s of [
-    "Audit log of programme 1",
+    // No `me.roles` read answers here, so the page names no programme.
+    "Audit log of this programme",
     "4 entries, newest first",
     "Party unmasked",
-    "Activation override by a building admin (I-67)",
+    "Activation override by a building admin",
     "Role granted",
-    "FSTP coordinator, account 201",
-    "Tenant admin, account 1",
+    "FSTP coordinator",
+    "Tenant admin",
     "System",
-    "ProbeRecorded",
-    "binding 193",
-    "text 77",
-    "text 66",
+    "Probe recorded",
+    "Role",
+    "text, by reference",
     "9f2c41e0…",
     "Unmasks",
     "Vault answers",
-    "SameIdentityAsAny",
+    "Same identity as any",
   ]) {
     assert(shown.includes(s), `${s} is not shown: ${shown.slice(0, 900)}`);
   }
+  for (const s of ["account 201", "binding 193", "text 77", "ProbeRecorded"]) {
+    assert(!shown.includes(s), `${s} is not in the text`);
+  }
+  // Times show in words in the viewer's zone, never as a raw "2026-11-01 08:12" minute.
+  // The zone name itself may be "UTC" when the viewer is in UTC, as on CI.
+  assert(!/\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(shown), `a raw timestamp is shown: ${shown.slice(0, 900)}`);
+  const all = byId("audit-table").getElementsByTagName("tr");
+  assert(all.some((r) => r.getAttribute("data-actor") === "201"), "the account stays in the row data");
+  assert(all.some((r) => r.getAttribute("data-object") === "193"), "the object number stays in the row data");
+  assert(all.some((r) => (r.getAttribute("data-texts") ?? "").split(" ").includes("77")), "the text ids stay in the row data");
   const rows = byId("audit-table").getElementsByTagName("tr").filter((r) => r.getAttribute("data-seq") !== null);
   eq(
     rows.map((r) => r.getAttribute("data-seq")),
@@ -252,7 +264,7 @@ test("r_au_01_sa08_tenant_admin_reads_the_entries_and_the_unmasks", async () => 
   const shown = text();
   assert(shown.includes("4 entries, newest first"), "the entries table");
   assert(shown.includes("SYNTHETIC PURPOSE"), "the unmask purpose, as ADR-023 shows it to admins");
-  assert(shown.includes("SameIdentityAsAny"), "the vault answers");
+  assert(shown.includes("Same identity as any"), "the vault answers");
   eq(fakeDocument.getElementById("audit-not-auditor"), null, "no refusal note");
 });
 
@@ -262,7 +274,7 @@ test("r_au_01_sa08_coordinator_reads_the_entries", async () => {
   await mount({ "GET /programmes/1/audit": LOG, "GET /programmes/1/audit/vault-outcomes": OUTCOMES });
   const shown = text();
   assert(shown.includes("4 entries, newest first"), "the entries table");
-  assert(shown.includes("SameIdentityAsAny"), "the vault answers");
+  assert(shown.includes("Same identity as any"), "the vault answers");
   assert(!shown.includes("SYNTHETIC PURPOSE"), "no unmask records");
   eq(fakeDocument.getElementById("audit-not-auditor"), null, "no refusal note");
 });
@@ -285,12 +297,16 @@ test("r_au_01_auditor_home_links_to_the_audit_log", () => {
     calls: [],
     rounds: [],
     drafts: [],
+    programmes: [{ programme: "1", name: "Synthetic Calls" }],
     signatories: [],
   });
   assert(r !== null, "me.roles");
   const w = workOf(r, null, (c) => `Call ${c}`, (p) => `Proposal ${p}`);
   const item = w.items.find((i) => i.kind === "audit");
   eq(item?.href, "/app/programmes/1/audit", "the audit log link");
+  // R-NF-04: the link sits under the programme's name and names its page alone.
+  eq(item?.text.id, "home.row.audit", "the row names the page");
+  eq(item?.programme, { id: "1", name: { id: "home.programme.name", args: { name: "Synthetic Calls" } } }, "under the saved name");
 });
 
 function rolesOf(tenantAdmin: boolean, roles: readonly unknown[]): NonNullable<ReturnType<typeof readMyRoles>> {
@@ -371,4 +387,14 @@ test("r_au_01_adr023_unmasks_read_only_by_their_readers", () => {
   eq(readsUnmasks(rolesOf(false, [{ role: "auditor", programme: "2", calls: [] }]), "1"), false, "another programme's auditor");
   eq(readsUnmasks(rolesOf(false, [{ role: "fstp_coordinator", programme: "1", calls: ["1"] }]), "1"), false, "the coordinator");
   eq(readsUnmasks(null, "1"), true, "unknown roles");
+});
+
+/** R-NF-04: `me.roles` names the caller's programmes; a blank name counts as none, and a malformed entry refuses the reply. */
+test("r_nf_04_me_roles_reads_programme_names", () => {
+  const base = { tenant_admin: false, roles: [], calls: [], rounds: [], drafts: [], signatories: [] };
+  const named = readMyRoles({ ...base, programmes: [{ programme: "1", name: " Synthetic Calls " }, { programme: "2", name: "  " }] });
+  eq(named === null ? null : [...named.names], [["1", "Synthetic Calls"]], "trimmed, and a blank name left out");
+  eq(readMyRoles(base)?.names.size, 0, "a reply without names reads as none");
+  eq(readMyRoles({ ...base, programmes: [{ programme: 1, name: "Synthetic Calls" }] }), null, "a number id is refused");
+  eq(readMyRoles({ ...base, programmes: [{ programme: "1", name: "Synthetic Calls", extra: true }] }), null, "an unknown member is refused");
 });

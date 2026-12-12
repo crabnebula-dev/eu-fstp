@@ -222,14 +222,19 @@ test.describe('SuperSAFE in the creator', () => {
     const key = 'identity.name';
     await m1.page.goto(`${origin}${APP.creatorStep(p, 'identity')}`);
     const field = m1.page.locator(`[data-field="${key}"]`);
-    await expect(field.locator('[data-action="accept-narrative"]')).toHaveCount(1);
+    // The field marks its template text, and its screen offers one
+    // "Use template text for all fields".
+    const screen = m1.page.locator('[data-part]').filter({ has: field });
+    await expect(field.locator('[data-note="template"]')).toHaveCount(1);
+    await expect(screen.locator('[data-action="accept-narrative"]')).toHaveCount(1);
     const control = field.locator('[data-path=""]');
     await expect(control).toBeEditable();
     await expect(control).toHaveValue(String(fixtureValue(f, key)));
     expect(draftValue(await readDraft(m1.page, origin, p), key), 'not applied before acceptance').toBeNull();
 
-    await field.locator('[data-action="accept-narrative"]').click();
-    await expect(field.locator('[data-action="accept-narrative"]')).toHaveCount(0);
+    await screen.locator('[data-action="accept-narrative"]').click();
+    await expect(field.locator('[data-note="template"]')).toHaveCount(0);
+    await expect(screen.locator('[data-action="accept-narrative"]')).toHaveCount(0);
     await expect
       .poll(async () => draftValue(await readDraft(m1.page, origin, p), key))
       .toBe(fixtureValue(f, key));
@@ -306,6 +311,12 @@ test.describe('SuperSAFE in the creator', () => {
 
     await m1.page.goto(`${origin}${APP.creatorStep(p, 'funder')}`);
     const ceiling = '[data-field="funder.p58_recipient_ceiling"] [data-path=""]';
+    // The ceiling sits on a later screen of step 1, opened by keyboard too.
+    const n = await m1.page.locator('[data-part]:has([data-field="funder.p58_recipient_ceiling"])').getAttribute('data-part');
+    await tabTo(m1.page, 'details.step-parts-all > summary');
+    await m1.page.keyboard.press('Enter');
+    await tabTo(m1.page, `[data-show-part="${n ?? ''}"]`);
+    await m1.page.keyboard.press('Enter');
     await tabTo(m1.page, ceiling);
     await m1.page.keyboard.type(String(fixtureValue(f, 'funder.p58_recipient_ceiling')));
     await tabTo(m1.page, CREATOR_UI.stepSave);

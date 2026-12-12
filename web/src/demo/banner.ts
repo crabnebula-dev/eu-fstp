@@ -60,7 +60,8 @@ function noticeText(): string {
 /** Writes the notice text into every notice of the page. */
 function relabel(): void {
   for (const b of Array.from(document.querySelectorAll('.demo-notice'))) {
-    b.textContent = noticeText();
+    b.setAttribute('aria-label', noticeText());
+    b.setAttribute('title', noticeText());
   }
 }
 
@@ -178,13 +179,14 @@ export function showNotice(): void {
         'button',
         {
           type: 'button',
-          class: 'badge badge--warning demo-notice',
+          class: 'badge demo-notice',
+          'aria-label': noticeText(),
           'aria-haspopup': 'dialog',
           'aria-controls': DIALOG,
           'aria-expanded': 'false',
           'data-demo-switch': true,
         },
-        [noticeText()],
+        [i18n.label('notice.switch')],
       );
       button.addEventListener('click', () => open(button));
       bar.append(button);

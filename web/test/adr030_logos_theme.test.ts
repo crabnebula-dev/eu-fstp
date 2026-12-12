@@ -47,6 +47,8 @@ test("i68_logo_body_is_base64_of_the_file", () => {
 test("adr030_logo_contrast_advises_on_each_header", () => {
   const white = new Uint8ClampedArray([255, 255, 255, 255, 255, 255, 255, 255]);
   const navy = new Uint8ClampedArray([0x1e, 0x29, 0x3b, 255]);
+  const grey = new Uint8ClampedArray([145, 145, 145, 255]);
+  eq(Math.round(logoContrast(grey, HEADER.light) * 100), 302, "light header contrast at the advisory boundary");
   assert(lowContrast(logoContrast(white, HEADER.light)), "white on the light header is hard to see");
   assert(!lowContrast(logoContrast(white, HEADER.dark)), "white on the dark header is clear");
   assert(lowContrast(logoContrast(navy, HEADER.dark)), "navy on the dark header is hard to see");
@@ -110,14 +112,15 @@ async function toggleSetup(attribute: string | null, deviceDark: boolean) {
     }
     return null;
   };
-  let button: Element | null = null;
-  for (const p of parts) {
-    button ??= find(p as Element);
-  }
+  const header = parts.find((part) => part.tagName.toLowerCase() === "header");
+  assert(header !== undefined, "the header is present");
+  const button = find(header);
+  assert(button !== null, "the header contains the theme switch");
+  eq(button.children[0]?.getAttribute("class"), "theme-toggle-icon", "split-disc glyph");
   return { button, saved, fakeDocument };
 }
 
-test("adr030_sidebar_holds_one_theme_toggle_button_without_a_heading", async () => {
+test("adr030_header_holds_one_theme_toggle_button_without_a_heading", async () => {
   const { button } = await toggleSetup("light", false);
   assert(button !== null, "the toggle is in the shell");
   eq(button?.tagName.toLowerCase(), "button", "one button");
@@ -125,13 +128,13 @@ test("adr030_sidebar_holds_one_theme_toggle_button_without_a_heading", async () 
   eq(button?.getAttribute("type"), "button", "not a submit");
 });
 
-test("adr030_toggle_shows_a_moon_on_light_and_a_sun_on_dark_with_its_action_as_name", async () => {
+test("adr030_toggle_names_the_opposite_theme_with_its_action_as_name", async () => {
   const light = (await toggleSetup("light", true)).button;
-  eq(light?.getAttribute("data-icon"), "moon", "light shows the moon, whatever the device");
+  eq(light?.getAttribute("data-theme-showing"), "light", "light takes precedence over the device");
   eq(light?.getAttribute("aria-label"), "Switch to dark theme", "name of the action");
   eq(light?.getAttribute("title"), "Switch to dark theme", "tooltip");
   const dark = (await toggleSetup("dark", false)).button;
-  eq(dark?.getAttribute("data-icon"), "sun", "dark shows the sun");
+  eq(dark?.getAttribute("data-theme-showing"), "dark", "dark takes precedence over the device");
   eq(dark?.getAttribute("aria-label"), "Switch to light theme", "name of the action");
   eq(dark?.getAttribute("title"), "Switch to light theme", "tooltip");
 });
@@ -141,21 +144,21 @@ test("adr030_toggle_click_applies_and_saves_the_opposite_theme", async () => {
   s.button?.dispatchEvent(new Event("click"));
   eq(s.saved, ["dark"], "saved dark");
   eq(s.fakeDocument.documentElement.getAttribute("data-theme"), "dark", "applied at once");
-  eq(s.button?.getAttribute("data-icon"), "sun", "icon follows");
+  eq(s.button?.getAttribute("data-theme-showing"), "dark", "icon follows");
   eq(s.button?.getAttribute("aria-label"), "Switch to light theme", "name follows");
   s.button?.dispatchEvent(new Event("click"));
   eq(s.saved, ["dark", "light"], "saved light");
-  eq(s.button?.getAttribute("data-icon"), "moon", "icon follows back");
+  eq(s.button?.getAttribute("data-theme-showing"), "light", "icon follows back");
 });
 
 test("adr030_toggle_system_follows_the_device_until_the_first_click", async () => {
   const lightDevice = await toggleSetup(null, false);
-  eq(lightDevice.button?.getAttribute("data-icon"), "moon", "a light device shows the moon");
+  eq(lightDevice.button?.getAttribute("data-theme-showing"), "light", "light device theme");
   eq(lightDevice.saved, [], "nothing saved before a click");
   lightDevice.button?.dispatchEvent(new Event("click"));
   eq(lightDevice.saved, ["dark"], "the first click saves an explicit dark");
   const darkDevice = await toggleSetup(null, true);
-  eq(darkDevice.button?.getAttribute("data-icon"), "sun", "a dark device shows the sun");
+  eq(darkDevice.button?.getAttribute("data-theme-showing"), "dark", "dark device theme");
   darkDevice.button?.dispatchEvent(new Event("click"));
   eq(darkDevice.saved, ["light"], "the first click saves an explicit light");
   eq(darkDevice.fakeDocument.documentElement.getAttribute("data-theme"), "light", "applied");
