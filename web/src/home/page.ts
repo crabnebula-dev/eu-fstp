@@ -53,6 +53,7 @@ import { call } from "../applicant/client.js";
 import { frame, stateLabel } from "../applicant/ui.js";
 import { type ProposalInfo, decodeOwnProposals } from "../applicant/wire.js";
 import { type Child, h } from "../core/dom.js";
+import { loading } from "../ui/kit.js";
 import type { Label } from "../core/i18n.js";
 import { isIntakeQueue, isBoard } from "../coordinator/models.js";
 import { isRankingView } from "../committee/models.js";
@@ -538,8 +539,7 @@ function adminOnly(r: MyRoles): boolean {
 /** Mounts the home page. */
 export function mountHome(): void {
   const f = frame(homeLabel("home.title"));
-  const loading = h("p", { "aria-busy": "true" }, [homeLabel("home.loading")]);
-  const home = h("section", { id: "home", "aria-labelledby": "home-title" }, [loading]);
+  const home = h("section", { id: "home", "aria-labelledby": "home-title" }, [loading(homeLabel("home.loading"), 5)]);
   f.heading.id = "home-title";
   f.main.append(home);
   const failed = (): void => {

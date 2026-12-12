@@ -1,24 +1,19 @@
 // The one entry module of the `/app/` shell (M4 design section 3.9,
 // ADR-014 "Shell, assets and headers").
 //
-// The shell of `fstp-web` loads exactly one module. This one joins the
-// route tables of every feature and mounts the page of the current path:
-//
-// 1. the home page `/app/`, "Your work" (interim, see below);
-// 2. the creator, onboarding and people pages (lane W4a);
-// 3. the call and applicant pages (lane W4b);
-// 4. the Judging pages of the coordinator, reviewers, committee and IRC
-//    (lane W4c), with the "Proposal status" strip of section 8.3;
-// 5. the progress map and the activity log of a proposal (lane j3).
-// 6. the mailbox and the prepared action page (lane m6/mailbox).
+// The shell of `fstp-web` loads exactly one module. This one mounts the
+// page of the current path: the home page `/app/`, "Your work" (interim,
+// see below), or the one page of `shell/routes.ts` `appPages` whose
+// route matches. That table joins every feature's routes behind one
+// router (`core/pages.ts`), so no two features can claim one path. A path
+// that no page holds shows the not-found page. Each page gets a signal
+// that aborts once the person moves on, so a slow page stops drawing.
 //
 // SA-09: the server serves a page only after its page gate admits it
 // (`shell/routes.ts` lists every page, `gen/api.ts` `PAGES` the server's
 // table). This module asks the same gate before each in-app navigation,
 // after a refused read, and for every in-app link (`shell/gate.ts`).
 //
-// The tables hold disjoint patterns, so the order only fixes which table
-// is asked first. A path that no table holds shows the not-found page.
 // Each feature module has no side effect on import, so importing every
 // table renders nothing until one page mounts.
 //
@@ -36,97 +31,31 @@
 // entries (`creator/main.ts`, `applicant/main.ts`) for their own tests.
 // The shell loads this module only.
 
-import { mountAdminBranding } from "../admin/branding/page.js";
-import { mountAdminErasures } from "../admin/erasures/page.js";
-import { mountSystemPage } from "../admin/system/page.js";
-import { mountAdminProfiles } from "../admin/profiles/page.js";
-import { mountTeamPages } from "../admin/team/page.js";
-import { mountApplicantPage, mountNotFound } from "../applicant/app.js";
+import { mountNotFound } from "../applicant/app.js";
 import { h, installTrustedTypesPolicy } from "../core/dom.js";
 import { VISUALLY_HIDDEN_CLASS } from "../core/a11y.js";
-import { createRouter, rerender, startNavigation } from "../core/router.js";
-import { CREATOR_ROUTES, type PageRoute } from "../creator/routes.js";
+import { createPageSignals, createPageTable, type PageTable } from "../core/pages.js";
+import { rerender, startNavigation } from "../core/router.js";
 import { mountHome, paymentReviewCount } from "../home/page.js";
-import { mountPostGrant } from "../grant/routes.js";
-import { addJudgingStrip } from "../journey/pages.js";
-import { JOURNEY_ROUTES } from "../journey/routes.js";
-import { MAILBOX_PAGE_ROUTES } from "../mailbox/routes.js";
 import { myRoles, startSession } from "../home/session.js";
 import { installThemeSwitch, showMailboxCount, showReviewWork } from "../home/nav.js";
 import { holdsOperations } from "../home/model.js";
 import { mailboxCount } from "../mailbox/pages.js";
-import { ONBOARDING_ROUTES } from "../onboarding/routes.js";
-import { PEOPLE_ROUTES } from "../people/routes.js";
-import { CONNECT_ROUTES } from "../connect/routes.js";
-import { SETUP_ROUTES } from "../setup/routes.js";
 import { browserEnv, readOp } from "../reviewer/kit.js";
 import { decodeFunderProfile, type FunderProfileView } from "../operations/profile.js";
-import { mountJudging } from "../reviewer/judging.js";
-import { mountSite } from "../site/pages.js";
 import { installFooterGuard } from "./brand.js";
 import { type FundingAnswer, FUNDING_PATH, decodeFunding } from "./funding.js";
 import { act, anyObject } from "../grant/kit.js";
 import { themeBody } from "./theme.js";
 import { setReadRefusalGuard } from "../core/api.js";
 import { createGate, gateLinks } from "./gate.js";
+import { appPages, shellRoot as root } from "./routes.js";
 
-/** The creator, onboarding and people routes, checked once when first used. */
-const STAFF_ROUTES: readonly PageRoute[] = [
-  ...CREATOR_ROUTES,
-  ...ONBOARDING_ROUTES,
-  ...PEOPLE_ROUTES,
-  ...SETUP_ROUTES,
-  // Lane L2: the consent page of an agent connection (ADR-013).
-  ...CONNECT_ROUTES,
-];
+/** Every page but home behind one router, checked once when first used. */
+let pages: PageTable | null = null;
 
-let staff: ReturnType<typeof createRouter> | null = null;
-
-/** Mounts a creator, onboarding or people page. False when none has the path. */
-function mountStaff(path: string): boolean {
-  staff ??= createRouter(STAFF_ROUTES);
-  const m = staff.match(path);
-  const route = m === null ? undefined : STAFF_ROUTES.find((r) => r.name === m.name);
-  if (m === null || route === undefined) {
-    return false;
-  }
-  route.mount(m.params);
-  return true;
-}
-
-let journey: ReturnType<typeof createRouter> | null = null;
-
-/** Mounts a voyager page: the progress map or the activity log (lane j3). False when none has the path. */
-function mountJourney(path: string): boolean {
-  journey ??= createRouter(JOURNEY_ROUTES);
-  const m = journey.match(path);
-  const route = m === null ? undefined : JOURNEY_ROUTES.find((r) => r.name === m.name);
-  if (m === null || route === undefined) {
-    return false;
-  }
-  route.mount(m.params);
-  return true;
-}
-
-let mailbox: ReturnType<typeof createRouter> | null = null;
-
-/** Mounts the mailbox or a prepared action page (lane m6/mailbox). False when none has the path. */
-function mountMailboxPage(path: string): boolean {
-  mailbox ??= createRouter(MAILBOX_PAGE_ROUTES);
-  const m = mailbox.match(path);
-  const route = m === null ? undefined : MAILBOX_PAGE_ROUTES.find((r) => r.name === m.name);
-  if (m === null || route === undefined) {
-    return false;
-  }
-  route.mount(m.params);
-  return true;
-}
-
-/** The element the Judging pages render into: the shell's `#app`, else the body. */
-function root(): HTMLElement {
-  const app = document.getElementById("app");
-  return app instanceof HTMLElement ? app : document.body;
-}
+/** The signal of the page on show, aborted when the next one starts. */
+const signals = createPageSignals();
 
 /** Whether `path` is the home page. */
 function isHome(path: string): boolean {
@@ -180,47 +109,21 @@ async function admitted(path: string): Promise<boolean> {
 
 /** Mounts the page of `path`. */
 async function run(path: string): Promise<void> {
-  if (!(await admitted(path))) {
+  const signal = signals.begin();
+  if (!(await admitted(path)) || signal.aborted) {
     return;
   }
   if (isHome(path)) {
     mountHome();
     return;
   }
-  if (mountSite(path) || mountMailboxPage(path) || mountStaff(path) || mountJourney(path) || mountApplicantPage(path)) {
-    return;
+  pages ??= createPageTable(appPages());
+  const m = pages.match(path);
+  if (m === null || (await m.page.show({ params: m.params, path, signal })) === false) {
+    if (!signal.aborted) {
+      mountNotFound();
+    }
   }
-  // M9 lane P2: the tenant admin's branding and terminology screens.
-  if (await mountAdminBranding(browserEnv(root()), path)) {
-    return;
-  }
-  // Lane m5/retention (P-41, ADR-007): the tenant admin's erasure page.
-  if (await mountAdminErasures(browserEnv(root()), path)) {
-    return;
-  }
-  // ADR-028 record of lane L20: the tenant admins' System page.
-  if (await mountSystemPage(browserEnv(root()), path)) {
-    return;
-  }
-  // Daniel, 2026-11-15 (late): the tenant admin's funder profiles page.
-  if (await mountAdminProfiles(browserEnv(root()), path)) {
-    return;
-  }
-  // SA-11 (Daniel, 2026-11-15 night): the team and member pages.
-  if (await mountTeamPages(browserEnv(root()), path)) {
-    return;
-  }
-  // The M5 post-grant pages: grants, contract, payment requests and operations.
-  if (await mountPostGrant(browserEnv(root()), path)) {
-    return;
-  }
-  if (await mountJudging(browserEnv(root()), path)) {
-    // Section 8.3: a reviewer's or coordinator's proposal page gets the
-    // "Proposal status" strip when the journey read gives one (O-58).
-    await addJudgingStrip(path);
-    return;
-  }
-  mountNotFound();
 }
 
 /** ADR-034: the funding cards of the tenant's active programmes, for every footer. */

@@ -18,7 +18,7 @@ import { type ApiClient, type ApiOutcome, createApi } from "../core/api.js";
 import { isSetupRefusal } from "../core/setup.js";
 import { OPERATIONS, VALIDATORS } from "../gen/api.js";
 import { type MyRoles, isPublicPage, readMyRoles } from "./model.js";
-import { showRoles, showSetup } from "./nav.js";
+import { showNoRoles, showRoles, showSetup } from "./nav.js";
 import { setCallTitles } from "./titles.js";
 
 /** What the read of the caller's roles gave. */
@@ -112,5 +112,7 @@ export async function startSession(path: string): Promise<void> {
     setCallTitles(a.roles.titles);
   } else if (a.kind === "signed_out" && !isPublicPage(path)) {
     location.replace(loginPathFor(path));
+  } else {
+    showNoRoles();
   }
 }

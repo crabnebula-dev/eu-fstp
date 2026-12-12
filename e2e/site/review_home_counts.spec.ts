@@ -77,7 +77,7 @@ test.describe('review: home counts and the profile', () => {
   test('r_lg_04_review_profile_session_start_is_a_date', async ({ person, request }) => {
     const seeded = await seed(request, 'stage1');
     const page = await enrolToHome(person, seeded.cell.origin, seeded.s.people.r1.invite_url);
-    await page.locator('aside a[data-nav="account"]').first().click();
+    await page.locator('aside a[data-nav="profile"]').first().click();
     await page.waitForURL((u) => u.pathname === '/app/me');
     const row = page.locator('#sessions-list tr').first();
     await expect(row).toBeVisible();

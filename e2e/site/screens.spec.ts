@@ -254,7 +254,7 @@ const SCREENS: readonly Screen[] = [
     screen: 'profile', prototype: 'profile', layout: 'app', h1: 'Your account', h2: ['Profile', 'Security'], regions: [{ role: 'navigation', name: 'On this page' }],
     reach: async (c) => {
       const r = await judging('stage1', 'r1', () => '/app/')(c);
-      await r.page.locator('aside a[data-nav="account"]').first().click();
+      await r.page.locator('aside a[data-nav="profile"]').first().click();
       await r.page.waitForURL((u) => u.pathname === '/app/me');
       await settle(r.page);
       return r;

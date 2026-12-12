@@ -206,7 +206,7 @@ main table { display: block; overflow-x: auto; }
 .fstp-nav { list-style: none; padding: 0; margin: 0; }
 
 /* The notice of a demo sign-in session in the top bar (test cell only). */
-.demo-notice { margin-left: var(--space-2); }
+.demo-notice { margin-left: var(--space-2); white-space: normal; max-width: 100%; text-align: start; }
 
 /* The live regions of core/a11y.ts are spoken, not shown. */
 .fstp-visually-hidden {
@@ -319,3 +319,520 @@ main h1:focus-visible { outline: var(--focus-outline); outline-offset: var(--foc
 .legal-text td, .legal-text th { overflow-wrap: anywhere; vertical-align: top; }
 .site-footer nav ul { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); list-style: none; padding: 0; margin: 0; }
 .fstp-footer a, .site-footer a { color: var(--color-brand-text); }
+
+/* ------------------------------------------------------------------ */
+/* The component kit (web/src/ui/kit.ts, ui/section.ts). Tokens only,  */
+/* so both themes and tenant overrides follow (I-70, I-72). Every      */
+/* state also has its words: a badge, a step and a callout hold text.  */
+/* ------------------------------------------------------------------ */
+
+.ui-page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-6); }
+.ui-page-head h1 { margin: 0; }
+.ui-eyebrow { display: block; color: var(--color-text-3); font-size: var(--text-sm); font-weight: var(--weight-medium); margin-bottom: var(--space-1); }
+.ui-page-head h1 { font-size: var(--text-2xl); line-height: var(--leading-2xl); font-weight: 600; letter-spacing: -0.02em; }
+.ui-page-head .ui-progress { flex: 0 1 18rem; }
+
+/* Buttons. The global button rule stays for older pages; these win by class. */
+.ui-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
+  min-height: var(--space-9); padding: 0 var(--space-4);
+  border: 1px solid transparent; border-radius: var(--radius-md);
+  font: inherit; font-size: var(--text-sm); font-weight: var(--weight-medium); line-height: 1.2;
+  text-decoration: none; cursor: pointer; white-space: nowrap;
+}
+.ui-button:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-offset); }
+.ui-button--primary, button.ui-button--primary { background: var(--color-brand); border-color: var(--color-brand); color: var(--color-on-brand); }
+.ui-button--primary:hover, button.ui-button--primary:hover { background: var(--color-brand-hover); border-color: var(--color-brand-hover); color: var(--color-on-brand); text-decoration: none; }
+.ui-button--secondary, button.ui-button--secondary { background: var(--color-surface-0); border-color: var(--color-border-strong); color: var(--color-text-1); box-shadow: var(--shadow-1); }
+.ui-button--secondary:hover, button.ui-button--secondary:hover { background: var(--color-surface-2); text-decoration: none; }
+.ui-button--ghost, button.ui-button--ghost { background: transparent; border-color: transparent; color: var(--color-text-2); }
+.ui-button--ghost:hover, button.ui-button--ghost:hover { background: var(--color-surface-2); color: var(--color-text-1); text-decoration: none; }
+.ui-button--danger, button.ui-button--danger { background: var(--color-danger); border-color: var(--color-danger); color: var(--color-on-danger); }
+.ui-button[aria-busy="true"] { cursor: progress; opacity: 0.8; }
+.ui-button[aria-disabled="true"], .ui-button:disabled { cursor: not-allowed; opacity: 0.6; }
+
+/* Badges: a small label with the state in words. */
+.ui-badge {
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  padding: 0 var(--space-2); min-height: 1.375rem;
+  border: 1px solid; border-radius: var(--radius-md);
+  font-size: var(--text-xs); line-height: var(--leading-xs); font-weight: var(--weight-medium); white-space: nowrap;
+}
+.ui-badge--success { background: var(--color-state-success-bg); border-color: var(--color-state-success-border); color: var(--color-state-success-text); }
+.ui-badge--warning { background: var(--color-state-warning-bg); border-color: var(--color-state-warning-border); color: var(--color-state-warning-text); }
+.ui-badge--error { background: var(--color-state-error-bg); border-color: var(--color-state-error-border); color: var(--color-state-error-text); }
+.ui-badge--info { background: var(--color-state-info-bg); border-color: var(--color-state-info-border); color: var(--color-state-info-text); }
+.ui-badge--neutral { background: var(--color-state-neutral-bg); border-color: var(--color-state-neutral-border); color: var(--color-state-neutral-text); }
+
+/* Cards. */
+.ui-card {
+  background: var(--color-surface-0);
+  border: 1px solid var(--color-surface-3); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1);
+  margin-bottom: var(--space-6);
+}
+.ui-card__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-5) var(--space-6) 0; }
+.ui-card__title { margin: 0; font-size: var(--text-base); line-height: var(--leading-base); font-weight: 600; letter-spacing: -0.01em; }
+h3.ui-card__title { font-size: var(--text-base); line-height: var(--leading-base); }
+.ui-card__aside { display: flex; align-items: center; gap: var(--space-2); }
+.ui-card__description { margin: var(--space-1) 0 0; padding: 0 var(--space-6); color: var(--color-text-3); font-size: var(--text-sm); line-height: var(--leading-sm); }
+.ui-card__body { padding: var(--space-5) var(--space-6); }
+.ui-card__body > :last-child { margin-bottom: 0; }
+.ui-card__body h3 { font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 600; margin: var(--space-5) 0 var(--space-2); }
+.ui-card__body h3:first-child { margin-top: 0; }
+.ui-card__footer {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3);
+  padding: var(--space-4) var(--space-6);
+  border-top: 1px solid var(--color-surface-3);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+.ui-card__footer .ui-spacer { flex: 1; }
+.ui-card__footer .fstp-status:not(:empty) { margin: 0; flex-basis: 100%; }
+
+/* Forms inside the kit: one column, quieter borders, clear focus. */
+.ui-form input[type="text"], .ui-form input[type="email"], .ui-form input:not([type]), .ui-form select {
+  min-height: var(--space-9); padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-md);
+  font-size: var(--text-sm); background: var(--color-surface-0); box-shadow: var(--shadow-1);
+}
+.ui-form textarea { padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border-strong); border-radius: var(--radius-md); font-size: var(--text-sm); }
+.ui-form :where(input, select, textarea):focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
+.ui-form fieldset { border: 0; padding: 0; margin: 0 0 var(--space-5); }
+.ui-form legend { font-weight: var(--weight-medium); font-size: var(--text-sm); padding: 0; margin-bottom: var(--space-2); }
+.ui-form .fstp-check { padding: var(--space-2) var(--space-3); border: 1px solid var(--color-surface-3); border-radius: var(--radius-md); margin-bottom: var(--space-2); align-items: center; }
+.ui-form .fstp-check:has(input:checked) { border-color: var(--color-text-1); background: var(--color-surface-1); }
+.ui-form .fstp-check:has(input:disabled) { opacity: 0.7; }
+.ui-form .fstp-control > label { font-weight: var(--weight-medium); font-size: var(--text-sm); }
+.ui-form .fstp-hint { font-size: var(--text-sm); color: var(--color-text-3); }
+
+/* Callouts. */
+.ui-callout {
+  border: 1px solid; border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4);
+  color: var(--color-text-1); font-size: var(--text-sm);
+}
+.ui-callout > :last-child { margin-bottom: 0; }
+.ui-callout p { margin-bottom: var(--space-2); }
+.ui-callout__title { font-weight: var(--weight-bold); }
+.ui-callout__detail:empty { display: none; }
+.ui-callout--success { background: var(--color-state-success-bg); border-color: var(--color-state-success-border); }
+.ui-callout--warning { background: var(--color-state-warning-bg); border-color: var(--color-state-warning-border); }
+.ui-callout--error { background: var(--color-state-error-bg); border-color: var(--color-state-error-border); }
+.ui-callout--info { background: var(--color-state-info-bg); border-color: var(--color-state-info-border); }
+.ui-callout--neutral { background: var(--color-state-neutral-bg); border-color: var(--color-state-neutral-border); }
+
+/* Progress. */
+.ui-progress__label { margin: 0 0 var(--space-1); font-size: var(--text-xs); color: var(--color-text-3); font-weight: var(--weight-medium); }
+.ui-progress progress {
+  display: block; width: 100%; height: 0.375rem;
+  appearance: none; border: 0; border-radius: var(--radius-pill);
+  background: var(--color-surface-3); overflow: hidden;
+}
+.ui-progress progress::-webkit-progress-bar { background: var(--color-surface-3); border-radius: var(--radius-pill); }
+.ui-progress progress::-webkit-progress-value { background: var(--color-text-1); border-radius: var(--radius-pill); }
+.ui-progress progress::-moz-progress-bar { background: var(--color-text-1); border-radius: var(--radius-pill); }
+
+/* Loading placeholders. */
+.ui-skeleton { display: grid; gap: var(--space-3); padding: var(--space-1) 0; }
+.ui-skeleton__line { display: block; height: 0.875rem; border-radius: var(--radius-sm); background: var(--color-surface-2); }
+.ui-skeleton__line:nth-child(3n + 2) { width: 80%; }
+.ui-skeleton__line:nth-child(3n) { width: 60%; }
+@media (prefers-reduced-motion: no-preference) {
+  .ui-skeleton__line { animation: ui-pulse 1.4s ease-in-out infinite; }
+}
+@keyframes ui-pulse { 50% { opacity: 0.5; } }
+
+/* The stepper: numbered steps down the side of a wizard. */
+.ui-stepper ol { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-1); }
+.ui-stepper li { margin: 0; }
+.ui-step__body {
+  display: flex; align-items: center; gap: var(--space-3);
+  min-height: var(--space-10); padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md); color: var(--color-text-1); text-decoration: none;
+}
+a.ui-step__body:hover { background: var(--color-surface-2); text-decoration: none; }
+a.ui-step__body:focus-visible { outline: var(--focus-outline); outline-offset: 0; }
+.ui-step--current .ui-step__body { background: var(--color-nav-active-bg); }
+.ui-step__mark {
+  flex: none; display: grid; place-items: center;
+  width: 1.375rem; height: 1.375rem; border-radius: 50%;
+  border: 1px solid; font-size: 0.6875rem; font-weight: 600; line-height: 1;
+}
+.ui-step__mark--success { border-color: var(--color-text-1); background: var(--color-text-1); color: var(--color-surface-0); }
+.ui-step__mark--warning { border-color: var(--color-state-warning-text); color: var(--color-state-warning-text); background: var(--color-surface-0); }
+.ui-step__mark--info { border-color: var(--color-text-1); color: var(--color-text-1); background: var(--color-surface-0); }
+.ui-step__mark--neutral { border-color: var(--color-surface-3); color: var(--color-text-3); background: var(--color-surface-0); }
+.ui-step__text { position: relative; display: flex; flex-direction: column; min-width: 0; }
+.ui-step__name { font-size: var(--text-sm); font-weight: var(--weight-medium); line-height: var(--leading-sm); }
+.ui-step--current .ui-step__name { font-weight: 600; }
+.ui-step__status { font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-3); }
+.ui-step--current .ui-step__status { color: var(--color-text-2); }
+/* text-3 holds 4.5:1 on surface-0 only, so the current step (on its fill) keeps text-2. */
+.ui-step--locked:not(.ui-step--current) .ui-step__name { color: var(--color-text-3); }
+.ui-stepper .ui-stepper__extra { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--color-surface-3); }
+
+/* A wizard: the stepper on the side, the step beside it. */
+.ui-wizard { display: grid; gap: var(--space-8); grid-template-columns: 15rem minmax(0, 1fr); align-items: start; }
+.ui-wizard > .ui-stepper { position: sticky; top: calc(var(--topbar-height) + var(--space-4)); }
+.ui-wizard > * { min-width: 0; }
+@media (max-width: 56rem) {
+  .ui-wizard { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+  .ui-wizard > .ui-stepper { position: relative; top: 0; overflow-x: auto; padding-bottom: var(--space-2); }
+  .ui-stepper ol { grid-auto-flow: column; grid-auto-columns: max-content; }
+  .ui-stepper .ui-stepper__extra { margin: 0; padding: 0; border: 0; }
+}
+
+/* A grid of cards. */
+.ui-grid { display: grid; gap: 0 var(--space-6); grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+@media (max-width: 64rem) { .ui-grid { grid-template-columns: 1fr; } }
+
+/* A list of rows with a status at the end. */
+.ui-rows { list-style: none; padding: 0; margin: 0; }
+.ui-rows > li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) 0; font-size: var(--text-sm); margin: 0; border-bottom: 1px solid var(--color-surface-3); }
+.ui-rows > li:last-child { border-bottom: 0; }
+.ui-rows__main { display: flex; flex-direction: column; min-width: 0; }
+.ui-rows__meta { font-size: var(--text-sm); color: var(--color-text-3); }
+.ui-rows a { color: var(--color-text-1); font-weight: var(--weight-medium); text-decoration: none; }
+.ui-rows a:hover { text-decoration: underline; }
+.ui-page-head__side { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-4); }
+.ui-page-head__side .ui-progress { width: 16rem; }
+.ui-card__result { padding: 0 var(--space-6); }
+.ui-card__result .fstp-status:not(:empty) { margin: var(--space-4) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-surface-3); border-radius: var(--radius-md); background: var(--color-surface-1); font-size: var(--text-sm); }
+.ui-card__result .fstp-status[data-outcome="validated"], .ui-card__result .fstp-status[data-outcome="skipped"] {
+  border-color: var(--color-state-success-border); background: var(--color-state-success-bg); color: var(--color-state-success-text);
+}
+.ui-step-next:not(:empty) { margin: 0 0 var(--space-5); }
+.ui-card__result:not(:has(.fstp-status:not(:empty), .ui-step-next :is(a, span))) { display: none; }
+.ui-card__body section > h2:first-child { margin-top: 0; font-size: var(--text-base); line-height: var(--leading-base); font-weight: 600; }
+.ui-card__body section > h3:first-child { margin-top: 0; }
+.ui-card__body section > :last-child { margin-bottom: 0; }
+
+/* ------------------------------------------------------------------ */
+/* The app frame: top bar, sidebar and footer. These refine the token  */
+/* sheet's frame rules. One left edge runs from the brand mark down    */
+/* through the role line and the navigation.                           */
+/* ------------------------------------------------------------------ */
+
+.site-header--app { background: var(--color-surface-0); }
+.site-header--app .topbar { padding: 0 var(--space-5); }
+.site-header--app .brand { font-weight: 600; letter-spacing: -0.01em; }
+.site-header--app .brand-mark { width: 1.75rem; height: 1.75rem; border-radius: var(--radius-md); font-weight: 600; }
+.site-header--app .tool-link { font-size: var(--text-sm); color: var(--color-text-2); border-radius: var(--radius-md); }
+.site-header--app .tool-link:hover { color: var(--color-text-1); text-decoration: none; background: var(--color-surface-2); }
+
+.page-body:not(.page-body--public) > .sidebar { padding: var(--space-4) var(--space-2); }
+/* The role line: plain words under the brand, not a boxed chip. */
+.sidebar .role-chip {
+  display: block; margin: 0 0 var(--space-5); padding: 0 var(--space-3);
+  border: 0; border-radius: 0;
+  font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-3);
+}
+.sidebar-label { padding: 0 var(--space-3); font-weight: var(--weight-medium); color: var(--color-text-3); letter-spacing: 0.04em; }
+.sidebar .main-nav a,
+.sidebar-foot a {
+  border-left: 0; border-radius: var(--radius-md);
+  font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--color-text-2);
+}
+.sidebar .main-nav li + li { margin-top: 2px; }
+/* While the roles load: rows the size of a link, so nothing moves when the links arrive. */
+.sidebar .main-nav .nav-placeholder { display: flex; align-items: center; min-height: var(--target-min); padding: 0 var(--space-3); }
+.sidebar .main-nav .nav-placeholder .ui-skeleton__line { width: 7rem; }
+.sidebar .main-nav .nav-placeholder:nth-child(2n) .ui-skeleton__line { width: 5rem; }
+.sidebar .role-chip .ui-skeleton__line { display: inline-block; width: 9rem; height: var(--leading-xs); vertical-align: middle; }
+.sidebar .main-nav a:hover,
+.sidebar-foot a:hover { background: var(--color-surface-2); color: var(--color-text-1); text-decoration: none; }
+/* The current page: a fill, the text colour and its weight, so the
+   state never rests on the fill alone. */
+.sidebar .main-nav a[aria-current="page"],
+.sidebar-foot a[aria-current="page"] { font-weight: 600; color: var(--color-nav-active-text); background: var(--color-nav-active-bg); }
+.sidebar-foot { margin: var(--space-3) 0 0; }
+.sidebar .theme-toggle {
+  width: var(--space-9); min-width: var(--space-9); min-height: var(--space-9); margin: var(--space-2) var(--space-3) 0;
+  border-color: var(--color-surface-3); border-radius: var(--radius-md); background: var(--color-surface-0);
+}
+
+/* The footer: one quiet row of links, the platform line at the end,
+   funding cards on a row of their own. */
+.fstp-footer {
+  border-top: 1px solid var(--color-surface-3); background: var(--color-surface-0);
+  padding: var(--space-5) var(--space-6); font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-3);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5);
+}
+/* Older frames put one p per element straight in the footer. */
+.fstp-footer > p { margin: 0; }
+.fstp-footer > p#footer-attribution { margin-left: auto; }
+.fstp-footer > ul { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); list-style: none; padding: 0; margin: 0; max-width: var(--main-max); }
+.fstp-footer > ul > li { margin: 0; }
+.fstp-footer > ul > li:has(.funding-cards, .funding-card, .eu-funding) { flex-basis: 100%; order: -1; margin-bottom: var(--space-2); }
+.fstp-footer > ul > li:has([data-mandatory="platform_attribution"]) { margin-left: auto; }
+.fstp-footer a { color: var(--color-text-2); text-decoration: none; }
+.fstp-footer a:hover { color: var(--color-text-1); text-decoration: underline; }
+.fstp-footer a:focus-visible { outline: var(--focus-outline); outline-offset: var(--focus-offset); border-radius: var(--radius-sm); }
+@media (min-width: 900px) {
+  /* The sidebar column runs to the end of a long page, not only one screen. */
+  /* A plain box behind the page, not a background image, so text never
+     sits on an image (R-NF-03 contrast check). */
+  .page-body:not(.page-body--public) { position: relative; isolation: isolate; }
+  .page-body:not(.page-body--public)::before {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 0; z-index: -1;
+    width: var(--sidebar-width); box-sizing: border-box;
+    background: var(--color-sidebar-bg); border-right: 1px solid var(--color-surface-3);
+  }
+  /* Under the page, not under the sidebar. */
+  .page-body:not(.page-body--public) ~ .fstp-footer { padding-left: calc(var(--sidebar-width) + var(--space-8)); }
+}
+.ui-step__mark--summary { border-color: var(--color-border-strong); color: var(--color-text-2); background: var(--color-surface-0); font-size: var(--text-xs); }
+
+/* ------------------------------------------------------------------ */
+/* Compact frame and kit: thin borders, a quiet top bar, list-style    */
+/* cards, outlined labels. Tokens only, so both themes and tenant      */
+/* overrides follow (I-70, I-72). Each state keeps its words.          */
+/* ------------------------------------------------------------------ */
+
+/* The top bar: one line on the sidebar colour, with a hairline under it. */
+.site-header--app { background: var(--color-sidebar-bg); border-bottom: 1px solid var(--color-surface-3); }
+.site-header--app .topbar { gap: var(--space-2) var(--space-3); }
+.site-header--app .brand { font-size: var(--text-sm); }
+.site-header--app .brand-mark { width: 2rem; height: 2rem; border-radius: 50%; font-size: var(--text-sm); }
+.site-header--app .tool-link { padding: 0 var(--space-3); border: 1px solid transparent; }
+.site-header--app .tool-link:hover { border-color: var(--color-surface-3); background: var(--color-surface-0); }
+.site-header--app .tool-link[aria-current="page"] { color: var(--color-text-1); border-color: var(--color-surface-3); background: var(--color-surface-0); }
+
+/* The sidebar: the role line reads as the account block at the top. */
+.sidebar .role-chip {
+  display: flex; align-items: center; gap: var(--space-2);
+  margin: 0 0 var(--space-4); padding: 0 var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-surface-3);
+  font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--color-text-1); font-weight: var(--weight-medium);
+}
+/* A plain round mark in place of a picture: decoration, never text. */
+.sidebar .role-chip::before {
+  content: ""; flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%;
+  background: var(--color-surface-2); border: 1px solid var(--color-surface-3);
+}
+.sidebar-label { font-size: var(--text-xs); text-transform: none; letter-spacing: 0; }
+/* The current page: a bar at the start of the row as well as the fill and weight. */
+.sidebar .main-nav li, .sidebar-foot li { position: relative; }
+.sidebar .main-nav a[aria-current="page"]::before,
+.sidebar-foot a[aria-current="page"]::before {
+  content: ""; position: absolute; left: calc(-1 * var(--space-2)); top: var(--space-2); bottom: var(--space-2);
+  width: 4px; border-radius: var(--radius-sm); background: var(--color-nav-active-accent);
+}
+
+/* Cards: hairline border, no shadow, a tighter head. */
+.ui-card { border-radius: var(--radius-md); box-shadow: none; margin-bottom: var(--space-5); }
+.ui-card__head { padding: var(--space-4) var(--space-4) 0; }
+.ui-card__description { padding: 0 var(--space-4); }
+.ui-card__body { padding: var(--space-4); }
+.ui-card__footer { padding: var(--space-3) var(--space-4); }
+.ui-card__result { padding: 0 var(--space-4); }
+/* Rows inside a card run from edge to edge, as in a list. */
+.ui-card__body > .ui-rows { margin: calc(-1 * var(--space-4)); }
+.ui-card__body > .ui-rows > li { padding: var(--space-3) var(--space-4); }
+.ui-card__body > .ui-rows > li:hover { background: var(--color-surface-1); }
+
+/* Labels: outlined, rounded, no fill, the state in words. */
+.ui-badge { border-radius: var(--radius-pill); background: transparent; min-height: 1.25rem; padding: 0 0.4375rem; }
+.ui-badge--success, .ui-badge--warning, .ui-badge--error, .ui-badge--info, .ui-badge--neutral { background: transparent; }
+.ui-badge--neutral { color: var(--color-text-2); }
+
+/* Buttons: the plain one sits on the card colour with a hairline. */
+.ui-button { min-height: var(--space-8); padding: 0 var(--space-3); }
+.ui-button--secondary, button.ui-button--secondary { background: var(--color-surface-1); border-color: var(--color-surface-3); box-shadow: var(--shadow-1); }
+.ui-button--secondary:hover, button.ui-button--secondary:hover { background: var(--color-surface-2); border-color: var(--color-border-strong); }
+
+/* Callouts: a hairline in the state colour and a quieter fill. */
+.ui-callout { border-radius: var(--radius-md); }
+
+/* Inputs: the card colour, a hairline that darkens on focus. */
+.ui-form input[type="text"], .ui-form input[type="email"], .ui-form input:not([type]), .ui-form select, .ui-form textarea {
+  min-height: var(--space-8); background: var(--color-surface-1); box-shadow: none;
+}
+.ui-form :where(input, select, textarea):focus { background: var(--color-surface-0); }
+
+/* Page heads: a smaller title over a hairline. */
+.ui-page-head { padding-bottom: var(--space-4); border-bottom: 1px solid var(--color-surface-3); margin-bottom: var(--space-5); }
+.ui-page-head h1 { font-size: var(--text-xl); line-height: var(--leading-xl); letter-spacing: -0.01em; }
+
+/* ------------------------------------------------------------------ */
+/* Frame layout: the account block opens the sidebar, the theme toggle */
+/* ends the top bar.                                                    */
+/* ------------------------------------------------------------------ */
+
+/* Who is signed in, at the top of the sidebar. */
+.sidebar-me { margin: 0 0 var(--space-3); padding: 0 0 var(--space-3); border-bottom: 1px solid var(--color-surface-3); }
+.sidebar .sidebar-me .role-chip { margin: 0; padding: 0 var(--space-3); border-bottom: 0; }
+/* The account group: under the page links, drawn like them, after a hairline. */
+.sidebar .account-nav { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--color-surface-3); }
+.sidebar .account-nav .sidebar-label { margin: 0 0 var(--space-1); }
+.sidebar .account-nav .sidebar-account { display: list-item; list-style: none; }
+.sidebar .account-nav ul + ul { margin-top: 2px; }
+
+/* The theme toggle: a square icon button at the end of the top bar. */
+.site-header--app .theme-toggle {
+  flex: none; margin: 0; width: var(--target-min); min-width: var(--target-min); min-height: var(--target-min);
+  border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: var(--color-text-2);
+}
+.site-header--app .theme-toggle { box-shadow: none; }
+.site-header--app .theme-toggle:hover { color: var(--color-text-1); border-color: var(--color-surface-3); background: var(--color-surface-0); }
+
+/* The funding card keeps its white ground in both themes, so its links
+   take the card text colour, not the footer link colour of the theme. */
+.fstp-footer .funding-card a, .site-footer .funding-card a { color: var(--funding-card-text); text-decoration: underline; }
+
+/* The role line on one line: a default avatar, then the roles, cut
+   with an ellipsis when long (the whole sentence is the tooltip). */
+.sidebar .sidebar-me .role-chip { position: relative; min-height: var(--space-8); white-space: nowrap; }
+.sidebar .sidebar-me .role-chip::before { width: 1.75rem; height: 1.75rem; background: var(--color-surface-2); border: 1px solid var(--color-surface-3); }
+/* The figure of the default avatar: a head and shoulders cut from a
+   plain fill by a mask, so no image sits behind any text. */
+.sidebar .sidebar-me .role-chip::after {
+  content: ""; position: absolute; left: var(--space-3); top: 50%; width: 1.75rem; height: 1.75rem; transform: translateY(-50%);
+  border-radius: 50%; background: var(--color-text-3);
+  -webkit-mask: radial-gradient(circle at 50% 38%, #000 0 17%, transparent 18%), radial-gradient(ellipse 34% 26% at 50% 92%, #000 0 98%, transparent 100%);
+  mask: radial-gradient(circle at 50% 38%, #000 0 17%, transparent 18%), radial-gradient(ellipse 34% 26% at 50% 92%, #000 0 98%, transparent 100%);
+}
+.role-chip__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The tenant mark: a rounded square, the letter set tight, the name beside it. */
+.site-header--app .brand { gap: var(--space-3); font-size: var(--text-base); font-weight: 600; letter-spacing: -0.015em; }
+.site-header--app .brand-mark {
+  width: 1.75rem; height: 1.75rem; border-radius: var(--radius-md);
+  font-size: var(--text-sm); font-weight: 700; letter-spacing: -0.02em;
+  box-shadow: var(--shadow-1);
+}
+
+/* One left edge for the page and its footer: the page column starts
+   after the sidebar instead of floating in the middle of the window. */
+@media (min-width: 900px) {
+  .page-body:not(.page-body--public) > main { margin: 0; max-width: calc(var(--main-max) + 2 * var(--space-8)); padding-left: var(--space-8); padding-right: var(--space-8); }
+  body:has(.page-body:not(.page-body--public)) .fstp-footer,
+  body:has(.page-body:not(.page-body--public)) .site-footer { padding-left: calc(var(--sidebar-width) + var(--space-8)); }
+}
+
+/* Loading parts: placeholder lines, with breathing room. */
+.ui-loading { padding: var(--space-2) 0; }
+.ui-loading .ui-skeleton { max-width: 36rem; }
+dd > .ui-loading { padding: 0; }
+dd > .ui-loading .ui-skeleton__line { width: 8rem; }
+
+/* Phones and narrow windows: the top bar stays one row with the demo
+   notice under it, and the sidebar folds into two short rows, the
+   account links and a row of page links that scrolls sideways on its
+   own, so the page starts near the top of the screen. */
+@media (max-width: 899px) {
+  .site-header--app .topbar { gap: var(--space-1) var(--space-2); padding: var(--space-1) var(--space-3); }
+  .site-header--app .topbar-tools { gap: 0; }
+  .site-header--app .tool-link { padding: 0 var(--space-2); }
+  .site-header--app .demo-notice { flex-basis: 100%; order: 10; margin: 0 0 var(--space-1); }
+  .page-body:not(.page-body--public) > .sidebar { padding: var(--space-2) var(--space-3); }
+  .sidebar-me { margin-bottom: var(--space-2); padding-bottom: var(--space-2); }
+  .sidebar .account-nav { display: flex; margin-top: var(--space-1); padding-top: 0; border-top: 0; overflow-x: auto; scrollbar-width: none; }
+  .sidebar .account-nav .sidebar-label { display: none; }
+  .sidebar .account-nav ul + ul { margin-top: 0; }
+  .sidebar .main-nav ul { flex-direction: row; overflow-x: auto; gap: var(--space-1); scrollbar-width: none; }
+  .sidebar .main-nav li { flex: none; }
+  .sidebar .main-nav li + li { margin-top: 0; }
+  .sidebar .main-nav a { white-space: nowrap; }
+  .sidebar .main-nav a[aria-current="page"]::before { left: var(--space-3); right: var(--space-3); top: auto; bottom: 0; width: auto; height: 3px; }
+  .sidebar .main-nav .nav-placeholder .ui-skeleton__line { width: 4rem; }
+}
+
+/* The theme toggle is always the last item of the top bar, after the
+   demo notice of a test cell too. */
+.site-header--app .demo-notice { order: 1; }
+.site-header--app .theme-toggle { order: 2; }
+@media (max-width: 899px) { .site-header--app .demo-notice { order: 10; } }
+
+/* ------------------------------------------------------------------ */
+/* Buttons and table actions                                           */
+/* ------------------------------------------------------------------ */
+
+/* A plain button: the card colour, a hairline, the text colour. The
+   brand fill stays for submits and primary actions, so each page has
+   one strong action and the rest stay quiet. */
+button {
+  min-height: var(--space-9); padding: 0 var(--space-4);
+  border: 1px solid var(--color-surface-3); border-radius: var(--radius-md);
+  background: var(--color-surface-1); color: var(--color-text-1); box-shadow: var(--shadow-1);
+  font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--weight-medium);
+}
+button:hover { background: var(--color-surface-2); border-color: var(--color-border-strong); }
+button[type="submit"], .fstp-primary, button.btn--primary { border: 1px solid var(--color-brand); box-shadow: var(--shadow-1); }
+
+/* Actions in a table cell: on their own line under the cell's words,
+   compact, and never run into the text before or after them. */
+main td > button, main td > .ui-button { display: flex; width: fit-content; margin-top: var(--space-2); }
+main td > :is(button, .ui-button):first-child { margin-top: 0; }
+main td button { min-height: var(--space-8); padding: 0 var(--space-3); }
+.row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.row-actions > a { font-size: var(--text-sm); }
+.integrity-held { display: block; margin-top: var(--space-1); font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--color-text-2); }
+
+/* ------------------------------------------------------------------ */
+/* Type and surfaces of the app pages: a calmer scale, semibold heads, */
+/* white boxes with hairlines instead of grey fills, links that read   */
+/* as links in sentences and as rows in lists. Tokens only.            */
+/* ------------------------------------------------------------------ */
+
+.page-body > main { font-size: 0.9375rem; line-height: 1.5rem; }
+.page-body > main :is(h1, h2, h3, h4) { font-weight: 600; letter-spacing: -0.012em; color: var(--color-text-1); }
+.page-body > main h1 { font-size: var(--text-2xl); line-height: var(--leading-2xl); }
+.page-body > main h2 { font-size: var(--text-xl); line-height: var(--leading-xl); margin: var(--space-8) 0 var(--space-3); }
+.page-body > main h3 { font-size: var(--text-base); line-height: var(--leading-base); margin: var(--space-5) 0 var(--space-2); }
+.page-body > main h4 { font-size: var(--text-sm); line-height: var(--leading-sm); }
+.page-body > main :is(p, li, dd) { color: var(--color-text-1); }
+
+/* Links: underlined inside sentences (never colour alone there), plain
+   with an underline on hover where they stand alone in a list, a table
+   or a navigation row. */
+.page-body > main a { text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
+.page-body > main :is(li, td, th, nav) > a:only-child,
+.page-body > main :is(li, td, th) > a:first-child:last-child { text-decoration: none; font-weight: var(--weight-medium); }
+.page-body > main :is(li, td, th, nav) > a:only-child:hover { text-decoration: underline; }
+
+/* A list that holds only links reads as rows, not as bullets. */
+.page-body > main ul:has(> li > a:only-child):not(:has(> li > :not(a))) { list-style: none; padding-left: 0; }
+.page-body > main ul:has(> li > a:only-child):not(:has(> li > :not(a))) > li { margin-bottom: var(--space-2); }
+
+/* Boxes: the page colour with a hairline, so a box reads as a box and
+   not as a grey patch. The one box to start with keeps the brand edge. */
+.page-body > main .card { background: var(--color-surface-0); border: 1px solid var(--color-surface-3); border-radius: var(--radius-md); box-shadow: none; padding: var(--space-5); }
+.page-body > main .card--primary { border-color: var(--color-brand); box-shadow: 0 0 0 1px var(--color-brand); }
+.page-body > main .card :is(h2, h3) { font-size: var(--text-lg); line-height: var(--leading-lg); margin: 0 0 var(--space-2); }
+.page-body > main .card-kicker { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; color: var(--color-text-2); }
+
+/* Callouts: a quiet tinted box with a hairline, no thick bar. */
+.page-body > main .callout { border-left-width: 1px; border-radius: var(--radius-md); }
+
+/* A denser sidebar: rows of 36px (WCAG 2.5.8 asks for 24px), group
+   labels in small capitals, as in a console. */
+.sidebar .main-nav a { min-height: var(--space-9); font-size: var(--text-sm); }
+.sidebar .main-nav li + li { margin-top: 1px; }
+.sidebar .account-nav .sidebar-label { font-size: 0.6875rem; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; color: var(--color-text-2); padding: 0 var(--space-3); }
+
+/* Long ids and hashes wrap at a phone width instead of widening the page. */
+main :is(code, samp, kbd, .mono) { overflow-wrap: anywhere; }
+
+/* ------------------------------------------------------------------ */
+/* Icons (ADR-014 "Icons"): line icons of 16px in the text colour,     */
+/* before the label of each navigation link and top bar tool.          */
+/* ------------------------------------------------------------------ */
+.ui-icon { flex: none; width: 1rem; height: 1rem; }
+.sidebar .main-nav a { gap: var(--space-3); }
+.sidebar .main-nav a .ui-icon { color: var(--color-text-2); }
+.sidebar .main-nav a:hover .ui-icon, .sidebar .main-nav a[aria-current="page"] .ui-icon { color: var(--color-text-1); }
+.site-header--app .tool-link { gap: var(--space-2); }
+.site-header--app .theme-toggle .ui-icon { width: 1.125rem; height: 1.125rem; }
+
+/* On a phone, Mailbox and Notifications show their icon alone, so the
+   theme toggle stays on the first row. The words stay in the link for
+   assistive technology (font size 0, not hidden), and a dot marks
+   messages to act on. */
+@media (max-width: 899px) {
+  .site-header--app .tool-link { position: relative; justify-content: center; width: var(--target-min); padding: 0; font-size: 0; }
+  .site-header--app .tool-link .ui-icon { width: 1.125rem; height: 1.125rem; }
+  .site-header--app .tool-link[data-open]:not([data-open="0"])::after {
+    content: ""; position: absolute; top: 9px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--color-brand);
+  }
+}

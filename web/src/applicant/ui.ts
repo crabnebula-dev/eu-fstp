@@ -8,6 +8,7 @@
 
 import { clearError, linkError } from "../core/a11y.js";
 import { type Child, h } from "../core/dom.js";
+import { loading } from "../ui/kit.js";
 import { isSetupRefusal } from "../core/setup.js";
 import { type ApprovedText, type I18n, type Label, createI18n } from "../core/i18n.js";
 import { CALLS_APPROVED, CALLS_LABELS } from "../calls/messages.en.js";
@@ -346,14 +347,14 @@ export function run(f: Frame, body: () => Promise<void>): void {
   // The page is marked busy until its reads answered (R-NF-03, lane
   // m4/site scope item 2), so the loading state is spoken and a person
   // never reads a half-built page as the whole one.
-  const loading = h("p", { class: "fstp-loading", "aria-busy": "true" }, [t("app.loading")]);
-  f.main.append(loading);
+  const placeholder = loading(t("app.loading"), 4, { class: "fstp-loading" });
+  f.main.append(placeholder);
   body()
     .catch(() => {
       showAlert(f, t("error.invalid"));
     })
     .finally(() => {
-      loading.remove();
+      placeholder.remove();
     });
 }
 

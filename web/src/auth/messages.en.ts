@@ -111,7 +111,7 @@ const MESSAGES = {
   'recovery.approve': 'Approve the recovery',
   'recovery.approved': 'The recovery is approved. The account holder can now finish it.',
 
-  'account.title': 'Your account',
+  'account.title': 'Security',
   // Interim, design section 15.0 (2026-10-31): the way back to the home page.
   'account.nav': 'Main navigation',
   'account.nav.home': 'Home',
@@ -127,10 +127,9 @@ const MESSAGES = {
   'account.nav.grants': 'Grants',
   'account.nav.operations': 'Operations',
   'account.nav.calls': 'Open calls',
-  'account.nav.account': 'Account',
+  'account.nav.account': 'Your account',
   // The app shell of the account page (appshell.ts), as `home/messages.en.ts` words it.
   'shell.brand_home': ', FSTP home',
-  'shell.section': 'Navigation',
   'shell.chip': 'Signed in as {roles}',
   'shell.chip_none': 'Signed in',
   'shell.role_join': ', ',
@@ -139,7 +138,8 @@ const MESSAGES = {
   'shell.id_checks': 'ID checks waiting ({count})',
   'shell.notifications': 'Notifications',
   'shell.tools': 'Account tools',
-  'shell.security': 'Passkeys and sessions',
+  'shell.security': 'Security',
+  'shell.tools_heading': 'Account',
   'role.programme_manager': 'Programme manager',
   'role.call_drafter': 'Call drafter',
   'role.fstp_coordinator': 'FSTP coordinator',

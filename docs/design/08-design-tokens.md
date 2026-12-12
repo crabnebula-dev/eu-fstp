@@ -22,20 +22,20 @@ Some ratios in the brief's starting palette were optimistic. The measured values
 
 | Token | Light | Dark | Use and measured ratio |
 | --- | --- | --- | --- |
-| `--color-brand` | #2563EB | #3B82F6 | Fills, links on fills. Light 5.17:1 on surface-0. Dark 4.85:1 on surface-0. |
+| `--color-brand` | #2563EB | #3B82F6 | Fills, links on fills. Light 5.17:1 on surface-0, 4.86:1 on surface-1. Dark 5.07:1 on surface-0, 4.71:1 on surface-1. |
 | `--color-brand-hover` | #1D4ED8 | #60A5FA | Hover fill. On-brand text: light 6.70:1, dark 7.02:1. |
-| `--color-brand-text` | #1E40AF | #93C5FD | Links. Light 8.72:1 on surface-0. Dark 9.90:1 on surface-0, 8.11:1 on surface-1. |
+| `--color-brand-text` | #1E40AF | #93C5FD | Links. Light 8.72:1 on surface-0. Dark 10.34:1 on surface-0, 9.60:1 on surface-1. Light 8.21:1 on surface-1. |
 | `--color-on-brand` | #FFFFFF | #0F172A | Text on brand. Light 5.17:1. Dark 4.85:1 (white would be 3.68:1, a fail). |
-| `--color-surface-0` | #FFFFFF | #0F172A | Page |
-| `--color-surface-1` | #F8FAFC | #1E293B | Cards, header |
-| `--color-surface-2` | #F1F5F9 | #293548 | Table heads, insets |
-| `--color-surface-3` | #E2E8F0 | #334155 | Borders, dividers. Decorative only. |
-| `--color-border-strong` | #64748B | #94A3B8 | Form control borders. Light 4.76:1, dark 6.96:1. Meets 3:1 non-text. |
-| `--color-text-1` | #0F172A | #F1F5F9 | Body. Light 17.85:1. Dark 16.30:1. |
-| `--color-text-2` | #334155 | #CBD5E1 | Secondary. Light 10.35:1 (9.45:1 on surface-2). Dark 12.02:1 (8.33:1 on surface-2). |
-| `--color-text-3` | #64748B | #94A3B8 | Placeholder, muted. Light 4.76:1 on surface-0, 4.55:1 on surface-1. Dark 6.96:1, 5.71:1 on surface-1. |
+| `--color-surface-0` | #FFFFFF | #0F1318 | Page |
+| `--color-surface-1` | #F7F8FA | #161B21 | Cards, header, sidebar |
+| `--color-surface-2` | #EEF1F4 | #1D232B | Table heads, insets, the current navigation row |
+| `--color-surface-3` | #D8DEE4 | #313943 | Borders, dividers. Decorative only. |
+| `--color-border-strong` | #848D97 | #6E7781 | Form control borders. Light 3.37:1, dark 4.10:1. Meets 3:1 non-text. |
+| `--color-text-1` | #1D2329 | #E7ECF1 | Body. Light 15.85:1 (13.98:1 on surface-2). Dark 15.68:1 (13.31:1 on surface-2). |
+| `--color-text-2` | #3E4751 | #C3CAD2 | Secondary. Light 9.44:1 (8.33:1 on surface-2). Dark 11.27:1 (9.57:1 on surface-2). |
+| `--color-text-3` | #5D6773 | #949DA8 | Placeholder, muted. Light 5.75:1 on surface-0, 5.41:1 on surface-1, 5.07:1 on surface-2. Dark 6.79:1, 6.31:1 on surface-1, 5.76:1 on surface-2. |
 | `--color-danger` | #B91C1C | #F87171 | Danger fills. On-danger text: light 6.47:1 (white), dark 6.45:1 (#0F172A). |
-| `--color-focus` | #2563EB | #60A5FA | Focus outline. Light 5.17:1, dark 7.02:1 against surface-0. |
+| `--color-focus` | #2563EB | #60A5FA | Focus outline. Light 5.17:1, dark 7.33:1 against surface-0. |
 
 ## State colour pairs
 
@@ -43,11 +43,11 @@ Each state has a background, a border and a text colour. Text is measured on its
 
 | State | Light bg / border / text | Light ratio | Dark bg / border / text | Dark ratio |
 | --- | --- | --- | --- | --- |
-| Success | #F0FDF4 / #86EFAC / #15803D | 4.79:1 on bg, 5.02:1 on surface-0 | #052E16 / #15803D / #4ADE80 | 8.55:1 on bg, 10.25:1 on surface-0 |
-| Warning | #FFFBEB / #FCD34D / #B45309 | 4.84:1 on bg, 5.02:1 on surface-0 | #422006 / #B45309 / #FCD34D | 10.11:1 on bg, 12.38:1 on surface-0 |
-| Error | #FEF2F2 / #FCA5A5 / #B91C1C | 5.91:1 on bg, 6.47:1 on surface-0 | #450A0A / #B91C1C / #F87171 | 5.84:1 on bg, 6.45:1 on surface-0 |
-| Info | #EFF6FF / #93C5FD / #1D4ED8 | 6.16:1 on bg, 6.70:1 on surface-0 | #172554 / #1D4ED8 / #93C5FD | 8.15:1 on bg, 9.90:1 on surface-0 |
-| Neutral | #F1F5F9 / #CBD5E1 / #334155 | 9.45:1 on bg | #1E293B / #475569 / #CBD5E1 | 9.85:1 on bg |
+| Success | #F0FDF4 / #86EFAC / #15803D | 4.79:1 on bg, 5.02:1 on surface-0 | #052E16 / #15803D / #4ADE80 | 8.55:1 on bg, 10.70:1 on surface-0 |
+| Warning | #FFFBEB / #FCD34D / #B45309 | 4.84:1 on bg, 5.02:1 on surface-0 | #422006 / #B45309 / #FCD34D | 10.11:1 on bg, 12.93:1 on surface-0 |
+| Error | #FEF2F2 / #FCA5A5 / #B91C1C | 5.91:1 on bg, 6.47:1 on surface-0 | #450A0A / #B91C1C / #F87171 | 5.84:1 on bg, 6.74:1 on surface-0 |
+| Info | #EFF6FF / #93C5FD / #1D4ED8 | 6.16:1 on bg, 6.70:1 on surface-0 | #172554 / #1D4ED8 / #93C5FD | 8.15:1 on bg, 10.34:1 on surface-0 |
+| Neutral | #EEF1F4 / #CCD3DB / #3E4751 | 8.33:1 on bg | #1D232B / #3A434E / #C3CAD2 | 9.57:1 on bg |
 
 Body text inside callouts uses `--color-text-1`, which passes on every state background.
 
@@ -70,7 +70,7 @@ All five meet 3:1 against surface-0 in both themes (non-text minimum). Fill toke
 | Issue | Measured | Fix |
 | --- | --- | --- |
 | White text on dark `--color-brand` #3B82F6 | 3.68:1, fails | Added `--color-on-brand`, #0F172A in dark (4.85:1) |
-| `--color-text-3` #64748B on light surface-2 | 4.34:1, fails | Usage rule: text-3 only on surface-0 and surface-1. Use text-2 on surface-2. |
+| `--color-text-3` #71717A on light surface-2 | 4.40:1, fails | Usage rule: text-3 only on surface-0 and surface-1. Use text-2 on surface-2. |
 | Dark error text #F87171 on dark surface-2 | 4.47:1, fails | Usage rule: error text never on surface-2. Use it on surface-0, surface-1 or the error bg. |
 | Stated ratios in the brief (for example 5.74:1 for brand) | Brand is 5.17:1 | Measured values replace stated values. All still pass where used. |
 

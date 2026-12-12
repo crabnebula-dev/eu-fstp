@@ -24,6 +24,7 @@
 import { createApi, type ApiClient, type ApiOutcome, type OperationRef } from "../core/api.js";
 import { clearError, linkError } from "../core/a11y.js";
 import { h, type AttrValue, type Child } from "../core/dom.js";
+import { loading } from "../ui/kit.js";
 import { createI18n, type I18n, type Label } from "../core/i18n.js";
 import { parseAmount } from "../core/money.js";
 import { navigate, whenLeft, type RouteDef } from "../core/router.js";
@@ -645,7 +646,7 @@ export function frame(env: PageEnv, t: I18n, title: Label): Frame {
     if (active !== null && body.contains(active)) {
       lost = true;
     }
-    body.replaceChildren(h("p", { "aria-busy": "true" }, [t.label("kit.loading")]));
+    body.replaceChildren(loading(t.label("kit.loading"), 4));
   };
   busy();
   // The page shell: skip link, top bar, and the sidebar with the site

@@ -36,6 +36,14 @@ The application in `web/` has no framework, no bundler and no runtime dependency
 - The page sets `require-trusted-types-for 'script'` with one policy that refuses every HTML string.
 - The source scan blocks the banned sinks.
 
+### Icons
+
+- The interface icons are a fixed subset of Lucide 1.75.0 (ISC; the moon icon derives from Feather, MIT). The source files are copied unchanged into `third_party/lucide/1.75.0/icons/`, with the licence beside them. No npm package is added.
+- `web/src/auth/icons.ts` holds their shapes as a constant table and builds each icon with `createElementNS` in the SVG namespace and `setAttribute`, as the progress map does. `h` keeps its HTML allowlist. No server value and no string markup reaches an icon.
+- An icon is decorative: `aria-hidden="true"`, drawn in `currentColor`, always beside a visible label that names the link or button.
+- The `/app/` and M3 shells share the module, so it imports nothing.
+- `web/test/adr014_icons.test.ts` checks the table against the source files, shape for shape. Adding an icon means copying its file from the same release and its shapes into the table.
+
 ### Parsers in TypeScript
 
 These modules parse input, and each has a target in the in-house harness `web/fuzz/` (Q33). The target names are those of section 9:

@@ -11,14 +11,14 @@ import { mount as summary } from "./pages/summary.js";
 
 /** The routes of the onboarding pages. */
 export const ONBOARDING_ROUTES: readonly PageRoute[] = [
-  { name: "onboarding.summary", pattern: "/app/admin/onboarding/summary", segments: {}, mount: () => summary() },
+  { name: "onboarding.summary", pattern: "/app/admin/onboarding/summary", segments: {}, mount: (_, ctx) => summary(ctx?.signal) },
   {
     name: "onboarding.step",
     pattern: "/app/admin/onboarding/{step}",
     segments: { step: isOnboardingStep },
-    mount: (p) => {
+    mount: (p, ctx) => {
       const s = p["step"] ?? "";
-      if (isOnboardingStep(s)) step(s);
+      if (isOnboardingStep(s)) step(s, ctx?.signal);
     },
   },
   {

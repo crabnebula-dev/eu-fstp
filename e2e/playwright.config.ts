@@ -235,6 +235,12 @@ function launchArgs(): string[] {
 const DEVSTACK_SPECS =
   /(^|[\\/])(i17-vault-origin-release|i20-passkey-not-offered-across-tenants|i77-management-login|r_lg_03_committee_grant_and_add_passkey_need_stepup|r-lg-04-sessions|r-nf-03-auth-and-vault-pages)\.spec\.ts$/;
 
+/**
+ * The page screenshots of `tools/screens/run.sh` (ADR-014): a project of
+ * their own, run once per tree, never by `tools/demo/run.sh e2e`.
+ */
+const SCREENS_SPECS = /(^|[\\/])screens[\\/][^\\/]+\.spec\.ts$/;
+
 /** The Playwright project of the M3 browser specs, which run against `fstp-devstack e2e`. */
 export const DEVSTACK_PROJECT = 'devstack';
 
@@ -264,9 +270,11 @@ export default defineConfig({
   // of design section 14.7, which need the real cell of `fstp-devstack
   // e2e` (`tools/devstack/run.sh e2e`). `demo` holds every other spec,
   // which runs against `fstp-e2e-cell` (`tools/demo/run.sh e2e`).
+  // `screens` holds the page screenshots of `tools/screens/run.sh`.
   projects: [
     { name: DEVSTACK_PROJECT, testMatch: DEVSTACK_SPECS, use: { browserName: 'chromium' } },
-    { name: 'demo', testIgnore: DEVSTACK_SPECS, use: { browserName: 'chromium' } },
+    { name: 'demo', testIgnore: [DEVSTACK_SPECS, SCREENS_SPECS], use: { browserName: 'chromium' } },
+    { name: 'screens', testMatch: SCREENS_SPECS, use: { browserName: 'chromium' } },
   ],
 });
 
