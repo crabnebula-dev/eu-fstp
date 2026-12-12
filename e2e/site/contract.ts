@@ -765,7 +765,8 @@ export async function tokenProblems(page: Page, scheme: Scheme, label: string): 
 /**
  * The R-NF-03 chip problems of the page: a chip or badge without text,
  * and a proposal state (`#proposal-state`, or a row with a `data-state`
- * holding a state name) not shown by a `.badge` with text.
+ * holding a state name) not shown by a `.badge` with text. The kit badge
+ * (`ui/kit.ts` `badge`, class `ui-badge`) is the same chip under its kit name.
  */
 export async function chipProblems(page: Page, label: string): Promise<{ problems: string[]; chips: number }> {
   const r = await page.evaluate((states) => {
@@ -780,12 +781,12 @@ export async function chipProblems(page: Page, label: string): Promise<{ problem
       (e) => e.id === 'proposal-state' || states.includes(e.getAttribute('data-state') ?? ''),
     );
     for (const e of stated) {
-      const badge = e.matches('.badge') ? e : e.querySelector('.badge');
+      const badge = e.matches('.badge, .ui-badge') ? e : e.querySelector('.badge, .ui-badge');
       const name = e.getAttribute('data-state') ?? e.id;
       if (badge === null) out.push(`the state ${name} is not shown by a .badge`);
       else if ((badge.textContent ?? '').trim() === '') out.push(`the .badge of state ${name} has no text`);
     }
-    return { out, chips: document.querySelectorAll('.badge').length };
+    return { out, chips: document.querySelectorAll('.badge, .ui-badge').length };
   }, [...STATE_NAMES]);
   return { problems: r.out.map((p) => `${label}: ${p}`), chips: r.chips };
 }

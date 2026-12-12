@@ -836,3 +836,66 @@ main :is(code, samp, kbd, .mono) { overflow-wrap: anywhere; }
     content: ""; position: absolute; top: 9px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--color-brand);
   }
 }
+
+/* Link rows (kit `linkRows`): each row a whole click target, with a quiet
+   chevron so a row reads as a way somewhere. The chevron is drawn with
+   borders and an empty `content`, so it never joins the link's
+   accessible name: the link text alone names the place. */
+.ui-links { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-surface-3); border-radius: var(--radius-md); background: var(--color-surface-0); }
+.ui-links > li { margin: 0; }
+.ui-links > li + li { border-top: 1px solid var(--color-surface-3); }
+.ui-links__item {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  padding: var(--space-2) var(--space-3); min-height: var(--space-9); box-sizing: border-box;
+  font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--weight-medium); color: var(--color-text-1);
+}
+a.ui-links__item { text-decoration: none; }
+a.ui-links__item::after {
+  content: ""; flex: none; width: 0.45em; height: 0.45em; margin-right: 0.2em;
+  border-top: 1.5px solid var(--color-text-3); border-right: 1.5px solid var(--color-text-3); transform: rotate(45deg);
+}
+a.ui-links__item:hover { background: var(--color-surface-1); text-decoration: none; }
+a.ui-links__item:hover::after { border-color: var(--color-text-1); }
+a.ui-links__item:focus-visible { outline: var(--focus-outline); outline-offset: -2px; border-radius: var(--radius-md); }
+.ui-links > li:first-child > .ui-links__item { border-radius: var(--radius-md) var(--radius-md) 0 0; }
+.ui-links > li:last-child > .ui-links__item { border-radius: 0 0 var(--radius-md) var(--radius-md); }
+.ui-links > li:only-child > .ui-links__item { border-radius: var(--radius-md); }
+.ui-links--plain .ui-links__item { font-weight: var(--weight-regular); color: var(--color-text-2); }
+
+/* A row of small facts (kit `metaLine`). */
+.ui-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0 0 var(--space-4); font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--color-text-3); }
+
+/* Actions at the foot of a card, as a list when each is a piece of work. */
+.ui-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); list-style: none; margin: 0; padding: 0; }
+.ui-actions > li { margin: 0; max-width: 100%; }
+.ui-actions + .ui-links { margin-top: var(--space-4); }
+/* A long work name wraps inside its button rather than widening the page. */
+.ui-actions .ui-button { white-space: normal; text-align: center; padding-top: var(--space-2); padding-bottom: var(--space-2); }
+
+/* A plain data table. */
+.ui-table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); line-height: var(--leading-sm); }
+.ui-table caption { text-align: start; font-weight: 600; color: var(--color-text-1); padding-bottom: var(--space-2); }
+.ui-table th { text-align: start; font-weight: var(--weight-medium); color: var(--color-text-3); background: transparent; border-bottom: 1px solid var(--color-surface-3); padding: var(--space-2) var(--space-3); }
+.ui-table td { border-bottom: 1px solid var(--color-surface-3); padding: var(--space-2) var(--space-3); }
+.ui-table tr:last-child td { border-bottom: 0; }
+.ui-table .ui-table__num { text-align: end; font-variant-numeric: tabular-nums; }
+
+/* The home page "Your work" (home/view.ts): notices, then the cards
+   beside the "Other places" aside, one column on narrow screens. */
+.home-intro p { margin: var(--space-2) 0 0; color: var(--color-text-2); font-size: var(--text-sm); line-height: var(--leading-sm); max-width: 42rem; }
+.home-notices { display: grid; gap: var(--space-3); margin-bottom: var(--space-6); }
+.home-notices > .ui-callout { margin: 0; }
+.home-notices .ui-callout p { margin: 0; }
+.home-notices a { font-weight: var(--weight-medium); }
+.home-layout { display: grid; gap: var(--space-6); grid-template-columns: minmax(0, 1fr) minmax(15rem, 18rem); align-items: start; }
+@media (max-width: 64rem) { .home-layout { grid-template-columns: 1fr; } }
+.home-cards > .ui-card, .home-aside > .ui-card { margin-bottom: var(--space-5); }
+.home-card .ui-card__body:empty { display: none; }
+.home-card--primary { border-color: var(--color-border-strong); }
+.home-card .journey-links ul { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); list-style: none; margin: 0 0 var(--space-4); padding: 0; }
+.home-card .journey-links li { margin: 0; }
+.home-card .journey-links a { font-size: var(--text-sm); color: var(--color-text-2); text-decoration: underline; text-underline-offset: 2px; }
+.home-card .journey-links a:hover { color: var(--color-text-1); }
+.home-card .ui-card__body > :last-child { margin-bottom: 0; }
+/* Before activation the home has no aside: the cards keep a readable width. */
+.home-layout:not(:has(> .home-aside)) { grid-template-columns: minmax(0, 48rem); }
