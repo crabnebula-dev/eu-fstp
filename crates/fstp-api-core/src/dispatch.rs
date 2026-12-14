@@ -87,7 +87,8 @@
 //!   of a plan the lead recorded first through `proposal.record_plan`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::future::Future;
+use std::future::{Future, ready};
+use std::pin::Pin;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use fstp_access::{
@@ -828,32 +829,54 @@ async fn steps<P: Seams>(call: &Call<'_, P>, op: &Op) -> Result<OpResult, ApiErr
     }
     // Step 4.
     rate_limits(call)?;
+    by_kind(call, op, verdict).await
+}
+
+/// The result of one call, on the heap.
+type OpFuture<'a> = Pin<Box<dyn Future<Output = Result<OpResult, ApiError>> + Send + 'a>>;
+
+/// Step 5 onwards for the operation's kind, as a boxed future (issue 85).
+///
+/// This is a plain function, so its stack frame is gone before the
+/// kind's future is first polled. Inside the `async fn` [`steps`], every
+/// kind's future shared one state, and a debug build reserved that whole
+/// state on the worker stack on each poll, under the kind's own frames.
+fn by_kind<'a, P: Seams>(
+    call: &'a Call<'_, P>,
+    op: &'a Op,
+    verdict: ChannelVerdict,
+) -> OpFuture<'a> {
+    let spec = call.spec;
     match spec.kind {
-        OpKind::Command(_) => command(call, op, verdict).await,
-        OpKind::Read(kind) => read(call, op, kind).await,
-        OpKind::Pending(PendingKind::Confirm) => confirm(call, op).await,
-        OpKind::Pending(PendingKind::Discard) => discard(call, op).await,
-        OpKind::Agent(kind) => agent(call, op, kind).await,
-        OpKind::M3Port(kind) => m3_port(call, op, kind).await,
+        OpKind::Command(_) => Box::pin(command(call, op, verdict)),
+        OpKind::Read(kind) => Box::pin(read(call, op, kind)),
+        OpKind::Pending(PendingKind::Confirm) => Box::pin(confirm(call, op)),
+        OpKind::Pending(PendingKind::Discard) => Box::pin(discard(call, op)),
+        OpKind::Agent(kind) => Box::pin(agent(call, op, kind)),
+        OpKind::M3Port(kind) => Box::pin(m3_port(call, op, kind)),
         OpKind::Creator(_) | OpKind::Bridge(_) | OpKind::Import(_) => {
-            creator_ops::command(call, op, verdict, None).await
+            Box::pin(creator_ops::command(call, op, verdict, None))
         }
-        OpKind::Tenant(kind) => tenant::command(call, op, kind, verdict, None).await,
-        OpKind::Finding(fstp_access::FindingKind::Mark) => finding_mark(call, op).await,
-        OpKind::Finding(fstp_access::FindingKind::RequestRerun) => finding_rerun(call, op).await,
-        OpKind::Finding(fstp_access::FindingKind::RecordClient) => assess::submit(call, op).await,
+        OpKind::Tenant(kind) => Box::pin(tenant::command(call, op, kind, verdict, None)),
+        OpKind::Finding(fstp_access::FindingKind::Mark) => Box::pin(finding_mark(call, op)),
+        OpKind::Finding(fstp_access::FindingKind::RequestRerun) => {
+            Box::pin(finding_rerun(call, op))
+        }
+        OpKind::Finding(fstp_access::FindingKind::RecordClient) => {
+            Box::pin(assess::submit(call, op))
+        }
         OpKind::Finding(fstp_access::FindingKind::ReleaseIntegrity) => {
-            integrity::release(call, op).await
+            Box::pin(integrity::release(call, op))
         }
         // `Record`, `Regenerate` and `RecordRefusals` are the assessor's,
         // through no route.
-        OpKind::Finding(_) => Err(call.refuse(ApiError::NotImplemented(
+        OpKind::Finding(_) => Box::pin(ready(Err(call.refuse(ApiError::NotImplemented(
             "a finding command that only the assessor issues",
-        ))),
-        OpKind::Public(kind) => public::read(call, op, kind).await,
-        OpKind::Grant(kind) => grant::command(call, op, kind).await,
+        ))))),
+        OpKind::Public(kind) => Box::pin(public::read(call, op, kind)),
+        OpKind::Grant(kind) => Box::pin(grant::command(call, op, kind)),
         OpKind::Batch(fstp_access::BatchKind::Assignments) => {
-            assign_batch::command(call, op, verdict).await
+            Box::pin(assign_batch::command(call, op, verdict))
         }
     }
 }
