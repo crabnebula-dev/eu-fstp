@@ -700,6 +700,14 @@ fn drill_line(d: &fstp_obs::drill_status::DrillStatus, now: i64) {
     }
 }
 
+/// The release line of the status screen: the live release, when there
+/// is one.
+fn release_line(layout: &Layout) {
+    if let Some(live) = crate::upgrade::live(&crate::upgrade::Places::of(layout)) {
+        out(&[Part::T("  release    "), Part::Name(live.as_str())]);
+    }
+}
+
 /// Prints the status screen and returns the exit code. It also writes the
 /// host status file.
 #[must_use]
@@ -725,6 +733,7 @@ pub fn run(layout: &Layout) -> u8 {
     }
     let f = &s.findings;
     out(&[Part::T("")]);
+    release_line(layout);
     match f.route_current {
         Some(true) => out(&[Part::T("  route      current")]),
         Some(false) => out(&[Part::T(
