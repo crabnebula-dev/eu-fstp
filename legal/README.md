@@ -65,7 +65,7 @@ Daniel's instruction of 2026-11-21: "I want you to draft all the legal texts, bu
 
 **Q7. Funder profile wording store. Answered by Daniel, 2026-11-22.** Built by ADR-036: a store of approved texts behind the wording refs, the status `approved`, and profile `horizon-europe` version 2. Version 1 never changes.
 
-**Q8. The drafted Guide still holds markers.** `funder-profiles/horizon-europe/guide.v1.md` keeps one `TODO(legal)` line in each of sections 9 and 11. Each asks Daniel to verify the drafted text against the signed grant agreement. Section 12 holds a third marker, for the Portal Privacy Statement address (Q3). With these markers, `LegalWordingPending` still fails, as it should. Once Daniel clears all three, the file passes I-66.
+**Q8. The drafted Guide still holds markers.** `funder-profiles/horizon-europe/guide.v1.md` keeps one `TODO(legal)` line in each of sections 9 and 11. Each asks Daniel to verify the drafted text against the signed grant agreement. Section 12 holds two more: one for the Portal Privacy Statement address (Q3), and one for the list of people and bodies who read proposals (issue #107). With these markers, `LegalWordingPending` still fails, as it should. Once Daniel clears all four, the file passes I-66.
 
 ## Inventory of `TODO(legal)` markers
 
