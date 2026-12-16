@@ -82,7 +82,7 @@ The same reviewers may ask questions and suggest changes. You have {{P-07}} to a
 
 ### Ranking and independent review
 
-The committee ranks proposals and sets a cut-off based on quality and the remaining budget. An independent review committee then checks eligibility and frugality of each selected proposal. If it raises a concern, we tell you. Your proposal then moves to the next call and returns to independent review there. If no later call is planned, it is declined.
+The committee ranks proposals and sets a cut-off based on quality and the remaining budget. An independent review committee then checks eligibility and frugality of each selected proposal. If it raises a concern, we tell you. If a later call of this programme is already published, your proposal returns to independent review when that call opens. Otherwise it is declined.
 
 ### About reviews
 
@@ -161,9 +161,9 @@ Proposals are confidential. Only these people and bodies read them, each for the
 
 - the coordinator's team at {{coordinator.name}}, which runs the call, checks eligibility and handles complaints,
 - the reviewers assigned to your proposal,
-- the committee that ranks proposals,
+- the committee that ranks proposals: depending on the call's rules, its members read your full proposal or only a summary, the scores and the reviewers' reasons,
 - for selected proposals, the independent review committee,
-- an AI system that produces findings for the reviewers, after names, contact details, bank details and addresses are replaced with placeholders,
+- an AI system that produces findings for the reviewers, and the company that provides it, after names, contact details, bank details and addresses are replaced with placeholders,
 - the granting authority and the EU bodies entitled to check or audit the action, such as OLAF and the European Court of Auditors.
 
 SYNTHETIC TEST WORDING. NOT LEGAL TEXT. This line of the synthetic e2e profile stands in for the approved list of readers.

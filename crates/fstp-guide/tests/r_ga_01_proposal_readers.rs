@@ -21,16 +21,16 @@ const READERS_SNAPSHOT: &str = "<p>Proposals are confidential. Only these people
 <ul>\
 <li>the coordinator's team at <span class=\"guide-value\">Synthetic coordinator name</span>, which runs the call, checks eligibility and handles complaints,</li>\
 <li>the reviewers assigned to your proposal,</li>\
-<li>the committee that ranks proposals,</li>\
+<li>the committee that ranks proposals: depending on the call's rules, its members read your full proposal or only a summary, the scores and the reviewers' reasons,</li>\
 <li>for selected proposals, the independent review committee,</li>\
-<li>an AI system that produces findings for the reviewers, after names, contact details, bank details and addresses are replaced with placeholders,</li>\
+<li>an AI system that produces findings for the reviewers, and the company that provides it, after names, contact details, bank details and addresses are replaced with placeholders,</li>\
 <li>the granting authority and the EU bodies entitled to check or audit the action, such as OLAF and the European Court of Auditors.</li>\
 </ul>\
 <p>TODO(legal): approve this list of the people and bodies who read proposals.</p>\
 <p>Identity data is requested only at contract negotiation.</p>";
 
 /// The sentences section 6 adds for an independent review concern.
-const CONCERN: &str = "If it raises a concern, we tell you. Your proposal then moves to the next call and returns to independent review there. If no later call is planned, it is declined.";
+const CONCERN: &str = "If it raises a concern, we tell you. If a later call of this programme is already published, your proposal returns to independent review when that call opens. Otherwise it is declined.";
 
 /// The marker line of the readers list in the template.
 const READERS_MARKER: &str =
@@ -122,12 +122,37 @@ fn r_ir_02_guide_says_what_follows_an_independent_review_concern() {
     );
 }
 
-/// R-GA-01, #107: the changed applicant text names no spec ID. The check
-/// itself finds one in a text that holds it.
+/// The template's own applicant text: the body after the header, which
+/// is never rendered, with every `{{...}}` placeholder taken out. What
+/// remains is the text the template itself puts in front of applicants.
+fn template_text() -> String {
+    let body = SPEC_TEMPLATE
+        .split_once("\n---\n")
+        .map_or(SPEC_TEMPLATE, |(_, body)| body);
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(open) = rest.find("{{") {
+        out.push_str(&rest[..open]);
+        let close = rest[open..].find("}}").expect("an unclosed placeholder");
+        out.push(' ');
+        rest = &rest[open + close + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// R-GA-01, #107: the changed applicant text names no spec ID, and
+/// neither does any text the template itself writes. Values bound into
+/// placeholders come from the programme, not the template. The check
+/// itself finds an ID in a text that holds one.
 #[test]
 fn r_ga_01_readers_and_concern_text_hold_no_spec_id() {
     assert_eq!(spec_id(READERS_SNAPSHOT), None, "{READERS_SNAPSHOT}");
     assert_eq!(spec_id(CONCERN), None, "{CONCERN}");
+    let text = template_text();
+    assert!(text.contains("Only these people and bodies read them"));
+    assert!(!text.contains("{{"), "every placeholder is taken out");
+    assert_eq!(spec_id(&text), None);
     assert_eq!(spec_id("see P-04 here"), Some("P-0"));
     assert_eq!(spec_id("ADR-033"), Some("ADR-0"));
     assert_eq!(spec_id("Funding & Tenders, COVID-free, X-ray"), None);
