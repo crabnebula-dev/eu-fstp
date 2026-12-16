@@ -627,10 +627,11 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
 /**
  * The assigned reviewer's request page (R-PR-08, lane m5/polish-access). A committee member
  * reads no `payment.status`, so the page reads `payment.line_review_view`, which the cell
- * serves to the declared, conflict-free assigned reviewer while the request is UNDER_REVIEW.
- * It shows the request with the same labels and chips as the full page, each line with its
- * evidence, and the line review forms. Once the last line is decided the view closes, and the
- * page says the review is complete. `true` when it rendered the page.
+ * serves to the declared, conflict-free assigned reviewer while the request is UNDER_REVIEW,
+ * or ACCEPTED while a milestone's deliverables wait for the committee (R-PR-13). It shows the
+ * request with the same labels and chips as the full page, each line with its evidence, the
+ * line review forms and the deliverables forms. Once the last decision is recorded the view
+ * closes, and the page says the review is complete. `true` when it rendered the page.
  */
 async function reviewerFallback(
   env: PageEnv,

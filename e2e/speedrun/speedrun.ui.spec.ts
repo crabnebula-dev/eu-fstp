@@ -143,8 +143,17 @@ test.describe('payment path by clicking', () => {
     const n = await forms.count();
     expect(n, 'the line review offers a form per line').toBeGreaterThan(0);
     for (let i = n - 1; i >= 0; i -= 1) {
-      // The last decision closes the view, so the forms are decided from the last one up.
+      // Each decision reloads the view, so the forms are decided from the last one up.
       const id = await forms.nth(i).getAttribute('id');
+      await press(r1.page, `#${id ?? ''} button[type="submit"]`, '#page-status:not(:empty)');
+    }
+    // R-PR-13, I-98: the accepted request stays with R1 until the deliverables of each
+    // milestone are accepted. The last acceptance closes the view.
+    const deliver = r1.page.locator('form[id^="pay-deliverables-form-"]');
+    await expect(deliver.first()).toBeVisible();
+    const m = await deliver.count();
+    for (let i = m - 1; i >= 0; i -= 1) {
+      const id = await deliver.nth(i).getAttribute('id');
       await press(r1.page, `#${id ?? ''} button[type="submit"]`, i === 0 ? '#pay-review-complete' : '#page-status:not(:empty)');
     }
     await expect(r1.page.locator('#pay-review-complete')).toBeVisible();
