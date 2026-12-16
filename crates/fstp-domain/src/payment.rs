@@ -1109,12 +1109,14 @@ fn chain_of(request: RequestId, r: &Request) -> Result<PaymentChain<LinesAccepte
 }
 
 /// I-98: refuses unless the deliverables of every milestone of `r` with a
-/// line approved above zero are accepted under the P-80 in force.
+/// line approved above zero are accepted under the P-80 in force, and no
+/// milestone of `r` has rejected deliverables, whatever its line amounts.
 fn require_accepted_deliverables(state: &State, r: &Request) -> Result<(), Refusal> {
     let needed = p80(state, r.grant)?;
-    if r.approved_milestones()
-        .into_iter()
-        .all(|m| r.deliverable_status(m, needed) == DeliverableStatus::Accepted)
+    if !r.deliverables_rejected()
+        && r.approved_milestones()
+            .into_iter()
+            .all(|m| r.deliverable_status(m, needed) == DeliverableStatus::Accepted)
     {
         Ok(())
     } else {

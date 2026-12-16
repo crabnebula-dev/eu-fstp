@@ -163,6 +163,39 @@ fn rejection_blocks_and_closes(b: Backend) {
     s.invariants().unwrap_or_else(|e| panic!("{e}"));
 }
 
+/// I-98, R-PR-13: a rejection blocks approval even when the rejected
+/// milestone's line ends at zero. R1 rejects the second milestone while its
+/// line is undecided, R3 then approves that line at zero and the first in
+/// full, and R1 accepts the first milestone.
+fn rejection_blocks_a_zero_line(b: Backend) {
+    let mut s = MoneyStory::new(&setup(), b).unwrap_or_else(|e| panic!("setup: {e}"));
+    s.execute(PC)
+        .unwrap_or_else(|e| panic!("c granted and in execution: {e}"));
+    let (l1, l2) = (LineId::from_raw(137_011), LineId::from_raw(137_012));
+    let (m0, m1) = (milestone_n(PC, 0), milestone_n(PC, 1));
+    s.run(&request_payment(LC, REQ, PC, &[(l1, m0, 200), (l2, m1, 200)]).unwrap())
+        .unwrap_or_else(|e| panic!("c claims both milestones: {e}"));
+    s.run(&decide_deliverables(R1, REQ, m1, Verdict::Reject))
+        .unwrap_or_else(|e| panic!("R-PR-13: R1 rejects the second milestone: {e}"));
+    s.run(&accept_line(R3, REQ, l2, 0, true).unwrap())
+        .unwrap_or_else(|e| panic!("I-60: R3 approves the second line at zero: {e}"));
+    s.run(&accept_line(R3, REQ, l1, 200, false).unwrap())
+        .unwrap_or_else(|e| panic!("R3 approves the first line: {e}"));
+    s.run(&decide_deliverables(R1, REQ, m0, Verdict::Accept))
+        .unwrap_or_else(|e| panic!("R1 accepts the first milestone: {e}"));
+    assert_eq!(state(&s), Some(RequestState::Accepted));
+    s.refused(&approve_payment(FINREL, REQ))
+        .unwrap_or_else(|e| panic!("I-98: a rejected milestone blocks approval: {e}"));
+    let close = Ext::ClosePaymentRequest { request: REQ };
+    assert!(
+        s.ext(Actor::Account(STAFF_PM), close)
+            .unwrap_or_else(|e| panic!("{close:?}: {e}"))
+            .is_some(),
+        "R-PR-13: the blocked request closes"
+    );
+    s.invariants().unwrap_or_else(|e| panic!("{e}"));
+}
+
 /// P-80 fails closed: a value that is not a whole number of at least 1
 /// refuses the approval.
 fn unreadable_p80_fails_closed(b: Backend) {
@@ -200,6 +233,13 @@ fn r_pr_13_changes_requested_returns_the_request() {
 fn r_pr_13_rejection_blocks_approval_and_closes() {
     rejection_blocks_and_closes(Backend::Production);
     rejection_blocks_and_closes(Backend::Reference);
+}
+
+/// I-98, R-PR-13: a rejection blocks approval though its line ends at zero.
+#[test]
+fn i98_r_pr_13_rejection_blocks_approval_of_a_zero_line() {
+    rejection_blocks_a_zero_line(Backend::Production);
+    rejection_blocks_a_zero_line(Backend::Reference);
 }
 
 /// I-98, P-80: an unreadable P-80 refuses the approval.

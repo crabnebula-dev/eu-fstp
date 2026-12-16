@@ -315,11 +315,14 @@ impl RefRequest {
     }
 
     /// I-98: whether every milestone with a line approved above zero has
-    /// accepted deliverables.
+    /// accepted deliverables, and no milestone of the request has rejected
+    /// ones (a rejection is final, whatever the line amounts).
     pub fn ready_for_approval(&self, needed: usize) -> bool {
-        self.approved_milestones()
-            .into_iter()
-            .all(|m| self.deliverables_accepted(m, needed))
+        !self.deliverables_rejected()
+            && self
+                .approved_milestones()
+                .into_iter()
+                .all(|m| self.deliverables_accepted(m, needed))
     }
 
     /// The reviewers who accepted deliverables of the request (SoD-19).

@@ -98,7 +98,7 @@ LLM findings may compare deliverables with the promised scope. They are advisory
 ## Rules
 
 - Acceptance requires passed checks and recorded snapshots (I-32).
-- Finance approval needs accepted deliverables for every line approved above zero (I-98).
+- Finance approval needs accepted deliverables for every line approved above zero, and no rejected deliverables in the request (I-98).
 - Approver and releaser are different persons (I-05).
 - The committee members who accepted the deliverables of a request are neither its finance approver nor its payment releaser (SoD-19).
 - Released totals never exceed the contract amount (I-31).
@@ -128,7 +128,7 @@ Payment records, contract templates, messages and exports use the legal nature s
 - **I-59** Every line references a milestone of the same grant in its effective contract version.
 - **I-60** An approved line amount never exceeds the requested amount. A lower approval carries a recorded reason.
 - **I-61** An amendment never sets a milestone amount below its paid plus pending amount.
-- **I-98** A request is approved for payment only if, for every milestone with a line approved above zero, P-80 distinct assigned reviewers accepted its deliverables in that request and none rejected them.
+- **I-98** A request is approved for payment only if, for every milestone with a line approved above zero, P-80 distinct assigned reviewers accepted its deliverables in that request, and no milestone of the request has rejected deliverables, whatever its line amounts.
 
 ## Evidence for partial claims (P-65)
 

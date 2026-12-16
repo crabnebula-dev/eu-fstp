@@ -219,4 +219,12 @@ test("i98_deliverables_ready_follows_approved_lines", () => {
   eq(deliverablesReady(accepted), true, "a line approved at zero needs no acceptance");
   const rejected = { ...r, deliverables: [{ milestone: "9", status: "rejected" as const, acceptances: 0, needed: 1 }] };
   eq(deliverablesReady(rejected), false, "rejected");
+  const zeroRejected = {
+    ...r,
+    deliverables: [
+      { milestone: "9", status: "accepted" as const, acceptances: 1, needed: 1 },
+      { milestone: "11", status: "rejected" as const, acceptances: 0, needed: 1 },
+    ],
+  };
+  eq(deliverablesReady(zeroRejected), false, "a rejection blocks even on a line approved at zero");
 });

@@ -693,8 +693,11 @@ export function deliverablesBody(choice: DeliverableChoice, reason: string): Rec
   return { outcome: { type, reason: reason.trim() } };
 }
 
-/** I-98: whether every milestone with a line approved above zero has accepted deliverables. */
+/** I-98: whether every milestone with a line approved above zero has accepted deliverables, and none has rejected ones. */
 export function deliverablesReady(r: RequestRow): boolean {
+  if (r.deliverables.some((d) => d.status === "rejected")) {
+    return false;
+  }
   const approved = new Set(r.lines.filter((l) => l.approved !== null && !/^0+(\.0+)?$/.test(l.approved)).map((l) => l.milestone));
   return [...approved].every((m) => r.deliverables.some((d) => d.milestone === m && d.status === "accepted"));
 }
