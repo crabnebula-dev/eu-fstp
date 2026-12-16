@@ -493,7 +493,7 @@ programme_fields! {
         #[doc = "P-81: minimum call open period in calendar months, checked at publication."]
         p81_min_open_period: P81(Months), Policy, [P81], importable true, bound [];
     }
-    /// Step 6, money: P-04, P-05, P-27, P-34, P-36, P-59, P-65 to P-67,
+    /// Step 6, money: P-04, P-05, P-27, P-34, P-36, P-59, P-65 to P-67, P-80,
     /// the amount criteria.
     money: MoneyStep = Money(6) {
         #[doc = "The criteria for the exact amount (I-48, Guide `{{annexe.amount_criteria}}`). Interim, pending Daniel."]
@@ -516,6 +516,8 @@ programme_fields! {
         p66_reallocation: P66(Reallocation), Policy, [P66], importable true, bound [];
         #[doc = "P-67: unclaimed milestone balances at grant end."]
         p67_unclaimed_balances: P67(UnclaimedBalances), Policy, [P67], importable true, bound [];
+        #[doc = "P-80: distinct assigned reviewers who accept a milestone's deliverables before finance approval (R-PR-13, I-98)."]
+        p80_deliverable_acceptances: P80(NonZeroU16), Policy, [P80], importable true, bound [];
     }
     /// Step 7, contract: P-29, P-30, P-44, P-47 to P-49, and the flow-down
     /// obligations (I-49).
