@@ -435,6 +435,65 @@ fn r_pr_01_mailbox_payment_messages_follow_the_request() {
     assert!(requests_of(&mailbox(&mut seed, RELEASER), "payment.release").contains(&accepted));
 }
 
+/// R-PR-13, I-98: an accepted request stays in the reviewer's mailbox
+/// while its deliverables wait, as the line review view does. Once they are
+/// rejected it reaches neither the reviewer, whose view is closed, nor
+/// finance.
+#[test]
+fn r_pr_13_mailbox_review_follows_open_deliverables() {
+    let w = world(StateTag::InExecution);
+    let r = w.targets.request.expect("a request under review");
+    let line = w.targets.line.expect("its line");
+    let mut seed = seeder(w);
+    let request = fstp_domain::id::RequestId::from_raw(r);
+    let l = fstp_domain::id::LineId::from_raw(line);
+    m5_checks(
+        &mut seed,
+        request,
+        l,
+        fstp_domain::payment::CheckPhase::Acceptance,
+    )
+    .unwrap();
+    seed.api(
+        REVIEWER,
+        POST,
+        &format!("/payment-requests/{r}/lines/{line}/decision"),
+        &obj(vec![("approved", s("100.00")), ("currency", s("EUR"))]),
+    )
+    .unwrap();
+    let milestone = seed
+        .ports
+        .engine
+        .state()
+        .core
+        .payments()
+        .summaries()
+        .find(|q| q.request == request)
+        .and_then(|q| q.lines.first().map(|x| x.milestone))
+        .expect("the milestone");
+    let id = r.to_string();
+    assert!(requests_of(&mailbox(&mut seed, REVIEWER), "payment.review").contains(&id));
+    assert!(!requests_of(&mailbox(&mut seed, FINANCE), "payment.approve").contains(&id));
+    seed.api(
+        REVIEWER,
+        POST,
+        &format!(
+            "/payment-requests/{r}/milestones/{}/deliverables",
+            milestone.raw()
+        ),
+        &obj(vec![(
+            "outcome",
+            obj(vec![
+                ("type", s("Rejected")),
+                ("reason", s("SYNTHETIC REASON")),
+            ]),
+        )]),
+    )
+    .unwrap();
+    assert!(!requests_of(&mailbox(&mut seed, REVIEWER), "payment.review").contains(&id));
+    assert!(!requests_of(&mailbox(&mut seed, FINANCE), "payment.approve").contains(&id));
+}
+
 /// T3, SoD-04, I-05, R-EX-04: a releaser who also holds the finance
 /// approver role and approved a request gets no release message for it,
 /// and still gets one for a request another person approved.
