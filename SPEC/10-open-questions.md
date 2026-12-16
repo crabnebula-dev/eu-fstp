@@ -77,7 +77,7 @@ O-23 is a consortium document change. L-01 to L-17 are legal checks for Daniel.
 
 | ID | Topic | Why it matters |
 | --- | --- | --- |
-| O-23 | Align the SuperSAFE DoA with the design: section 5 should call the support financial support as a grant rather than a "donation" (P-44); section 7 should not limit proposal access to CrabNebula staff; 8.a should state that partners take part in review and extend the no-benefit guarantee to every partner; the activity list in section 3 should be closed, since its last open-ended item conflicts with the closed list MGA 6.2.D.1 requires | The platform implements the resolved reading. An unaligned annex leaves a gap an auditor or reviewer could point to. |
+| O-23 | Align the SuperSAFE DoA with the design: section 5 should call the support financial support as a grant rather than a "donation" (P-44). Section 7 should not limit proposal access to CrabNebula staff. Section 8.a should state that partners take part in review, and extend the no-benefit guarantee to every partner. The activity list in section 3 should be closed, since its last open-ended item conflicts with the closed list MGA 6.2.D.1 requires. | The platform implements the resolved reading. An unaligned annex leaves a gap an auditor or reviewer could point to. |
 | L-01 | DPIA for LLM assessment of all submissions (`05-compliance/gdpr.md`) | Needed before the first live call that uses findings. |
 | L-02 | Legal basis for a minor's data before guardian consent, and whether Article 8 GDPR applies | Determines what the submission flow may collect from minors. |
 | L-03 | CRA category reading for the self-hosted product, given the identity vault component | Confirms Module A as the assessment route. |
