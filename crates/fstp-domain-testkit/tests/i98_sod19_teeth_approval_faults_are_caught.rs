@@ -4,8 +4,8 @@
 //! public structural `apply`. The first approves an accepted request
 //! before the committee accepted the deliverables of its approved lines,
 //! and `always("I-98")` must report it. The second lets a reviewer who
-//! accepted deliverables of the request approve it, and `always("SoD-19")`
-//! must report it. Each runs on production and on the references alone.
+//! accepted deliverables of the request approve it, and the third lets one
+//! release it. `always("SoD-19")` must report both. Each runs on production and on the references alone.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -14,7 +14,7 @@ use fstp_domain_testkit::harness::mc::tripwire;
 use fstp_domain_testkit::harness::teeth::{Injecting, expect_violation};
 use fstp_domain_testkit::mc::pay_model::{
     M_PAY_STATES, PayMc, PayState, fault_approved_without_deliverables, fault_deliverer_approves,
-    i98, sod19,
+    fault_deliverer_releases, i98, sod19,
 };
 use fstp_mc::{Property, check};
 
@@ -65,4 +65,17 @@ fn sod19_teeth_deliverable_acceptor_approving_is_caught() {
 #[test]
 fn sod19_teeth_deliverable_acceptor_approving_is_caught_on_the_reference() {
     caught(Backend::Reference, fault_deliverer_approves, "SoD-19");
+}
+
+/// SoD-19: a release by a reviewer who accepted the deliverables, and who
+/// approved no line and not the payment, is caught.
+#[test]
+fn sod19_teeth_deliverable_acceptor_releasing_is_caught() {
+    caught(Backend::Production, fault_deliverer_releases, "SoD-19");
+}
+
+/// SoD-19: the same fault is caught on the references alone.
+#[test]
+fn sod19_teeth_deliverable_acceptor_releasing_is_caught_on_the_reference() {
+    caught(Backend::Reference, fault_deliverer_releases, "SoD-19");
 }

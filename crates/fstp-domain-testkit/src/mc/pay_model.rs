@@ -438,6 +438,35 @@ pub fn fault_deliverer_approves(s: &PayState) -> Option<PayState> {
     Some(n)
 }
 
+/// SoD-19 fault: an engine that lets a reviewer who accepted deliverables
+/// of the request release it. The releaser approved no line and did not
+/// approve the payment, so only SoD-19 forbids it.
+pub fn fault_deliverer_releases(s: &PayState) -> Option<PayState> {
+    if s.divergence.is_some() || s.request() != Some(RequestState::PaymentApproved) {
+        return None;
+    }
+    let r = s.world.money.pay.requests.get(&REQ)?;
+    let approver = r.approver?;
+    let acceptors = r.acceptors();
+    let releaser = r
+        .deliverable_acceptors()
+        .into_iter()
+        .find(|a| !acceptors.contains(a) && *a != approver)?;
+    let rec = forge_release(
+        REQ,
+        r.grant,
+        &acceptors,
+        approver,
+        releaser,
+        crate::r#gen::money::record_file_of(REQ),
+    )
+    .ok()?;
+    let w = s.world.inject(&[rec]).ok()?;
+    let mut n = s.clone();
+    n.world = w;
+    Some(n)
+}
+
 // ---------------------------------------------------------------------------
 // The fstp-prop machine
 // ---------------------------------------------------------------------------
