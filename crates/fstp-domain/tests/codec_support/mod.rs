@@ -758,12 +758,15 @@ pub(crate) enum RecordTag {
     // J2, lane inv.
     TermsAccepted,
     GuidePublished,
+    // R-PR-13, I-98.
+    DeliverablesDecided,
 }
 
 impl RecordTag {
     /// Every tag: the M2 tags in declaration order of [`Record`], then the
-    /// tags of M4 changes D2 and D5, then the Guide record of R-GA-01.
-    pub(crate) const ALL: [RecordTag; 75] = [
+    /// tags of M4 changes D2 and D5, then the Guide record of R-GA-01, then
+    /// the deliverable outcome of R-PR-13.
+    pub(crate) const ALL: [RecordTag; 76] = [
         RecordTag::ProgrammeCreated,
         RecordTag::PolicyVersionRecorded,
         RecordTag::CallDrafted,
@@ -839,6 +842,7 @@ impl RecordTag {
         RecordTag::VoteDelegated,
         RecordTag::TermsAccepted,
         RecordTag::GuidePublished,
+        RecordTag::DeliverablesDecided,
     ];
 
     /// The payloads that only a witness or a core guard builds: the four of
@@ -954,6 +958,7 @@ impl RecordTag {
             Record::VoteDelegated { .. } => RecordTag::VoteDelegated,
             Record::TermsAccepted { .. } => RecordTag::TermsAccepted,
             Record::GuidePublished { .. } => RecordTag::GuidePublished,
+            Record::DeliverablesDecided { .. } => RecordTag::DeliverablesDecided,
         }
     }
 
@@ -1068,6 +1073,20 @@ pub(crate) fn digest(g: &mut Gen) -> ContentDigest {
 }
 
 /// A reference to free text held outside the ledger (ADR-007).
+/// A generated committee outcome on deliverables (R-PR-13): each of the
+/// three variants, the two with a reason carrying a generated one.
+pub(crate) fn deliverable_outcome(
+    g: &mut Gen,
+    d: &mut Draw,
+) -> fstp_domain::payment::DeliverableOutcome {
+    use fstp_domain::payment::DeliverableOutcome as O;
+    match g.usize_in(0..=2) {
+        0 => O::Accepted,
+        1 => O::ChangesRequested(text(g, d)),
+        _ => O::Rejected(text(g, d)),
+    }
+}
+
 pub(crate) fn text(g: &mut Gen, d: &mut Draw) -> TextRef {
     TextRef::new(id(g, d, TextId::from_raw), digest(g))
 }
@@ -2045,6 +2064,11 @@ pub(crate) fn command(g: &mut Gen, d: &mut Draw, k: CommandKind) -> G<Command> {
             proposal: id(g, d, ProposalId::from_raw),
             invitation: id(g, d, TeamInvitationId::from_raw),
         },
+        CommandKind::DecideDeliverables => Command::DecideDeliverables {
+            request: id(g, d, RequestId::from_raw),
+            milestone: id(g, d, MilestoneId::from_raw),
+            outcome: deliverable_outcome(g, d),
+        },
     })
 }
 
@@ -2481,6 +2505,12 @@ pub(crate) fn record(g: &mut Gen, d: &mut Draw, t: RecordTag) -> G<Record> {
             proposal: id(g, d, ProposalId::from_raw),
             invitation: id(g, d, TeamInvitationId::from_raw),
             joined: g.bool(),
+        },
+        RecordTag::DeliverablesDecided => Record::DeliverablesDecided {
+            request: id(g, d, RequestId::from_raw),
+            milestone: id(g, d, MilestoneId::from_raw),
+            by: id(g, d, AccountId::from_raw),
+            outcome: deliverable_outcome(g, d),
         },
         RecordTag::CutOffRoundOpened => Record::CutOffRoundOpened {
             round: id(g, d, DecisionId::from_raw),

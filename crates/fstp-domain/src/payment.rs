@@ -35,8 +35,18 @@
 //!   decision that makes it ACCEPTED needs both passed snapshots (I-32).
 //! - `RequestPaymentChanges`, by an assigned reviewer, on a request in
 //!   UNDER_REVIEW.
+//! - `DecideDeliverables`, by an assigned reviewer with a reviewer act, on
+//!   a milestone that a line of a request in UNDER_REVIEW or ACCEPTED
+//!   claims (R-PR-13, decided 2026-12-16). Each reviewer records one
+//!   outcome per milestone of the request. An acceptance needs the passed
+//!   acceptance checks (I-32). Changes requested returns the request to
+//!   CHANGES_REQUESTED. A rejection is final for that milestone of the
+//!   request. The deliverables are accepted once P-80 reviewers accepted
+//!   them and none rejected them, and no outcome is recorded after that.
 //! - `ApprovePayment`, by an active finance approver, on an ACCEPTED
-//!   request. A hardship request needs the vault's `HardshipEvidenceVerified`.
+//!   request. Every milestone with a line approved above zero needs
+//!   accepted deliverables (I-98), and the approver accepted none of them
+//!   (SoD-19). A hardship request needs the vault's `HardshipEvidenceVerified`.
 //! - `ReleasePayment`, by an active payment releaser, on a
 //!   PAYMENT_APPROVED request, through the chain above. Released plus this
 //!   request stays within the granted amount (I-31), and the vault must
@@ -45,7 +55,9 @@
 //!   RELEASED request.
 //! - `WithdrawPaymentRequest`, by the lead, before release.
 //! - `ClosePaymentRequest`, by the programme manager, on a request waiting
-//!   in CHECKS_FAILED or CHANGES_REQUESTED (O-51).
+//!   in CHECKS_FAILED or CHANGES_REQUESTED (O-51), or on a request in
+//!   UNDER_REVIEW or ACCEPTED with rejected deliverables, which can never
+//!   be approved (decided 2026-12-16).
 //!
 //! PAID, REJECTED, WITHDRAWN and CLOSED are terminal. The paid total of a
 //! grant is the approved amount of its released lines (I-64).
@@ -60,6 +72,11 @@
 //!   COMPLETED or TERMINATED. The counted sum of a closed grant is its paid
 //!   total (I-64), so a later release would raise it above what I-14
 //!   checked. Its open requests stay unclaimed under P-67.
+//! - P-80 is live, read as a JSON number of at least 1 from the
+//!   programme's live values when the guard runs. Without a value the
+//!   spec default 1 applies. A value that does not read refuses (fail
+//!   closed). The deliverable acceptors of SoD-19 are the reviewers who
+//!   accepted the deliverables of any milestone of the request.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -125,6 +142,36 @@ pub enum PaymentKind {
     Hardship(HardshipEvidenceId),
 }
 
+/// The committee outcome on the deliverables of one milestone of a payment
+/// request (R-PR-13, `payment-requests.md` Deliverable acceptance).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DeliverableOutcome {
+    /// The deliverables are accepted.
+    Accepted,
+    /// The request returns to the grantee with the requested changes.
+    ChangesRequested(TextRef),
+    /// The deliverables are rejected, with the reason. Final for that
+    /// milestone of the request.
+    Rejected(TextRef),
+}
+
+/// Where the committee stands on the deliverables of one milestone of a
+/// request, under the P-80 in force (R-PR-13, I-98). It names no reviewer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DeliverableStatus {
+    /// Fewer than P-80 acceptances and no rejection yet.
+    Open {
+        /// The distinct reviewers who accepted so far.
+        acceptances: usize,
+        /// The acceptances P-80 asks for.
+        needed: usize,
+    },
+    /// At least P-80 acceptances and no rejection.
+    Accepted,
+    /// A reviewer rejected them.
+    Rejected,
+}
+
 /// The phase of a run of the automated checks (I-32, R-PR-03).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CheckPhase {
@@ -175,16 +222,19 @@ pub struct PaymentChain<S> {
 }
 
 /// Every line of the request is decided. The acceptors approved a line
-/// above zero.
+/// above zero. The deliverable acceptors accepted the deliverables of a
+/// milestone of the request (SoD-19).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LinesAccepted {
     acceptors: BTreeSet<AccountId>,
+    deliverable_acceptors: BTreeSet<AccountId>,
 }
 
 /// The finance approver approved the payment.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Approved {
     acceptors: BTreeSet<AccountId>,
+    deliverable_acceptors: BTreeSet<AccountId>,
     approver: AccountId,
 }
 
@@ -210,12 +260,14 @@ impl<S> PaymentChain<S> {
 }
 
 impl PaymentChain<LinesAccepted> {
-    /// The chain of `request` whose lines `acceptors` decided, rebuilt from
-    /// the projection. It needs at least one acceptor.
+    /// The chain of `request` whose lines `acceptors` decided and whose
+    /// deliverables `deliverable_acceptors` accepted, rebuilt from the
+    /// projection. It needs at least one acceptor.
     fn lines_accepted(
         request: RequestId,
         grant: ProposalId,
         acceptors: BTreeSet<AccountId>,
+        deliverable_acceptors: BTreeSet<AccountId>,
     ) -> Result<PaymentChain<LinesAccepted>, Refusal> {
         if acceptors.is_empty() {
             return Err(wrong_state());
@@ -223,17 +275,25 @@ impl PaymentChain<LinesAccepted> {
         Ok(PaymentChain {
             request,
             grant,
-            state: LinesAccepted { acceptors },
+            state: LinesAccepted {
+                acceptors,
+                deliverable_acceptors,
+            },
         })
     }
 
-    /// The approval by the finance approver `by`.
+    /// The approval by the finance approver `by`, who accepted none of the
+    /// request's deliverables (SoD-19).
     pub fn approve(self, by: AccountId) -> Result<PaymentChain<Approved>, Refusal> {
+        if self.state.deliverable_acceptors.contains(&by) {
+            return Err(guard(RuleRef::Sod19));
+        }
         Ok(PaymentChain {
             request: self.request,
             grant: self.grant,
             state: Approved {
                 acceptors: self.state.acceptors,
+                deliverable_acceptors: self.state.deliverable_acceptors,
                 approver: by,
             },
         })
@@ -247,10 +307,14 @@ impl PaymentChain<LinesAccepted> {
 
 impl PaymentChain<Approved> {
     /// The only constructor of `Released`. The releaser `by` is not an
-    /// acceptor of any line and not the approver (I-05, SoD-04, R-EX-04).
+    /// acceptor of any line and not the approver (I-05, SoD-04, R-EX-04),
+    /// and accepted none of the request's deliverables (SoD-19).
     pub fn release(self, by: AccountId) -> Result<PaymentChain<Released>, Refusal> {
         if self.state.acceptors.contains(&by) || self.state.approver == by {
             return Err(guard(RuleRef::I05));
+        }
+        if self.state.deliverable_acceptors.contains(&by) {
+            return Err(guard(RuleRef::Sod19));
         }
         Ok(PaymentChain {
             request: self.request,
@@ -462,9 +526,75 @@ struct Request {
     approver: Option<AccountId>,
     /// The payment releaser.
     releaser: Option<AccountId>,
+    /// The committee outcomes on the deliverables, per milestone of the
+    /// request that has one (R-PR-13).
+    deliverables: BTreeMap<MilestoneId, Deliverables>,
+}
+
+/// The committee outcomes on the deliverables of one milestone of a
+/// request. Changes requested leaves no trace here: it returns the request.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+struct Deliverables {
+    /// The assigned reviewers who accepted them.
+    accepted: BTreeSet<AccountId>,
+    /// Whether a reviewer rejected them.
+    rejected: bool,
+}
+
+impl Deliverables {
+    /// Where they stand when `needed` acceptances are asked for (P-80).
+    fn status(&self, needed: usize) -> DeliverableStatus {
+        if self.rejected {
+            DeliverableStatus::Rejected
+        } else if self.accepted.len() >= needed {
+            DeliverableStatus::Accepted
+        } else {
+            DeliverableStatus::Open {
+                acceptances: self.accepted.len(),
+                needed,
+            }
+        }
+    }
 }
 
 impl Request {
+    /// Where the deliverables of `milestone` stand when `needed`
+    /// acceptances are asked for (P-80, I-98).
+    fn deliverable_status(&self, milestone: MilestoneId, needed: usize) -> DeliverableStatus {
+        self.deliverables
+            .get(&milestone)
+            .map_or(Deliverables::default().status(needed), |d| d.status(needed))
+    }
+
+    /// The milestones of the request, each once, in id order.
+    fn milestones(&self) -> BTreeSet<MilestoneId> {
+        self.lines.values().map(|l| l.milestone).collect()
+    }
+
+    /// The milestones with a line approved above zero: the ones whose
+    /// deliverables I-98 asks to be accepted before finance approval.
+    fn approved_milestones(&self) -> BTreeSet<MilestoneId> {
+        self.lines
+            .values()
+            .filter(|l| l.decision.is_some_and(|(_, a)| a.amount().minor() > 0))
+            .map(|l| l.milestone)
+            .collect()
+    }
+
+    /// The assigned reviewers who accepted the deliverables of any
+    /// milestone of the request (SoD-19).
+    fn deliverable_acceptors(&self) -> BTreeSet<AccountId> {
+        self.deliverables
+            .values()
+            .flat_map(|d| d.accepted.iter().copied())
+            .collect()
+    }
+
+    /// Whether a reviewer rejected the deliverables of a milestone of the
+    /// request, so it can never be approved.
+    fn deliverables_rejected(&self) -> bool {
+        self.deliverables.values().any(|d| d.rejected)
+    }
     /// The sum of the approved amounts of the decided lines. `None` when nothing.
     fn approved_total(&self) -> Option<NonNegAmount> {
         self.lines
@@ -522,6 +652,16 @@ impl PaymentState {
 
     fn of(&self, grant: ProposalId) -> impl Iterator<Item = &Request> {
         self.requests.values().filter(move |r| r.grant == grant)
+    }
+
+    /// The assigned reviewers who accepted deliverables of `request`
+    /// (SoD-19), so the mailbox offers them neither its approval nor its
+    /// release.
+    pub fn deliverable_acceptors(&self, request: RequestId) -> BTreeSet<AccountId> {
+        self.requests
+            .get(&request)
+            .map(Request::deliverable_acceptors)
+            .unwrap_or_default()
     }
 
     /// A read view of every request, in id order (M5 lane L-API). It
@@ -898,6 +1038,58 @@ fn check_changes(
     })
 }
 
+/// The checked `DecideDeliverables` (R-PR-13, decided 2026-12-16). The
+/// actor is an assigned reviewer of the grant, and the request is in
+/// UNDER_REVIEW or ACCEPTED. The milestone is one a line of the request
+/// claims, its deliverables are neither accepted under P-80 nor rejected,
+/// and the reviewer has not accepted them yet. An acceptance needs the
+/// passed acceptance checks with their snapshot (I-32).
+fn check_deliverables(
+    state: &State,
+    request: RequestId,
+    milestone: MilestoneId,
+    outcome: DeliverableOutcome,
+    ctx: &Ctx,
+) -> Result<LinePlan, Refusal> {
+    let r = request_of(state, request)?;
+    let (by, conflict) = reviewer(state, r.grant, ctx)?;
+    if !matches!(
+        r.status,
+        RequestStatus::UnderReview | RequestStatus::Accepted
+    ) {
+        return Err(wrong_state());
+    }
+    if !r.milestones().contains(&milestone) {
+        return Err(unknown());
+    }
+    let needed = p80(state, r.grant)?;
+    if !matches!(
+        r.deliverable_status(milestone, needed),
+        DeliverableStatus::Open { .. }
+    ) || r
+        .deliverables
+        .get(&milestone)
+        .is_some_and(|d| d.accepted.contains(&by))
+    {
+        return Err(wrong_state());
+    }
+    if outcome == DeliverableOutcome::Accepted && (r.submission.is_none() || r.acceptance.is_none())
+    {
+        return Err(guard(RuleRef::I32));
+    }
+    Ok(LinePlan {
+        record: Record::DeliverablesDecided {
+            request,
+            milestone,
+            by,
+            outcome,
+        },
+        grant: r.grant,
+        reviewer: by,
+        conflict,
+    })
+}
+
 /// Whether the grant is COMPLETED or TERMINATED. Its counted sum is then
 /// its paid total (I-64), so no further payment may be approved or
 /// released: a release would raise the sum I-14 counts.
@@ -913,7 +1105,21 @@ fn chain_of(request: RequestId, r: &Request) -> Result<PaymentChain<LinesAccepte
     if r.lines.values().any(|l| l.decision.is_none()) {
         return Err(wrong_state());
     }
-    PaymentChain::lines_accepted(request, r.grant, r.acceptors())
+    PaymentChain::lines_accepted(request, r.grant, r.acceptors(), r.deliverable_acceptors())
+}
+
+/// I-98: refuses unless the deliverables of every milestone of `r` with a
+/// line approved above zero are accepted under the P-80 in force.
+fn require_accepted_deliverables(state: &State, r: &Request) -> Result<(), Refusal> {
+    let needed = p80(state, r.grant)?;
+    if r.approved_milestones()
+        .into_iter()
+        .all(|m| r.deliverable_status(m, needed) == DeliverableStatus::Accepted)
+    {
+        Ok(())
+    } else {
+        Err(guard(RuleRef::I98))
+    }
 }
 
 /// The records of the payment commands that ask the vault nothing.
@@ -948,6 +1154,7 @@ fn decide_plain(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, 
             if r.status != RequestStatus::Accepted || grant_closed(state, r.grant)? {
                 return Err(wrong_state());
             }
+            require_accepted_deliverables(state, r)?;
             let approved = chain_of(*request, r)?.approve(by)?;
             Ok(vec![Record::PaymentApproved {
                 request: approved.request(),
@@ -1014,10 +1221,17 @@ fn decide_plain(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, 
         Command::ClosePaymentRequest { request, reason } => {
             let r = request_of(state, *request)?;
             let by = holder(state, r.grant, Role::ProgrammeManager, ctx)?;
-            if !matches!(
+            let waiting = matches!(
                 r.status,
                 RequestStatus::ChecksFailed | RequestStatus::ChangesRequested
-            ) {
+            );
+            // Decided 2026-12-16: rejected deliverables block approval for
+            // good, so the request may be closed while it waits in review.
+            let blocked = matches!(
+                r.status,
+                RequestStatus::UnderReview | RequestStatus::Accepted
+            ) && r.deliverables_rejected();
+            if !waiting && !blocked {
                 return Err(wrong_state());
             }
             Ok(vec![Record::PaymentRequestClosed {
@@ -1042,6 +1256,11 @@ fn review_plan(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Option<LinePla
         Command::RequestPaymentChanges { request, reason } => {
             check_changes(state, *request, *reason, ctx).map(Some)
         }
+        Command::DecideDeliverables {
+            request,
+            milestone,
+            outcome,
+        } => check_deliverables(state, *request, *milestone, *outcome, ctx).map(Some),
         _ => Ok(None),
     }
 }
@@ -1070,6 +1289,58 @@ fn p36(state: &State, grant: ProposalId) -> Result<Days, Refusal> {
     days.and_then(|d| u16::try_from(d).ok())
         .map(Days::new)
         .ok_or(refused)
+}
+
+/// The P-80 of the programme of `grant`: how many distinct assigned
+/// reviewers must accept a milestone's deliverables (R-PR-13, I-98). Its
+/// live value is a JSON number of at least 1, as `fstp-programme` records
+/// it. Without a value the spec default 1 applies. A value that does not
+/// read as such a number refuses, so the approval fails closed.
+fn p80(state: &State, grant: ProposalId) -> Result<usize, Refusal> {
+    let refused = guard(RuleRef::Param(ParamId::P80));
+    let s = subject(state, grant)?;
+    let live = crate::policy::live_values(state, s.programme).ok_or(refused)?;
+    let Some(value) = live.opaque.get(&ParamId::P80) else {
+        return Ok(1);
+    };
+    match fstp_json::parse(value.as_str().as_bytes()).map_err(|_| refused)? {
+        fstp_json::Value::Number(n) => n
+            .as_u64()
+            .filter(|n| *n >= 1)
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or(refused),
+        _ => Err(refused),
+    }
+}
+
+/// The committee outcome on the deliverables of each milestone of
+/// `request`, in milestone id order, under the P-80 in force (R-PR-13).
+/// `None` for an unknown request or when P-80 does not read. It names no
+/// reviewer, so it can be shown to the grantee.
+pub fn deliverables_of(
+    state: &State,
+    request: RequestId,
+) -> Option<Vec<(MilestoneId, DeliverableStatus)>> {
+    let r = state.payments.requests.get(&request)?;
+    let needed = p80(state, r.grant).ok()?;
+    Some(
+        r.milestones()
+            .into_iter()
+            .map(|m| (m, r.deliverable_status(m, needed)))
+            .collect(),
+    )
+}
+
+/// Whether finance may approve `request` now as far as its deliverables
+/// go (I-98): every milestone with a line approved above zero has accepted
+/// deliverables. The mailbox reads it, so it offers no approval the
+/// guard would refuse.
+pub fn deliverables_ready(state: &State, request: RequestId) -> bool {
+    state
+        .payments
+        .requests
+        .get(&request)
+        .is_some_and(|r| require_accepted_deliverables(state, r).is_ok())
 }
 
 /// The vault question of an approval or a release, with the rule a "no"
@@ -1237,8 +1508,35 @@ pub(crate) fn apply(
                     acceptance: None,
                     approver: None,
                     releaser: None,
+                    deliverables: BTreeMap::new(),
                 },
             );
+            Ok(())
+        }
+        Record::DeliverablesDecided {
+            request,
+            milestone,
+            by,
+            outcome,
+        } => {
+            let r = request_mut(state, *request)?;
+            if !matches!(r.status, S::UnderReview | S::Accepted) {
+                return Err(FoldError::Inconsistent);
+            }
+            if !r.milestones().contains(milestone) {
+                return Err(FoldError::UnknownEntity);
+            }
+            let d = r.deliverables.entry(*milestone).or_default();
+            if d.rejected || d.accepted.contains(by) {
+                return Err(FoldError::Inconsistent);
+            }
+            match outcome {
+                DeliverableOutcome::Accepted => {
+                    d.accepted.insert(*by);
+                }
+                DeliverableOutcome::ChangesRequested(_) => r.status = S::ChangesRequested,
+                DeliverableOutcome::Rejected(_) => d.rejected = true,
+            }
             Ok(())
         }
         Record::LineAccepted {
@@ -1321,13 +1619,16 @@ pub(crate) fn apply(
             S::Withdrawn,
         )
         .map(|_| ()),
-        Record::PaymentRequestClosed { request, .. } => move_status(
-            state,
-            *request,
-            &[S::ChecksFailed, S::ChangesRequested],
-            S::Closed,
-        )
-        .map(|_| ()),
+        Record::PaymentRequestClosed { request, .. } => {
+            let r = request_mut(state, *request)?;
+            let blocked =
+                matches!(r.status, S::UnderReview | S::Accepted) && r.deliverables_rejected();
+            if !matches!(r.status, S::ChecksFailed | S::ChangesRequested) && !blocked {
+                return Err(FoldError::Inconsistent);
+            }
+            r.status = S::Closed;
+            Ok(())
+        }
         _ => Err(FoldError::Inconsistent),
     }
 }
@@ -1369,6 +1670,7 @@ pub(crate) fn governing_policy(state: &State, cmd: &Command) -> Result<PolicySco
         | Command::ConfirmPaid { request }
         | Command::WithdrawPaymentRequest { request }
         | Command::RequestPaymentChanges { request, .. }
+        | Command::DecideDeliverables { request, .. }
         | Command::ClosePaymentRequest { request, .. } => request_of(state, *request)?.grant,
         _ => return Err(wrong_state()),
     };

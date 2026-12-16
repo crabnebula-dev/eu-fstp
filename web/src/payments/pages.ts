@@ -41,6 +41,8 @@ import {
   decodePayments,
   decodeLineReview,
   decodeRedirect,
+  deliverablesBody,
+  deliverablesReady,
   isAmountText,
   lineBody,
   paymentBody,
@@ -406,6 +408,78 @@ function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: (
   return section("pay-review", t.label("pay.review.heading"), [h("p", {}, [t.label("pay.review.intro")]), ...running, ...forms,h("h3", {}, [t.label("pay.changes.heading")]), changes]);
 }
 
+/** R-PR-13: the committee outcome on the deliverables of each milestone of the request, in words. */
+function deliverablesTable(t: I18n, r: RequestRow): HTMLElement {
+  return h("table", { id: "pay-deliverables-table" }, [
+    h("caption", {}, [t.label("pay.deliverables.caption")]),
+    h("thead", {}, [
+      h("tr", {}, [
+        h("th", { scope: "col" }, [t.label("pay.detail.line_milestone")]),
+        h("th", { scope: "col" }, [t.label("pay.deliverables.col_status")]),
+      ]),
+    ]),
+    h(
+      "tbody",
+      {},
+      r.deliverables.map((d) =>
+        h("tr", { "data-milestone": d.milestone, "data-deliverables": d.status }, [
+          h("th", { scope: "row" }, [d.milestone]),
+          h("td", {}, [
+            d.status === "open"
+              ? t.label("pay.deliverables.open", { n: String(d.acceptances), of: String(d.needed) })
+              : t.label(`pay.deliverables.${d.status}`),
+          ]),
+        ]),
+      ),
+    ),
+  ]);
+}
+
+/**
+ * R-PR-13: the assigned reviewer's committee outcome on each milestone whose deliverables are
+ * still open: accept them, ask for changes, or reject them, with a reason for the last two.
+ */
+function deliverablesSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: () => Promise<void>): HTMLElement {
+  const forms = r.deliverables
+    .filter((d) => d.status === "open")
+    .map((d) => {
+      const m = { m: d.milestone };
+      const id = `pay-deliverables-choice-${d.milestone}`;
+      const choice = selectEl({ id, name: "choice" }, [
+        h("option", { value: "accept" }, [t.label("pay.deliverables.accept")]),
+        h("option", { value: "changes" }, [t.label("pay.deliverables.changes")]),
+        h("option", { value: "reject" }, [t.label("pay.deliverables.reject")]),
+      ]);
+      const pick = h("div", { class: "fstp-field" }, [h("label", { for: id }, [t.label("pay.deliverables.choice", m)]), choice]);
+      const reason = textField(`pay-deliverables-reason-${d.milestone}`, t.label("pay.deliverables.reason", m));
+      const submit = buttonEl(`pay-deliverables-submit-${d.milestone}`, "submit", t.label("pay.deliverables.submit", m));
+      const form = formEl(`pay-deliverables-form-${d.milestone}`, [pick, reason.root, submit]);
+      onSubmit(f, form, submit, async () => {
+        f.clearAlert();
+        const c = choice.value === "changes" || choice.value === "reject" ? choice.value : "accept";
+        const b = deliverablesBody(c, reason.control.value);
+        if (b === null) {
+          f.alert(t.label("pay.deliverables.err"));
+          return;
+        }
+        const a = await act(env, "payment.decide_deliverables", { request: r.request, milestone: d.milestone }, b, anyObject);
+        if (!a.ok) {
+          f.problem(a.problem);
+          return;
+        }
+        await reload();
+        f.status(t.label("pay.deliverables.done"));
+      });
+      return form;
+    });
+  return section("pay-deliverables", t.label("pay.deliverables.heading"), [h("p", {}, [t.label("pay.deliverables.intro")]), ...forms]);
+}
+
+/** Whether the deliverables of a milestone of `r` were rejected, so the request can only close. */
+function deliverablesRejected(r: RequestRow): boolean {
+  return r.deliverables.some((d) => d.status === "rejected");
+}
+
 function payeeSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow): HTMLElement {
   const b = actionButton("pay-payee-submit", t.label("pay.payee.submit"), f, async () => {
     f.clearAlert();
@@ -499,6 +573,7 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
           ),
         ),
       ]),
+      ...(r.deliverables.length > 0 ? [deliverablesTable(t, r)] : []),
       h("p", { class: "text-sm" }, [t.label("pay.sod")]),
     ];
     if (r.status === "CHECKS_FAILED") {
@@ -520,8 +595,16 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
     if (r.status === "UNDER_REVIEW" && can(roles, "committee_member")) {
       body.push(reviewSection(env, t, f, r, render));
     }
+    if (["UNDER_REVIEW", "ACCEPTED"].includes(r.status) && can(roles, "committee_member") && r.deliverables.some((d) => d.status === "open")) {
+      body.push(deliverablesSection(env, t, f, r, render));
+    }
     if (r.status === "ACCEPTED" && can(roles, "finance_approver")) {
-      body.push(simple(env, t, f, "approve", "payment.approve", r, render));
+      // I-98: the approval opens once the committee accepted the deliverables.
+      body.push(
+        deliverablesReady(r)
+          ? simple(env, t, f, "approve", "payment.approve", r, render)
+          : h("p", { id: "pay-approve-waits", "data-callout": "deliverables-open" }, [t.label("pay.deliverables.waits")]),
+      );
     }
     if (r.status === "PAYMENT_APPROVED" && can(roles, "payment_releaser")) {
       body.push(simple(env, t, f, "release", "payment.release", r, render));
@@ -532,7 +615,8 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
     if (r.status === "RELEASED" && can(roles, "finance_approver")) {
       body.push(simple(env, t, f, "paid", "payment.confirm_paid", r, render));
     }
-    if (["PAID", "REJECTED", "WITHDRAWN"].includes(r.status) && can(roles, "programme_manager")) {
+    const blocked = ["UNDER_REVIEW", "ACCEPTED"].includes(r.status) && deliverablesRejected(r);
+    if ((blocked || ["PAID", "REJECTED", "WITHDRAWN"].includes(r.status)) && can(roles, "programme_manager")) {
       body.push(closeSection(env, t, f, r, render));
     }
     f.show(body);
@@ -629,7 +713,9 @@ async function reviewerFallback(
       ),
     ]),
     h("p", { class: "text-sm" }, [t.label("pay.sod")]),
-    reviewSection(env, t, f, r, reload),
+    ...(r.deliverables.length > 0 ? [deliverablesTable(t, r)] : []),
+    ...(r.status === "UNDER_REVIEW" ? [reviewSection(env, t, f, r, reload)] : []),
+    ...(r.deliverables.some((d) => d.status === "open") ? [deliverablesSection(env, t, f, r, reload)] : []),
   ]);
   return true;
 }
