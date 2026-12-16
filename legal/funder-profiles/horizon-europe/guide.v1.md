@@ -165,10 +165,12 @@ Proposals are confidential. Only these people and bodies read them, each for the
 
 - the coordinator's team at {{coordinator.name}}, which runs the call, checks eligibility and handles complaints,
 - the reviewers assigned to your proposal,
-- the committee that ranks proposals: depending on the call's rules, its members read your full proposal or only a summary, the scores and the reviewers' reasons,
+- the committee that ranks proposals: depending on the call's rules, its members read your full proposal or only a summary, the scores, the amount you request and the reviewers' reasons,
 - for selected proposals, the independent review committee,
-- an AI system that produces findings for the reviewers, and the company that provides it, after names, contact details, bank details and addresses are replaced with placeholders,
+- an AI system that produces findings for the reviewers, and the company that provides it,
 - the granting authority and the EU bodies entitled to check or audit the action, such as OLAF and the European Court of Auditors.
+
+Before your proposal reaches the AI system, the platform replaces the names, contact details, bank details and addresses it recognises with placeholders. A name it does not recognise, such as that of a person outside your team, reaches the AI system as written.
 
 TODO(legal): approve this list of the people and bodies who read proposals against the signed grant agreement and the AI disclosure, then delete this line.
 

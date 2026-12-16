@@ -21,11 +21,12 @@ const READERS_SNAPSHOT: &str = "<p>Proposals are confidential. Only these people
 <ul>\
 <li>the coordinator's team at <span class=\"guide-value\">Synthetic coordinator name</span>, which runs the call, checks eligibility and handles complaints,</li>\
 <li>the reviewers assigned to your proposal,</li>\
-<li>the committee that ranks proposals: depending on the call's rules, its members read your full proposal or only a summary, the scores and the reviewers' reasons,</li>\
+<li>the committee that ranks proposals: depending on the call's rules, its members read your full proposal or only a summary, the scores, the amount you request and the reviewers' reasons,</li>\
 <li>for selected proposals, the independent review committee,</li>\
-<li>an AI system that produces findings for the reviewers, and the company that provides it, after names, contact details, bank details and addresses are replaced with placeholders,</li>\
+<li>an AI system that produces findings for the reviewers, and the company that provides it,</li>\
 <li>the granting authority and the EU bodies entitled to check or audit the action, such as OLAF and the European Court of Auditors.</li>\
 </ul>\
+<p>Before your proposal reaches the AI system, the platform replaces the names, contact details, bank details and addresses it recognises with placeholders. A name it does not recognise, such as that of a person outside your team, reaches the AI system as written.</p>\
 <p>TODO(legal): approve this list of the people and bodies who read proposals.</p>\
 <p>Identity data is requested only at contract negotiation.</p>";
 
