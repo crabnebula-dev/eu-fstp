@@ -180,6 +180,15 @@ pub(super) fn determination<P: Seams>(call: &Call<'_, P>, p: ProposalId) -> Gran
     })
 }
 
+/// Whether approval of `request` waits only for committee acceptances
+/// (R-PR-13, I-98). The domain decides it.
+pub(super) fn deliverables_open(
+    core: &fstp_domain::State,
+    request: fstp_domain::id::RequestId,
+) -> bool {
+    fstp_domain::payment::deliverables_waiting(core, request)
+}
+
 /// `payment.line_review_view` of request `{request}` of grant `p`, after
 /// `authorize_read` cleared the caller as the declared, conflict-free
 /// assigned reviewer of `p` while it is IN_EXECUTION (R-PR-08, lane
@@ -188,18 +197,6 @@ pub(super) fn determination<P: Seams>(call: &Call<'_, P>, p: ProposalId) -> Gran
 /// deliverables of a milestone wait for the committee (R-PR-13). Any other request,
 /// whether it exists or not, is refused as the rule refuses (R-AC-01), so
 /// the view reveals no other request.
-/// Whether a milestone of `request` still waits for committee outcomes
-/// (R-PR-13).
-pub(super) fn deliverables_open(
-    core: &fstp_domain::State,
-    request: fstp_domain::id::RequestId,
-) -> bool {
-    fstp_domain::payment::deliverables_of(core, request).is_some_and(|ds| {
-        ds.iter()
-            .any(|(_, d)| matches!(d, fstp_domain::payment::DeliverableStatus::Open { .. }))
-    })
-}
-
 pub(super) fn line_review<P: Seams>(
     call: &Call<'_, P>,
     op: &crate::Op,

@@ -12,6 +12,7 @@
 
 use fstp_domain::command::Actor;
 use fstp_domain::id::{LineId, PolicyVersionId, RequestId};
+use fstp_domain::payment::deliverables_waiting;
 use fstp_domain::roles::Role;
 use fstp_domain_testkit::r#gen::money::{
     FINREL, LC, MoneyDraft, MoneySetup, MoneyStory, PC, REL, Verdict, accept_line, approve_payment,
@@ -193,6 +194,41 @@ fn rejection_blocks_a_zero_line(b: Backend) {
             .is_some(),
         "R-PR-13: the blocked request closes"
     );
+    s.invariants().unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// R-PR-13, I-98: a milestone whose only line ends at zero needs no
+/// acceptance. The request waits for the committee until the paid
+/// milestone is accepted, then for finance alone, though the zero
+/// milestone stays open. Production only: the reader is production's.
+#[test]
+fn r_pr_13_zero_milestone_keeps_no_request_waiting() {
+    let mut s =
+        MoneyStory::new(&setup(), Backend::Production).unwrap_or_else(|e| panic!("setup: {e}"));
+    s.execute(PC)
+        .unwrap_or_else(|e| panic!("c granted and in execution: {e}"));
+    let (l1, l2) = (LineId::from_raw(137_021), LineId::from_raw(137_022));
+    let (m0, m1) = (milestone_n(PC, 0), milestone_n(PC, 1));
+    s.run(&request_payment(LC, REQ, PC, &[(l1, m0, 200), (l2, m1, 200)]).unwrap())
+        .unwrap_or_else(|e| panic!("c claims both milestones: {e}"));
+    s.run(&accept_line(R3, REQ, l1, 200, false).unwrap())
+        .unwrap_or_else(|e| panic!("R3 approves the first line: {e}"));
+    s.run(&accept_line(R3, REQ, l2, 0, true).unwrap())
+        .unwrap_or_else(|e| panic!("I-60: R3 approves the second line at zero: {e}"));
+    assert_eq!(state(&s), Some(RequestState::Accepted));
+    let waiting = |s: &MoneyStory| deliverables_waiting(&s.world.life.rev.sod.state, REQ);
+    assert!(
+        waiting(&s),
+        "R-PR-13: the paid milestone waits for acceptance"
+    );
+    s.run(&deliver(R1, Verdict::Accept))
+        .unwrap_or_else(|e| panic!("R1 accepts the paid milestone: {e}"));
+    assert!(
+        !waiting(&s),
+        "I-98: the zero milestone needs no acceptance, so nothing waits"
+    );
+    s.run(&approve_payment(FINREL, REQ))
+        .unwrap_or_else(|e| panic!("I-98: finance approves: {e}"));
     s.invariants().unwrap_or_else(|e| panic!("{e}"));
 }
 

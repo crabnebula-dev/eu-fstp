@@ -494,6 +494,40 @@ fn r_pr_13_mailbox_review_follows_open_deliverables() {
     assert!(!requests_of(&mailbox(&mut seed, FINANCE), "payment.approve").contains(&id));
 }
 
+/// R-PR-13, I-60: a request whose only line ends at zero is rejected, so
+/// no deliverable review keeps it in the reviewer's mailbox and it never
+/// reaches finance.
+#[test]
+fn r_pr_13_mailbox_zero_request_asks_for_no_deliverable_review() {
+    let w = world(StateTag::InExecution);
+    let r = w.targets.request.expect("a request under review");
+    let line = w.targets.line.expect("its line");
+    let mut seed = seeder(w);
+    let request = fstp_domain::id::RequestId::from_raw(r);
+    let l = fstp_domain::id::LineId::from_raw(line);
+    m5_checks(
+        &mut seed,
+        request,
+        l,
+        fstp_domain::payment::CheckPhase::Acceptance,
+    )
+    .unwrap();
+    seed.api(
+        REVIEWER,
+        POST,
+        &format!("/payment-requests/{r}/lines/{line}/decision"),
+        &obj(vec![
+            ("approved", s("0.00")),
+            ("currency", s("EUR")),
+            ("reason", s("SYNTHETIC REASON")),
+        ]),
+    )
+    .unwrap();
+    let id = r.to_string();
+    assert!(!requests_of(&mailbox(&mut seed, REVIEWER), "payment.review").contains(&id));
+    assert!(!requests_of(&mailbox(&mut seed, FINANCE), "payment.approve").contains(&id));
+}
+
 /// T3, SoD-04, I-05, R-EX-04: a releaser who also holds the finance
 /// approver role and approved a request gets no release message for it,
 /// and still gets one for a request another person approved.

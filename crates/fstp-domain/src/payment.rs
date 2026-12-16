@@ -1335,7 +1335,7 @@ pub fn deliverables_of(
 
 /// Whether finance may approve `request` now as far as its deliverables
 /// go (I-98): every milestone with a line approved above zero has accepted
-/// deliverables. The mailbox reads it, so it offers no approval the
+/// deliverables, and none has rejected ones. The mailbox reads it, so it offers no approval the
 /// guard would refuse.
 pub fn deliverables_ready(state: &State, request: RequestId) -> bool {
     state
@@ -1343,6 +1343,19 @@ pub fn deliverables_ready(state: &State, request: RequestId) -> bool {
         .requests
         .get(&request)
         .is_some_and(|r| require_accepted_deliverables(state, r).is_ok())
+}
+
+/// Whether approval of `request` waits only for committee acceptances
+/// (R-PR-13, I-98): no milestone was rejected, P-80 reads, and a milestone
+/// with a line approved above zero lacks acceptances. A milestone whose
+/// lines all ended at zero needs none, so it keeps no request waiting.
+#[must_use]
+pub fn deliverables_waiting(state: &State, request: RequestId) -> bool {
+    state.payments.requests.get(&request).is_some_and(|r| {
+        !r.deliverables_rejected()
+            && p80(state, r.grant).is_ok()
+            && require_accepted_deliverables(state, r).is_err()
+    })
 }
 
 /// The vault question of an approval or a release, with the rule a "no"
