@@ -44,9 +44,9 @@ pub struct Run {
     pub binaries: BTreeSet<String>,
     /// Binaries that started and printed no `test result:` line.
     pub unfinished: BTreeSet<String>,
-    /// Whether the `cargo test` invocation exited with a failure. The log
-    /// does not say it: the caller sets it.
-    pub cargo_failed: bool,
+    /// The exit status of the `cargo test` invocation. The log does not say
+    /// it: the caller sets it.
+    pub cargo_exit: u8,
     /// Whether the output holds a compile error.
     pub compile_error: bool,
 }
@@ -239,6 +239,9 @@ pub fn read_list(text: &str) -> Result<Vec<Entry>, Vec<ListError>> {
     }
 }
 
+/// The exit status of `cargo test` when a test or a build failed.
+const TESTS_FAILED: u8 = 101;
+
 /// One reason the gate fails.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Problem {
@@ -246,8 +249,10 @@ pub enum Problem {
     CompileError,
     /// No test binary ran.
     NothingRan,
-    /// `cargo test` failed, and no failed test explains it.
-    UnexplainedExit,
+    /// `cargo test` failed with this status, and no failed test explains it.
+    /// Only status 101 can be explained: a cargo that was killed, or whose
+    /// output was lost, may have left test binaries unrun.
+    UnexplainedExit(u8),
     /// A binary started and printed no result.
     Unfinished(String),
     /// A test failed that the list does not name.
@@ -265,8 +270,11 @@ impl fmt::Display for Problem {
         match self {
             Problem::CompileError => write!(f, "the output holds a compile error"),
             Problem::NothingRan => write!(f, "no test binary ran"),
-            Problem::UnexplainedExit => {
-                write!(f, "cargo test failed and no failed test explains it")
+            Problem::UnexplainedExit(status) => {
+                write!(
+                    f,
+                    "cargo test failed with status {status} and no failed test explains it"
+                )
             }
             Problem::Unfinished(b) => {
                 write!(f, "{b}: started and printed no result (crash or abort)")
@@ -335,8 +343,9 @@ fn judge(run: &Run, list: &[Entry], judged_stale: impl Fn(&Entry) -> bool) -> Ve
         problems.insert(Problem::NothingRan);
     }
     let any_failed = run.tests.values().any(|o| o.contains(&Outcome::Failed));
-    if run.cargo_failed && !any_failed {
-        problems.insert(Problem::UnexplainedExit);
+    let explained = run.cargo_exit == TESTS_FAILED && any_failed;
+    if run.cargo_exit != 0 && !explained {
+        problems.insert(Problem::UnexplainedExit(run.cargo_exit));
     }
     for b in &run.unfinished {
         problems.insert(Problem::Unfinished(b.clone()));

@@ -1895,6 +1895,11 @@ exit "$(cat "$d/gate$n.rc")"
     let mut mode = fs::metadata(&tool).unwrap().permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
     fs::set_permissions(&tool, mode).unwrap();
+    if name == "step-capture" {
+        let tee = dir.join("bin/tee");
+        fs::write(&tee, "#!/usr/bin/env bash\ncat > \"$1\"; exit 1\n").unwrap();
+        fs::set_permissions(&tee, fs::metadata(&tool).unwrap().permissions()).unwrap();
+    }
     let (_, script) = ci_step(TEST_STEP);
     let path = format!(
         "{}:{}",
@@ -1937,6 +1942,14 @@ fn ci_test_step_judges_each_cargo_invocation_on_its_own() {
     assert!(!ok, "the step passes although a verdict failed");
     assert!(!run_test_step("step-second", [passed, refused], [0, 1]).0);
     assert!(run_test_step("step-passed", [passed, passed], [0, 0]).0);
+    // A log that was not captured whole is no test failure: the gate gets
+    // the status of the capture, which it never accepts.
+    let failed = ("test result: FAILED. 0 passed; 1 failed\n", 101);
+    let (_, judged) = run_test_step("step-capture", [failed, passed], [1, 1]);
+    assert!(
+        judged.iter().all(|j| j.starts_with("exit 1\n")),
+        "{judged:?}"
+    );
 }
 
 /// Each shard runs every test that its part's filter selects, so a part

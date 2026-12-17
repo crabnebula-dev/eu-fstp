@@ -34,9 +34,17 @@ fn known_red_failures_alone_explain_a_cargo_failure() {
     let red = "a::two | seam | lane\n";
     assert_eq!(gate("ok", PASSED, "", Some("0")).0, Some(0));
     assert_eq!(gate("red", FAILED, red, Some("101")).0, Some(0));
+    // Only 101 says that tests failed. A killed cargo leaves binaries unrun.
+    for killed in ["137", "143", "1"] {
+        assert_eq!(
+            gate("killed", FAILED, red, Some(killed)).0,
+            Some(1),
+            "{killed}"
+        );
+    }
     let (code, text) = gate("unexplained", PASSED, "", Some("101"));
     assert_eq!(code, Some(1), "{text}");
-    assert!(text.contains("cargo test failed and no failed test explains it"));
+    assert!(text.contains("cargo test failed with status 101 and no failed test explains it"));
     assert_eq!(gate("new", FAILED, "", Some("101")).0, Some(1));
 }
 

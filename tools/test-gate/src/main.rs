@@ -3,7 +3,7 @@
 //! `--partial` gates one CI shard: `--filter` and `--skip` repeat the
 //! libtest filters the shard ran with. `--cargo-exit` is the exit
 //! status of the one `cargo test` invocation that wrote the output. A failed
-//! invocation passes only when known-red failures explain it. The checks live in the library;
+//! invocation passes only with status 101, when known-red failures explain it. The checks live in the library;
 //! see its documentation for what they are.
 
 #![allow(
@@ -22,7 +22,7 @@ const USAGE: &str = "usage: test-gate --known-red <list> --cargo-exit <status> [
 struct Args {
     list: String,
     log: String,
-    cargo_failed: bool,
+    cargo_exit: u8,
     partial: Option<Selection>,
 }
 
@@ -48,7 +48,7 @@ fn parse_args(args: &[String]) -> Option<Args> {
     Some(Args {
         list,
         log: log?,
-        cargo_failed: cargo_exit? != 0,
+        cargo_exit: cargo_exit?,
         partial,
     })
 }
@@ -58,7 +58,7 @@ fn main() -> ExitCode {
     let Some(Args {
         list: list_path,
         log: log_path,
-        cargo_failed,
+        cargo_exit,
         partial,
     }) = parse_args(&args)
     else {
@@ -83,7 +83,7 @@ fn main() -> ExitCode {
         }
     };
     let mut run = read_run(&log);
-    run.cargo_failed = cargo_failed;
+    run.cargo_exit = cargo_exit;
     let count = |o: Outcome| run.tests.values().filter(|v| v.contains(&o)).count();
     println!(
         "test-gate: {} binaries, {} passed, {} failed ({} on the known-red list), {} ignored",

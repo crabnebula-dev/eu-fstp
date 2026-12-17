@@ -229,7 +229,7 @@ Pull requests #117, #120 and #121 change `fstp-domain`, which nearly every packa
 - `teeth_m3_registry` proves that each test runs in exactly one part, now for the two testkits too. It also checks the condition of each part, and that its shards are complete.
 - The tests of `deps-check` prove the rules above on a small model and on this repository. The fuzz target `ci_selection` covers the two new readers.
 - `test-gate` judges only the parts that ran. A skipped job never calls it, so no test that was left out is reported as passed.
-- A part may run several `cargo test` commands. `test-gate` judges each by its own output and exit status. A failed command passes only when known-red failures explain it, so a command that starts no test fails the part.
+- A part may run several `cargo test` commands. `test-gate` judges each by its own output and exit status. A failed command passes only with exit status 101 and known-red failures that explain it, so a command that starts no test fails the part.
 - `ci_each_sharded_part_selects_only_its_matrix_test` checks that no other test repeats in every shard.
 
 ### Open questions for Daniel
