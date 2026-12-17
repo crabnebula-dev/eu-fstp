@@ -86,6 +86,14 @@ impl FakeTexts {
         let _ = lock(&self.state).rows.remove(&r.0);
     }
 
+    /// Replaces the bytes behind `r`, as a damaged store does. Its class
+    /// and owner stay.
+    pub fn overwrite(&self, r: TextRef, bytes: &[u8]) {
+        if let Some((_, _, b)) = lock(&self.state).rows.get_mut(&r.0) {
+            *b = bytes.to_vec();
+        }
+    }
+
     /// The bytes behind `r`, read by a test with no clearance.
     pub fn peek(&self, r: TextRef) -> Option<Vec<u8>> {
         lock(&self.state).rows.get(&r.0).map(|(_, _, b)| b.clone())

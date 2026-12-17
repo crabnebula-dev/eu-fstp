@@ -62,6 +62,8 @@ The FSTP committee accepts the deliverables of each milestone a request claims. 
 - A milestone whose lines in the request were all approved at zero needs no acceptance.
 - Finance approval follows accepted deliverables (I-98). The committee members who accepted the deliverables neither approve nor release the payment (SoD-19).
 - The grantee sees each outcome and its reason on the platform. A notification about it says only that the request changed (I-27).
+- The reason is free text written by a reviewer, and it may name a bank detail. The grantee's team reads it on the web only. An agent reads the milestone and the outcome, never the reason (I-86).
+- The reason is read from the text store, so it ends with its erasure. The outcome stays.
 
 NOTE: The I-15 record is unchanged. A milestone with a line approved above zero still needs a recorded deliverable under P-26.
 

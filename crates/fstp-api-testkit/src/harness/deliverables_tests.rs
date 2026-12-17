@@ -4,7 +4,9 @@
 //! - A return or a rejection names its reason. A blank one is refused
 //!   before anything is recorded.
 //! - The grantee reads the milestone and the reason of an outcome in
-//!   `payment.status`. The other readers of that view get no reason.
+//!   `payment.status`. The other readers of that view get no reason, and
+//!   no agent does (I-86). The reason comes from the text store, so it
+//!   survives a restart and ends with an erasure (ADR-007).
 //! - While P-80 acceptances are missing, the view keeps the actual count,
 //!   and only a reviewer who can still act has the work.
 //!
@@ -20,6 +22,7 @@
 
 use super::*;
 use crate::reference::authz::Policy;
+use fstp_api_core::port::{AsyncEngine as _, TextRef};
 
 const POST: ApiMethod = ApiMethod::Post;
 const GET: ApiMethod = ApiMethod::Get;
@@ -31,11 +34,31 @@ struct Case {
     x: ProposalId,
     programme: ProgrammeId,
     request: u128,
+    line: u128,
     milestone: u128,
 }
 
 impl Case {
     fn new() -> Case {
+        let mut c = Case::new_undecided();
+        c.decide_line(&obj(vec![
+            ("approved", s("100.00")),
+            ("currency", s("EUR")),
+        ]));
+        c
+    }
+
+    /// Records the review of the request's line as REVIEWER.
+    fn decide_line(&mut self, body: &Value) {
+        let path = format!(
+            "/payment-requests/{}/lines/{}/decision",
+            self.request, self.line
+        );
+        self.seed.api(REVIEWER, POST, &path, body).unwrap();
+    }
+
+    /// The same world before the line is decided, its checks passed.
+    fn new_undecided() -> Case {
         let w = build(WorldKey {
             state: StateProfile::Proposal(StateTag::InExecution),
             policy: Policy::SUPERSAFE,
@@ -63,13 +86,6 @@ impl Case {
             fstp_domain::payment::CheckPhase::Acceptance,
         )
         .unwrap();
-        seed.api(
-            REVIEWER,
-            POST,
-            &format!("/payment-requests/{request}/lines/{line}/decision"),
-            &obj(vec![("approved", s("100.00")), ("currency", s("EUR"))]),
-        )
-        .unwrap();
         let milestone = seed
             .ports
             .engine
@@ -85,6 +101,7 @@ impl Case {
             x,
             programme,
             request,
+            line,
             milestone,
         }
     }
@@ -325,4 +342,129 @@ fn r_pr_13_review_view_marks_the_callers_own_acceptance() {
     );
     let mine = c.deliverables(LEAD);
     assert_eq!(mine.get("accepted_by_me"), Some(&Value::Bool(false)));
+}
+
+impl Case {
+    /// The reference of the reason the ledger records for the milestone.
+    fn reason_ref(&self) -> TextRef {
+        use fstp_domain::payment::DeliverableOutcome as O;
+        self.seed
+            .ports
+            .engine
+            .ledger()
+            .expect("a ledger")
+            .iter()
+            .rev()
+            .find_map(|e| match &e.record {
+                Record::Core(fstp_domain::record::Record::DeliverablesDecided {
+                    request,
+                    outcome: O::ChangesRequested(r) | O::Rejected(r),
+                    ..
+                }) if request.raw() == self.request => Some(TextRef(r.id().raw())),
+                _ => None,
+            })
+            .expect("the recorded reason")
+    }
+
+    /// Replaces the API core with a fresh one over the same ports, as a
+    /// restart of the cell does.
+    fn restart(&mut self) {
+        self.seed.core = Arc::new(api_core(self.seed.ports.clone()));
+    }
+
+    /// `(status, reason)` of the milestone, as the lead reads them.
+    fn told(&mut self) -> (String, Option<String>) {
+        let d = self.deliverables(LEAD);
+        (str_member(&d, "status").unwrap(), str_member(&d, "reason"))
+    }
+}
+
+/// R-PR-13, ADR-007: the reason is read from the text store. A fresh core
+/// serves it after a restart. Once the text is erased neither the core
+/// that wrote it nor a fresh one serves it, and the outcome stays.
+#[test]
+fn r_pr_13_reason_survives_a_restart_and_ends_with_its_erasure() {
+    const REASON: &str = "SYNTHETIC REASON: the release tag is missing";
+    for (kind, status) in [
+        ("ChangesRequested", "changes_requested"),
+        ("Rejected", "rejected"),
+    ] {
+        let told = (status.to_owned(), Some(REASON.to_owned()));
+        let erased = (status.to_owned(), None);
+        let mut c = Case::new();
+        c.decide(REVIEWER, kind, Some(REASON)).unwrap();
+        assert_eq!(c.told(), told, "{kind}: the core that wrote it");
+        c.restart();
+        assert_eq!(c.told(), told, "{kind}: a fresh core");
+
+        let mut c = Case::new();
+        c.decide(REVIEWER, kind, Some(REASON)).unwrap();
+        assert_eq!(c.told(), told);
+        c.seed.ports.texts.forget(c.reason_ref());
+        assert_eq!(c.told(), erased, "{kind}: the live core after the erasure");
+        c.restart();
+        assert_eq!(c.told(), erased, "{kind}: a fresh core after the erasure");
+    }
+}
+
+/// R-PR-13: a stored text whose digest is not the one the ledger records
+/// is not shown as the reason.
+#[test]
+fn r_pr_13_reason_of_another_digest_is_not_shown() {
+    let mut c = Case::new();
+    c.decide(REVIEWER, "Rejected", Some("SYNTHETIC REASON"))
+        .unwrap();
+    let r = c.reason_ref();
+    c.seed.ports.texts.overwrite(r, b"SYNTHETIC OTHER TEXT");
+    assert_eq!(c.told(), ("rejected".to_owned(), None));
+    c.restart();
+    assert_eq!(c.told(), ("rejected".to_owned(), None));
+}
+
+/// I-86, R-PR-13: the lead's agent reads the milestone and its outcome,
+/// and never the reviewer's free text, which may name a bank detail. The
+/// lead reads the same reason on the web.
+#[test]
+fn i86_mcp_payment_status_gives_the_outcome_without_the_free_text() {
+    const MARKER: &str = "SYNTHETIC-IBAN-XX00-CANARY-0089";
+    for (kind, status) in [
+        ("ChangesRequested", "changes_requested"),
+        ("Rejected", "rejected"),
+    ] {
+        let mut c = Case::new();
+        let reason = format!("SYNTHETIC REASON: pay to {MARKER} instead");
+        c.decide(REVIEWER, kind, Some(&reason)).unwrap();
+        assert_eq!(c.told(), (status.to_owned(), Some(reason)), "the web");
+
+        c.seed.tick();
+        let server = fstp_mcp::McpServer::new(
+            Arc::clone(&c.seed.core),
+            fstp_mcp::McpConfig {
+                tenant_origins: vec![ORIGIN.to_owned()],
+                verified_domain: "tenant.fstp.test".to_owned(),
+                resource_metadata_url: format!("{ORIGIN}{}", fstp_oauth::RESOURCE_METADATA_PATH),
+            },
+        )
+        .unwrap_or_else(|e| panic!("MCP server: {e}"));
+        let token = c.seed.ports.tokens.issue(
+            LEAD,
+            agent_of(LEAD),
+            Scope::ALL.to_vec(),
+            LoginMethod::Passkey,
+        );
+        let args = obj(vec![("proposal", dec(c.x.raw()))]).to_compact();
+        let r = block_on(server.call_tool(
+            fstp_mcp::Surface::Mcp,
+            Credential::Bearer(token),
+            "fstp_get_payment_status",
+            args.as_bytes(),
+        ));
+        let all = r.unwrap_or_else(|e| panic!("{e:?}")).to_compact();
+        assert!(
+            all.contains(status) && all.contains(&c.milestone.to_string()),
+            "{kind}: the outcome and its milestone reach the agent: {all}"
+        );
+        assert!(!all.contains(MARKER), "I-86: {kind}: {all}");
+        assert!(!all.contains("SYNTHETIC REASON"), "I-86: {kind}: {all}");
+    }
 }

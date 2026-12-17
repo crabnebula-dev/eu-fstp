@@ -2363,9 +2363,11 @@ async fn read<P: Seams>(call: &Call<'_, P>, op: &Op, kind: ReadKind) -> Result<O
         ReadKind::GetGrant
         | ReadKind::GetContract
         | ReadKind::GetPaymentStatus
-        | ReadKind::ListMyPaymentQueue => {
-            ReadModel::Grant(grant::read(call, op, kind).map_err(|e| call.refuse(e))?)
-        }
+        | ReadKind::ListMyPaymentQueue => ReadModel::Grant(
+            grant::read(call, op, kind, &clearance)
+                .await
+                .map_err(|e| call.refuse(e))?,
+        ),
         // M5 reads follow-up: the caller's own lists, each row judged as
         // `grant.overview` or `contract.view` (R-AC-01, D11).
         ReadKind::ListMyGrants | ReadKind::ListMyContractsToSign => {

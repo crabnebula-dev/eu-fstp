@@ -324,7 +324,8 @@ pub struct DeliverableRow {
     pub needed: u64,
     /// Whether the caller accepted them, so they decide nothing more here.
     pub accepted_by_me: bool,
-    /// Why they were returned or rejected, for the grantee's own team.
+    /// Why they were returned or rejected, for the grantee's own team on
+    /// the web. No agent reads it (I-86).
     pub reason: Option<String>,
 }
 

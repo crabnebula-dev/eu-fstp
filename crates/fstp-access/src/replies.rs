@@ -853,7 +853,8 @@ const DELIVERABLES: Shape = Shape::Array(&Shape::Object(&[
     m("acceptances", Shape::Int),
     m("needed", Shape::Int),
     m("accepted_by_me", Shape::Bool),
-    // The reason of a return or a rejection, for the grantee's team only.
+    // The reason of a return or a rejection, for the grantee's team on
+    // the web only (I-86).
     m("reason", Shape::Nullable(&Shape::String)),
 ]));
 

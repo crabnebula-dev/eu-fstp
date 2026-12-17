@@ -40,6 +40,7 @@ use fstp_contract::{
     VersionState,
 };
 use fstp_domain::assignment::{AssignmentKind, AssignmentStatus};
+use fstp_domain::command::Via;
 use fstp_domain::id::{AccountId, CallId, ContractId, ProgrammeId, ProposalId, RequestId};
 use fstp_domain::payment::{RequestStatus, RequestSummary};
 use fstp_domain::proposal::DeclarationWording;
@@ -317,10 +318,11 @@ pub(super) fn paid_total(state: &EngineState, p: ProposalId) -> String {
 
 /// `grant.overview`, `contract.view`, `payment.status` and
 /// `payment.queue`, after `authorize_read` cleared them.
-pub(super) fn read<P: Seams>(
+pub(super) async fn read<P: Seams>(
     call: &Call<'_, P>,
     op: &Op,
     kind: ReadKind,
+    clearance: &fstp_access::ReadClearance,
 ) -> Result<GrantModel, ApiError> {
     let state = &call.state;
     let account = call.account().ok_or_else(actor)?;
@@ -407,52 +409,80 @@ pub(super) fn read<P: Seams>(
                     .unwrap_or_default(),
             })
         }
-        ReadKind::GetPaymentStatus => GrantModel::Payments(payment_status(call, p, account)),
+        ReadKind::GetPaymentStatus => {
+            GrantModel::Payments(payment_status(call, p, account, clearance).await)
+        }
         _ => return Err(bad()),
     })
 }
 
 /// `payment.status` of grant `p`. A milestone whose deliverables were
 /// returned or rejected shows that outcome. The grantee's own team, whom
-/// the outcome addresses, also reads its reason (R-PR-13). The other
-/// readers of the view get no reason, and neither does anyone when the
-/// text was erased.
-fn payment_status<P: Seams>(
+/// the outcome addresses, also reads its reason on the web (R-PR-13). The
+/// other readers of the view get no reason, and no agent gets one: it is
+/// free text written by staff, which may name a bank detail (I-86).
+async fn payment_status<P: Seams>(
     call: &Call<'_, P>,
     p: ProposalId,
     account: AccountId,
+    clearance: &fstp_access::ReadClearance,
 ) -> Vec<RequestRow> {
     use crate::journal::DeliverableReturn;
     use fstp_access::ReadRule;
     let state = &call.state;
-    let mut rows: Vec<RequestRow> = state
-        .core
-        .payments()
-        .summaries()
-        .filter(|s| s.grant == p)
-        .map(|s| request_row(&state.core, &s, account))
-        .collect();
-    let team = matches!(
-        super::grant_lists::cleared(call, ReadKind::GetPaymentStatus, p),
-        Some(ReadRule::Team | ReadRule::FormerTeam)
-    );
-    let content = super::lock(&call.st.content);
-    let journal = super::journal(call);
-    for row in &mut rows {
-        for d in &mut row.deliverables {
-            let Some(back) = journal.deliverable_return(row.request, d.milestone) else {
-                continue;
-            };
-            d.status = match back {
-                DeliverableReturn::ChangesRequested(_) => "changes_requested",
-                DeliverableReturn::Rejected(_) => "rejected",
-            };
-            if team {
-                d.reason = content.text(back.reason()).map(str::to_owned);
+    let mut rows = Vec::new();
+    for s in state.core.payments().summaries().filter(|s| s.grant == p) {
+        rows.push(request_row(&state.core, &s, account));
+    }
+    // The journal's lock ends before the text store is asked.
+    let mut reasons = Vec::new();
+    {
+        let journal = super::journal(call);
+        for (i, row) in rows.iter_mut().enumerate() {
+            for (j, d) in row.deliverables.iter_mut().enumerate() {
+                let Some(back) = journal.deliverable_return(row.request, d.milestone) else {
+                    continue;
+                };
+                d.status = match back {
+                    DeliverableReturn::ChangesRequested(_) => "changes_requested",
+                    DeliverableReturn::Rejected(_) => "rejected",
+                };
+                reasons.push((i, j, back.reason()));
+            }
+        }
+    }
+    let told = call.caller.via() == Via::Web
+        && matches!(clearance.rule(), ReadRule::Team | ReadRule::FormerTeam);
+    if told {
+        for (i, j, r) in reasons {
+            let reason = outcome_reason(call, r, clearance).await;
+            if let Some(d) = rows.get_mut(i).and_then(|row| row.deliverables.get_mut(j)) {
+                d.reason = reason;
             }
         }
     }
     rows
+}
+
+/// The reason behind `r`, read from the text store under the team's own
+/// `clearance`, so it survives a restart and ends with its erasure
+/// (ADR-007). The process's copy is never asked. A text whose digest is
+/// not the recorded one is not shown.
+async fn outcome_reason<P: Seams>(
+    call: &Call<'_, P>,
+    r: fstp_domain::id::TextRef,
+    clearance: &fstp_access::ReadClearance,
+) -> Option<String> {
+    use crate::port::TextStore as _;
+    let bytes = call
+        .ports
+        .texts()
+        .get(crate::port::TextRef(r.id().raw()), clearance)
+        .await
+        .ok()?;
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|t| forms::text_digest(t) == r.digest())
 }
 
 /// The caller's own payment work: line review on grants with an active

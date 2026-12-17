@@ -75,11 +75,7 @@ pub(super) fn read<P: Seams>(call: &Call<'_, P>, kind: ReadKind) -> Result<Grant
 }
 
 /// The rule that clears `kind` of proposal `p` for the caller, if any.
-pub(super) fn cleared<P: Seams>(
-    call: &Call<'_, P>,
-    kind: ReadKind,
-    p: ProposalId,
-) -> Option<ReadRule> {
+fn cleared<P: Seams>(call: &Call<'_, P>, kind: ReadKind, p: ProposalId) -> Option<ReadRule> {
     let op = ReadOp {
         kind,
         target: ReadTarget::Proposal(p),
