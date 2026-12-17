@@ -474,18 +474,32 @@ async fn contract_sent(seed: &mut Seeder<'_>, x: ProposalId) -> Result<String, S
 }
 
 /// The lead and the signatory sign, through the fake wallet and QTSP.
-async fn contract_signed(seed: &mut Seeder<'_>, k: &str) -> Result<(), String> {
+async fn contract_signed(seed: &mut Seeder<'_>, x: ProposalId, k: &str) -> Result<(), String> {
+    let view = seed
+        .api(
+            PROPOSALS[0].lead,
+            ApiMethod::Get,
+            &format!("/grants/{}/contract", x.raw()),
+            &Value::Null,
+        )
+        .await?;
+    let wording = view
+        .get("declaration")
+        .and_then(|d| d.get("version"))
+        .cloned()
+        .ok_or("the contract view offers the lead no declaration")?;
     seed.api(
         PROPOSALS[0].lead,
         ApiMethod::Post,
         &format!("/contracts/{k}/signature"),
         // `contracts.md` Declaration at signature: the lead confirms it for
-        // version 1, the version `contract_sent` sent.
+        // version 1, the version `contract_sent` sent, in the wording the
+        // contract view offers.
         &obj(vec![
             ("route", "wallet_qes".into()),
             (
                 "declaration",
-                obj(vec![("version", wire::int(1)), ("wording", wire::int(1))]),
+                obj(vec![("version", wire::int(1)), ("wording", wording)]),
             ),
         ]),
     )
@@ -563,7 +577,7 @@ async fn seed_grant(seed: &mut Seeder<'_>, at: GrantAt) -> Result<Reached, Strin
     if at == GrantAt::Sent {
         return Ok(reached);
     }
-    contract_signed(seed, &k).await?;
+    contract_signed(seed, x, &k).await?;
     if at == GrantAt::Effective {
         return Ok(reached);
     }
