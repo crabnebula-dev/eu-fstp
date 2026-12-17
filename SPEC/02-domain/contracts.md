@@ -55,6 +55,20 @@ The third step exists for signers who cannot use either qualified route, for exa
 
 Signature validation covers the certificate chain against the EU trusted lists and revocation status at signing time. Parsing uses allowlisted crates and the validation procedure is in-house (ADR-001). Signatures are created in the signer's wallet or at a qualified trust service provider, never by the platform.
 
+## Declaration at signature
+
+The applicant lead makes the applicant declaration of R-SB-05 again before signing: not excluded, not under EU sanctions, not double funded, and the information given is correct. The SuperSAFE MoU repeats the same declaration.
+
+- The lead confirms the declaration on the contract page, for the version shown.
+- The confirmation is bound to that version through the digest of its revision 0, which `Send` froze (I-30). It records the wording version confirmed.
+- The server sends the text and version of the submission declaration to a lead who still has to sign, and takes no other version (ADR-036 section 10). Replay takes any known version and refuses others.
+- A lead signature without a confirmation bound to the version being signed is refused. Confirming for one version does not carry over to a later one.
+- Other parties do not declare. The guardian of a minor signs without a declaration of their own.
+- The rule covers every lead signature, whatever rules version the call froze. A lead whose call required no declaration at submission makes it here for the first time.
+- Signatures recorded before this rule replay unchanged. No confirmation is invented for them.
+
+TODO(legal): the approved declaration wording replaces the pending text, under a new wording version.
+
 ## Recovery after a false declaration
 
 Every contract carries a clause that lets the tenant operator recover the grant when the applicant declaration proves false. Generation refuses terms that lack the clause, the way I-49 requires the flow-down clauses.

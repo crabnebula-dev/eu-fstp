@@ -26,7 +26,7 @@ fn record(g: &mut Gen) -> ContractRecord {
     let contract = ContractId::from_raw(wide(g));
     let version = g.u32();
     let party = (*g.pick(&["lead", "member-1", "signatory", "guardian"])).to_owned();
-    match g.usize_in(0..=7) {
+    match g.usize_in(0..=8) {
         0 => ContractRecord::Drafted {
             contract,
             proposal: ProposalId::from_raw(wide(g)),
@@ -93,6 +93,13 @@ fn record(g: &mut Gen) -> ContractRecord {
             contract,
             old: g.u32(),
             new: g.u32(),
+        },
+        7 => ContractRecord::DeclarationConfirmed {
+            contract,
+            version,
+            party,
+            revision0: digest(g),
+            wording: fstp_domain::proposal::DeclarationWording(g.u32()),
         },
         _ => ContractRecord::Terminated {
             contract,

@@ -479,7 +479,15 @@ async fn contract_signed(seed: &mut Seeder<'_>, k: &str) -> Result<(), String> {
         PROPOSALS[0].lead,
         ApiMethod::Post,
         &format!("/contracts/{k}/signature"),
-        &obj(vec![("route", "wallet_qes".into())]),
+        // `contracts.md` Declaration at signature: the lead confirms it for
+        // version 1, the version `contract_sent` sent.
+        &obj(vec![
+            ("route", "wallet_qes".into()),
+            (
+                "declaration",
+                obj(vec![("version", wire::int(1)), ("wording", wire::int(1))]),
+            ),
+        ]),
     )
     .await?;
     seed.api(

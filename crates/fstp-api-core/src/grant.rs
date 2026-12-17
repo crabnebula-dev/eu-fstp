@@ -10,7 +10,8 @@
 use fstp_domain::id::{
     CallId, ContractId, LineId, MilestoneId, ProgrammeId, ProposalId, RequestId,
 };
-use fstp_json::{Array, Object, ToJson, Value};
+use fstp_json::{Array, Number, Object, ToJson, Value};
+use fstp_report::pending_wording::PendingWording;
 
 use crate::McpSafe;
 use crate::grant_lists::{DeterminationView, GrantRow, MilestoneRow, SignRow};
@@ -262,6 +263,10 @@ pub struct ContractView {
     pub status: Option<&'static str>,
     /// Every version, oldest first.
     pub versions: Vec<VersionRow>,
+    /// The applicant declaration the reader's signature must name
+    /// (`contracts.md` Declaration at signature, ADR-036 section 10):
+    /// only for a lead who still has to sign the open version.
+    pub declaration: Option<PendingWording>,
 }
 
 impl ToJson for ContractView {
@@ -271,6 +276,12 @@ impl ToJson for ContractView {
         let _ = o.insert("contract", nullable(self.contract, |c| dec(c.raw())));
         let _ = o.insert("status", nullable(self.status, Value::from));
         let _ = o.insert("versions", array(&self.versions));
+        if let Some(w) = &self.declaration {
+            let mut d = Object::new();
+            let _ = d.insert("version", Value::Number(Number::from(w.version())));
+            let _ = d.insert("text", Value::from(w.text()));
+            let _ = o.insert("declaration", Value::Object(d));
+        }
         Value::Object(o)
     }
 }
@@ -451,12 +462,14 @@ pub(crate) fn samples() -> Vec<GrantModel> {
                 digest: Some("00".repeat(32)),
                 open_changes: vec![2],
             }],
+            declaration: Some(fstp_report::pending_wording::APPLICANT_DECLARATION),
         }),
         GrantModel::Contract(ContractView {
             proposal: ProposalId::from_raw(3),
             contract: None,
             status: None,
             versions: Vec::new(),
+            declaration: None,
         }),
         GrantModel::Payments(vec![request.clone()]),
         GrantModel::Queue(vec![QueueRow {

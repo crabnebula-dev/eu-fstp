@@ -537,13 +537,16 @@ fn r_ct_02_mailbox_contract_sign_follows_the_signing_order() {
     assert!(of_kind(&mailbox(&mut seed, SIGNATORY), "contract.sign").is_empty());
     assert!(of_kind(&mailbox(&mut seed, PM), "contract.sign").is_empty());
     let sign = |seed: &mut Seeder, who: AccountId, route: &str| {
-        seed.api(
-            who,
-            POST,
-            &format!("/contracts/{k}/signature"),
-            &obj(vec![("route", s(route))]),
-        )
-        .unwrap();
+        // `contracts.md` Declaration at signature: only the lead declares.
+        let mut body = vec![("route", s(route))];
+        if who == LEAD {
+            body.push((
+                "declaration",
+                obj(vec![("version", int(1)), ("wording", int(1))]),
+            ));
+        }
+        seed.api(who, POST, &format!("/contracts/{k}/signature"), &obj(body))
+            .unwrap();
     };
     sign(&mut seed, LEAD, "wallet_qes");
     assert!(of_kind(&mailbox(&mut seed, LEAD), "contract.sign").is_empty());

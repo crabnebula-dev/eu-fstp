@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use fstp_domain::id::{AccountId, ContractId, DecisionId, PlanVersionId, ProposalId};
+use fstp_domain::proposal::DeclarationWording;
 
 use crate::digest::Digest;
 
@@ -27,6 +28,17 @@ impl PartyRole {
         match self {
             PartyRole::Signatory => Side::Operator,
             PartyRole::Lead | PartyRole::TeamMember | PartyRole::Guardian => Side::Grantee,
+        }
+    }
+
+    /// Whether a party of this role repeats the applicant declaration
+    /// before signing (`contracts.md` Declaration at signature). Only the
+    /// lead does: the declaration is the applicant's own.
+    #[must_use]
+    pub const fn declares(self) -> bool {
+        match self {
+            PartyRole::Lead => true,
+            PartyRole::TeamMember | PartyRole::Guardian | PartyRole::Signatory => false,
         }
     }
 }
@@ -129,6 +141,19 @@ pub enum ChangeStatus {
     Rejected,
 }
 
+/// The applicant declaration a lead repeats when signing
+/// (`contracts.md` Declaration at signature). It binds the declaration
+/// to one sent version: `revision0` is that version's revision 0, which
+/// `Send` froze (I-30).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SignatureDeclaration {
+    /// SHA-256 of revision 0 of the version being signed.
+    pub revision0: Digest,
+    /// The version of the approved wording the lead confirmed, as a
+    /// submission records it (R-SB-05).
+    pub wording: DeclarationWording,
+}
+
 /// One version of a contract.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Version {
@@ -144,6 +169,8 @@ pub struct Version {
     pub(crate) revisions: Vec<Digest>,
     pub(crate) signatures: Vec<(String, Route)>,
     pub(crate) advanced: Vec<String>,
+    /// The parties that confirmed the declaration on this version.
+    pub(crate) declarations: Vec<String>,
     pub(crate) state: VersionState,
 }
 
@@ -234,6 +261,13 @@ impl Version {
     #[must_use]
     pub fn advanced_approved(&self, field: &str) -> bool {
         self.advanced.iter().any(|f| f == field)
+    }
+
+    /// Whether `field` confirmed the declaration on this version
+    /// (`contracts.md` Declaration at signature).
+    #[must_use]
+    pub fn declared(&self, field: &str) -> bool {
+        self.declarations.iter().any(|f| f == field)
     }
 }
 

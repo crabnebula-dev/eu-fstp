@@ -1,6 +1,6 @@
 // The English labels of the contract pages (R-NF-04; lane L-UI1). Every id
 // starts with `contract.`. TODO(legal): the wording of the signature
-// routes and of the decline text.
+// routes, of the declaration confirmation and of the decline text.
 
 export const CONTRACT_LABELS: Readonly<Record<string, string>> = {
   "contract.title": "Contract of proposal {id}",
@@ -61,6 +61,9 @@ export const CONTRACT_LABELS: Readonly<Record<string, string>> = {
   "contract.sign.route.qtsp_remote_qes": "Remote qualified signature",
   "contract.sign.route.advanced": "Advanced signature (needs programme manager approval)",
   "contract.sign.submit": "Sign",
+  "contract.sign.declaration.legend": "Applicant declaration",
+  "contract.sign.declaration.confirm": "I make this declaration for version {n} of the contract.",
+  "contract.sign.declaration.err": "Confirm the declaration before you sign.",
   "contract.sign.done": "Your signature is applied.",
   "contract.advanced.heading": "Approve an advanced signature",
   "contract.advanced.intro": "An advanced signature needs your approval and a recorded reason (P-30 step 3).",

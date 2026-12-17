@@ -42,8 +42,8 @@ pub use blob::{BlobError, BlobKind, BlobStore, MemBlobStore};
 pub use decide::{ContractCommand, ContractFoldError, ContractRefusal, apply};
 pub use digest::Digest;
 pub use model::{
-    ChangeStatus, Contract, ContractStatus, ContractStore, Party, PartyRole, Route, Side, Version,
-    VersionState,
+    ChangeStatus, Contract, ContractStatus, ContractStore, Party, PartyRole, Route, Side,
+    SignatureDeclaration, Version, VersionState,
 };
 pub use port::{ProductionSignaturePort, SignatureError, SignaturePort, SignerRef};
 pub use record::ContractRecord;

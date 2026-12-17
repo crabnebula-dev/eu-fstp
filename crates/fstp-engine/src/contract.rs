@@ -40,9 +40,14 @@ pub fn refusal(r: ContractRefusal) -> Refusal {
         C::ContractExists | C::RevisionRepeated => {
             Refusal::new(RuleRef::Ledger, RefusalReason::IdReused)
         }
-        C::PartiesInvalid | C::BaseMismatch | C::ProposalMismatch | C::SealedDraftRequired => {
-            Refusal::new(RuleRef::Input, RefusalReason::InvalidValue)
-        }
+        C::PartiesInvalid
+        | C::BaseMismatch
+        | C::ProposalMismatch
+        | C::SealedDraftRequired
+        | C::DeclarationMissing
+        | C::DeclarationNotBound
+        | C::DeclarationWordingUnknown
+        | C::DeclarationUnexpected => Refusal::new(RuleRef::Input, RefusalReason::InvalidValue),
         C::NotTheParty | C::ActorRequired => {
             Refusal::new(RuleRef::Actor, RefusalReason::WrongActor)
         }

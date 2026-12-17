@@ -5483,14 +5483,56 @@ mod m5_api_tests {
             )
             .is_err()
         );
-        seed.api(
-            LEAD,
-            POST,
-            &format!("/contracts/{k}/signature"),
-            &obj(vec![("route", s("wallet_qes"))]),
-        )
-        .unwrap();
-        let pending = read(&mut seed, LEAD, &format!("/grants/{}/contract", x.raw()));
+        // `contracts.md` Declaration at signature (R-CT-02): the lead is
+        // refused without the declaration, and with one confirmed for
+        // another version, and nothing is signed.
+        let sign_lead = |seed: &mut Seeder, declaration: Option<u32>| {
+            let mut body = vec![("route", s("wallet_qes"))];
+            if let Some(n) = declaration {
+                body.push((
+                    "declaration",
+                    obj(vec![("version", int(n)), ("wording", int(1))]),
+                ));
+            }
+            seed.api(LEAD, POST, &format!("/contracts/{k}/signature"), &obj(body))
+        };
+        for declaration in [None, Some(2)] {
+            let e = sign_lead(&mut seed, declaration).expect_err("refused");
+            assert!(e.contains("\"declaration\""), "{declaration:?}: {e}");
+        }
+        // R-SB-05: the declaration names the wording version that
+        // `contract.view` sends. None, 0 and an unknown one are refused.
+        for wording in [
+            vec![],
+            vec![("wording", int(0))],
+            vec![("wording", int(2))],
+            vec![("wording", int(u32::MAX))],
+        ] {
+            let mut d = vec![("version", int(1))];
+            d.extend(wording);
+            let body = obj(vec![("route", s("wallet_qes")), ("declaration", obj(d))]);
+            let r = seed.api(LEAD, POST, &format!("/contracts/{k}/signature"), &body);
+            assert!(r.is_err(), "a declaration without a known wording: {r:?}");
+        }
+        let view = read(&mut seed, LEAD, &format!("/grants/{}/contract", x.raw()));
+        assert!(
+            !view.to_compact().contains("\"signed\":true"),
+            "nothing is signed: {}",
+            view.to_compact()
+        );
+        // The lead who has to sign reads the text and version of the
+        // submission, and nobody else does.
+        let declaration = |v: &Value| v.as_object().and_then(|o| o.get("declaration")).cloned();
+        let shown = declaration(&view).unwrap();
+        let shown = shown.as_object().unwrap();
+        assert_eq!(shown.get("version"), Some(&int(1)));
+        let text = shown.get("text").and_then(Value::as_str).unwrap();
+        assert!(text.starts_with("Wording pending legal review."), "{text}");
+        let path = format!("/grants/{}/contract", x.raw());
+        assert_eq!(declaration(&read(&mut seed, PM, &path)), None);
+        sign_lead(&mut seed, Some(1)).unwrap();
+        let pending = read(&mut seed, LEAD, &path);
+        assert_eq!(declaration(&pending), None, "signed, so nothing to declare");
         if pending.to_compact().contains("\"guardian\"") {
             seed.api(
                 GUARDIAN,
