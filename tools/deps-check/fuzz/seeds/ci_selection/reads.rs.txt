@@ -1,0 +1,3 @@
+const A: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../SPEC/a.md");
+#[cfg(test)]
+mod tests { fn t() { root().join("crates").join("b"); } }

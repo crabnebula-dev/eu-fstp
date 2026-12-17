@@ -106,7 +106,6 @@ const EXIT_PREFIXES: &[&str] = &[
     "seam_m_driver_",
 ];
 
-const CT: &str = "crates/fstp-celltest/tests/";
 const DEPS_M3: &str = "tools/deps-check/tests/m3_rules.rs";
 const PG_SCHEMA: &str = "crates/fstp-pgstore/tests/schema.rs";
 const PG_GRANT: &str = "crates/fstp-pgstore/tests/apply_grant.rs";
@@ -919,15 +918,25 @@ fn w4_every_m3_model_is_measured_bounded_and_has_registered_teeth() {
 // The CI test parts: the multi-cell isolation part (design sections 14.4
 // and 14.8) and the parts of fstp-celltest (Daniel, 2026-11-16).
 
-/// One matrix entry of the CI test job.
+/// One test job of the workflow.
 #[derive(Debug, Default)]
 struct Part {
     name: String,
-    /// The cargo selections of `packages`, separated by `;`, which the
+    /// The cargo selections of `TEST_PACKAGES`, separated by `;`, which the
     /// part runs one after another.
     selections: Vec<Selection>,
     filters: Vec<String>,
     skips: Vec<String>,
+    /// The job's display name.
+    label: String,
+    /// The job's `if:`.
+    condition: String,
+    /// The job's `steps:`, an anchor or an alias.
+    steps: String,
+    /// The `matrix.shard` values, empty for a part without shards.
+    shards: Vec<String>,
+    /// The value of `TEST_SHARD`.
+    shard_env: String,
 }
 
 /// One cargo test target selection.
@@ -1050,63 +1059,56 @@ fn indent(line: &str) -> usize {
     line.len() - line.trim_start_matches(' ').len()
 }
 
-/// Every matrix entry of the CI test job in `.github/workflows/ci.yml`,
-/// in the inline or the block form, with folded (`>-`) values.
+/// Every job of the workflow whose `env` sets `PART`, with folded (`>-`)
+/// values.
 fn ci_parts() -> Vec<Part> {
-    let ci = read(".github/workflows/ci.yml");
+    let ci = read(CI_YML);
     let lines: Vec<&str> = ci.lines().collect();
+    let jobs = lines.iter().position(|l| *l == "jobs:").unwrap();
     let mut out: Vec<Part> = Vec::new();
-    let mut i = 0;
+    let mut i = jobs + 1;
     while i < lines.len() {
-        let s = lines[i].trim();
-        i += 1;
+        // The keys of one job by indent: 4 for the job, 6 for its env.
         let mut fields: BTreeMap<String, String> = BTreeMap::new();
-        if let Some(inline) = s.strip_prefix("- {").and_then(|r| r.strip_suffix('}')) {
-            for f in inline.split(", ") {
-                if let Some((k, v)) = f.trim().split_once(": ") {
-                    fields.insert(k.to_owned(), v.trim().to_owned());
-                }
+        let mut block = String::new();
+        while i < lines.len() {
+            let (line, n) = (lines[i], lines[i].trim());
+            let depth = indent(line);
+            i += 1;
+            if n.is_empty() || n.starts_with('#') {
+                continue;
             }
-        } else if let Some(name) = s.strip_prefix("- part: ") {
-            fields.insert("part".to_owned(), name.trim().to_owned());
-            while i < lines.len() {
-                let n = lines[i].trim();
-                if n.starts_with("- ") || n.starts_with('#') || n.is_empty() {
-                    break;
+            if depth == 2 {
+                break;
+            }
+            let Some((k, v)) = n.split_once(':') else {
+                continue;
+            };
+            let mut v = v.trim().to_owned();
+            if v == ">-" {
+                let mut folded = Vec::new();
+                while i < lines.len() && !lines[i].trim().is_empty() && indent(lines[i]) > depth {
+                    folded.push(lines[i].trim());
+                    i += 1;
                 }
-                let key_indent = indent(lines[i]);
-                i += 1;
-                let Some((k, v)) = n.split_once(':') else {
-                    continue;
-                };
-                let mut v = v.trim().to_owned();
-                if v == ">-" || v == ">" {
-                    let mut folded = Vec::new();
-                    while i < lines.len()
-                        && !lines[i].trim().is_empty()
-                        && indent(lines[i]) > key_indent
-                    {
-                        folded.push(lines[i].trim());
-                        i += 1;
-                    }
-                    v = folded.join(" ");
-                }
+                v = folded.join(" ");
+            }
+            if depth == 4 {
+                k.clone_into(&mut block);
                 fields.insert(k.to_owned(), v);
+            } else if depth == 6 && block == "env" {
+                fields.insert(format!("env.{k}"), v);
+            } else if depth == 8 && block == "strategy" {
+                fields.insert(format!("matrix.{k}"), v);
             }
         }
-        let Some(name) = fields.get("part") else {
+        let Some(name) = fields.get("env.PART") else {
             continue;
         };
-        let words = |k: &str| -> Vec<String> {
-            fields
-                .get(k)
-                .map(|v| v.split_whitespace().map(str::to_owned).collect())
-                .unwrap_or_default()
-        };
-        let selections: Vec<Selection> = fields
-            .get("packages")
-            .map(String::as_str)
-            .unwrap_or("")
+        let field = |k: &str| fields.get(k).cloned().unwrap_or_default();
+        let words =
+            |k: &str| -> Vec<String> { field(k).split_whitespace().map(str::to_owned).collect() };
+        let selections: Vec<Selection> = field("env.TEST_PACKAGES")
             .split(';')
             .map(|s| s.split_whitespace().collect::<Vec<_>>())
             .filter(|w| !w.is_empty())
@@ -1120,11 +1122,22 @@ fn ci_parts() -> Vec<Part> {
             out.iter().all(|p| &p.name != name),
             "ci.yml: two parts are named {name}"
         );
+        let shards = field("matrix.shard");
         out.push(Part {
             name: name.clone(),
             selections,
-            filters: words("filter"),
-            skips: words("skip"),
+            filters: words("env.TEST_FILTER"),
+            skips: words("env.TEST_SKIP"),
+            label: field("name"),
+            condition: field("if"),
+            steps: field("steps"),
+            shards: shards
+                .trim_matches(['[', ']'])
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect(),
+            shard_env: field("env.TEST_SHARD"),
         });
     }
     for want in ["workspace", "celltest", "isolation-multi-cell", "devstack"] {
@@ -1179,13 +1192,6 @@ fn target_of(file: &str) -> (String, Target) {
     (format!("{top}/{dir}"), target)
 }
 
-/// The testkits run in parts of their own. Their matrix shards run one
-/// test name each, under a different `FSTP_MATRIX_SHARD`, so the
-/// exactly-once rule does not apply to them.
-fn in_testkit(file: &str) -> bool {
-    file.starts_with("crates/fstp-api-testkit/") || file.starts_with("crates/fstp-domain-testkit/")
-}
-
 /// The parts that run test `name` of `package`'s `target`.
 fn parts_running(parts: &[Part], package: &str, target: &Target, name: &str) -> Vec<String> {
     parts
@@ -1196,13 +1202,24 @@ fn parts_running(parts: &[Part], package: &str, target: &Target, name: &str) -> 
         .collect()
 }
 
-/// Every test of the workspace outside the testkits, with the file that
-/// defines it and the parts that run it.
+/// Test files that no test binary includes yet. Each says so in its header,
+/// and cargo compiles none of them, so they run in no part on any tier.
+const NOT_COMPILED: &str = "crates/fstp-domain-testkit/tests/pending_d2e/";
+
+/// Every test of the workspace, with the file that defines it and the parts
+/// that run it.
 fn placements(parts: &[Part]) -> Vec<(String, String, Vec<String>)> {
     let mut packages: BTreeMap<String, String> = BTreeMap::new();
     workspace_tests()
         .into_iter()
-        .filter(|(file, _)| !in_testkit(file))
+        .filter(|(file, _)| {
+            let pending = file.starts_with(NOT_COMPILED);
+            assert!(
+                !pending || read(file).contains("NOT YET COMPILED"),
+                "{file}"
+            );
+            !pending
+        })
         .map(|(file, name)| {
             let (root, target) = target_of(&file);
             let package = packages
@@ -1254,8 +1271,10 @@ fn w4_isolation_part_runs_each_isolation_test_and_no_other_part_does() {
     );
 }
 
-/// Every invariant and requirement test outside the testkits runs in
-/// exactly one CI test part (Daniel, 2026-11-16). This is the full tier,
+/// Every invariant and requirement test of the workspace runs in exactly
+/// one CI test part (Daniel, 2026-11-16). A part with shards is one part:
+/// `ci_each_part_runs_by_the_selection_or_on_the_full_tier` checks that its
+/// shards are complete. This is the full tier,
 /// which adds nothing to the parts' filters and skips
 /// (`ci_full_tier_adds_no_skip_and_no_case_cap`). The parts split the
 /// workspace by package, by test binary and by libtest filter, and a
@@ -1279,50 +1298,51 @@ fn ci_test_parts_run_each_test_exactly_once() {
     assert!(counted > 1000, "the check read too few tests: {counted}");
 }
 
-/// The fstp-celltest parts name their binaries one by one, so a new test
-/// file must be named too (Daniel, 2026-11-16). Every
-/// `crates/fstp-celltest/tests/*.rs` runs in at least one part, whether
-/// or not this check reads a test in it. Every `--test` pattern of a
+/// The parts of fstp-celltest and of the two testkits name their binaries,
+/// so a new test file must be named too (Daniel, 2026-11-16). Every
+/// `tests/*.rs` of the three runs in at least one part, whether or not this
+/// check reads a test in it. Every `--test` pattern of a
 /// part matches a file, and every library's doc tests run in exactly one
 /// part without a libtest filter.
 #[test]
 fn ci_every_celltest_file_and_doc_test_set_runs_in_a_part() {
     let parts = ci_parts();
     let mut bad = Vec::new();
-    let mut files: Vec<String> = fs::read_dir(repo_root().join(CT))
-        .unwrap()
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let stem = name.strip_suffix(".rs")?;
-            e.path().is_file().then(|| stem.to_owned())
-        })
-        .collect();
-    files.sort();
-    assert!(files.len() >= 50, "too few celltest files: {files:?}");
-    for f in &files {
-        let target = Target::Test(f.clone());
-        let runs: Vec<&str> = parts
-            .iter()
-            .filter(|p| {
-                p.selections
-                    .iter()
-                    .any(|s| s.runs("fstp-celltest", &target))
+    for (package, at_least) in [
+        ("fstp-celltest", 50),
+        ("fstp-api-testkit", 50),
+        ("fstp-domain-testkit", 50),
+    ] {
+        let dir = format!("crates/{package}/tests/");
+        let mut files: Vec<String> = fs::read_dir(repo_root().join(&dir))
+            .unwrap()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let stem = name.strip_suffix(".rs")?;
+                e.path().is_file().then(|| stem.to_owned())
             })
-            .map(|p| p.name.as_str())
             .collect();
-        if runs.is_empty() {
-            bad.push(format!("{CT}{f}.rs runs in no part"));
-        }
-    }
-    for p in &parts {
-        for s in &p.selections {
-            if s.packages != ["fstp-celltest"] {
-                continue;
+        files.sort();
+        assert!(
+            files.len() >= at_least,
+            "too few {package} files: {files:?}"
+        );
+        for f in &files {
+            let target = Target::Test(f.clone());
+            let runs = parts
+                .iter()
+                .any(|p| p.selections.iter().any(|s| s.runs(package, &target)));
+            if !runs {
+                bad.push(format!("{dir}{f}.rs runs in no part"));
             }
-            for pattern in &s.tests {
-                if !files.iter().any(|f| glob(pattern, f)) {
-                    bad.push(format!("{}: --test {pattern} matches no file", p.name));
+        }
+        for p in &parts {
+            for s in p.selections.iter().filter(|s| s.packages == [package]) {
+                for pattern in &s.tests {
+                    if !files.iter().any(|f| glob(pattern, f)) {
+                        bad.push(format!("{}: --test {pattern} matches no file", p.name));
+                    }
                 }
             }
         }
@@ -1331,7 +1351,7 @@ fn ci_every_celltest_file_and_doc_test_set_runs_in_a_part() {
     for top in ["crates", "tools"] {
         for e in fs::read_dir(repo_root().join(top)).unwrap().flatten() {
             let root = format!("{top}/{}", e.file_name().to_string_lossy());
-            if e.path().join("src/lib.rs").is_file() && !in_testkit(&format!("{root}/")) {
+            if e.path().join("src/lib.rs").is_file() {
                 libraries.push(package_name(&root));
             }
         }
@@ -1357,6 +1377,47 @@ fn ci_every_celltest_file_and_doc_test_set_runs_in_a_part() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
+/// The `if:` of the jobs that run on the full tier only.
+const FULL_ONLY: &str = "needs.deps-check.outputs.tier == 'full'";
+
+/// ADR-003, test selection: a part runs when `deps-check select` names it,
+/// or on the full tier. Its job has no other condition and takes its steps
+/// from the one shared list, so a part that does not run is a job that
+/// GitHub shows as skipped, and never a green check. The shards of a part
+/// are `0/N` to `N-1/N`, so together they run the whole matrix.
+#[test]
+fn ci_each_part_runs_by_the_selection_or_on_the_full_tier() {
+    let parts = ci_parts();
+    let mut bad = Vec::new();
+    for p in &parts {
+        let name = &p.name;
+        let selected = format!("contains(fromJSON(needs.deps-check.outputs.parts), '{name}')");
+        let full_only = name.starts_with("matrix-") || name == "m-activate";
+        let want = if full_only { FULL_ONLY } else { &selected };
+        if p.condition != want {
+            bad.push(format!("{name}: runs if {:?}, not if {want}", p.condition));
+        }
+        if p.label != format!("tests ({name})") {
+            bad.push(format!("{name}: the job is named {:?}", p.label));
+        }
+        if p.steps != "*test-steps" && p.steps != "&test-steps" {
+            bad.push(format!("{name}: has steps of its own: {:?}", p.steps));
+        }
+        let n = p.shards.len();
+        let shards: Vec<String> = (0..n).map(|i| format!("{i}/{n}")).collect();
+        let shard_env = if n == 0 { "" } else { "${{ matrix.shard }}" };
+        if p.shards != shards || p.shard_env != shard_env {
+            bad.push(format!("{name}: the shards are not 0/N to N-1/N: {p:?}"));
+        }
+        if n > 0 && !name.starts_with("matrix-") {
+            bad.push(format!("{name}: only a matrix test reads its shard"));
+        }
+    }
+    let first = parts.iter().filter(|p| p.steps == "&test-steps").count();
+    assert_eq!(first, 1, "one job holds the shared steps");
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
 /// The pattern reader the parts rely on.
 #[test]
 fn ci_part_glob_reads_cargo_target_patterns() {
@@ -1375,7 +1436,8 @@ fn ci_part_glob_reads_cargo_target_patterns() {
 
 // ---------------------------------------------------------------------------
 // The CI tiers (Daniel, 2026-11-16, ADR-003). The light tier runs on every
-// push and pull request, the full tier on a manual run with `full` ticked.
+// pull request and push to main, the full tier on a push to `batch/**` and
+// on a manual run with `full` ticked.
 
 /// The heavy classes that the light tier may leave out, as libtest
 /// substrings of a test path. The full tier runs them all.
@@ -1397,20 +1459,14 @@ const Q34_SELF_CHECKS: &[&str] = &[
     "matrix::tests::q34_full_product_groups_partition_the_cells",
 ];
 
-/// The parts that the light tier stops at their first step: every
-/// `matrix-*` part and the part `m-activate` (Daniel, 2026-11-16).
-const LIGHT_STOPPED_PARTS: &str =
-    r#"if [[ ( "$PART" == matrix-* || "$PART" == m-activate ) && "$tier" != full ]]; then"#;
-
 /// The property case cap of the light tier (Daniel, 2026-11-16).
 const LIGHT_PROP_MAX_CASES: &str = "32";
 
 const CI_YML: &str = ".github/workflows/ci.yml";
-const DECIDE_STEP: &str = "Decide the tier and whether this part runs";
+const SELECT_STEP: &str = "Select what this run tests (ADR-003)";
 const TEST_STEP: &str = "cargo test, then the known-red gate";
 
-/// The value that `ci.yml` gives `key` at the indent of the test job's
-/// environment. It must be set exactly once.
+/// The value that `ci.yml` gives `key` in the environment of a job. It must be set exactly once.
 fn ci_job_env(key: &str) -> String {
     let prefix = format!("      {key}: ");
     let hits: Vec<String> = read(CI_YML)
@@ -1453,8 +1509,12 @@ fn ci_step(name: &str) -> (BTreeMap<String, String>, Vec<String>) {
         if l.trim() == "env:" {
             let body = indent(l);
             while i < lines.len() && !lines[i].trim().is_empty() && indent(lines[i]) > body {
+                if lines[i].trim().starts_with('#') {
+                    i += 1;
+                    continue;
+                }
                 let (k, v) = lines[i].trim().split_once(": ").unwrap();
-                env.insert(k.to_owned(), v.trim().to_owned());
+                env.insert(k.to_owned(), v.trim().trim_matches('"').to_owned());
                 i += 1;
             }
         }
@@ -1569,7 +1629,8 @@ fn workspace_test_paths() -> Vec<(String, String, String)> {
 /// binaries.
 #[test]
 fn ci_light_tier_skips_only_the_declared_heavy_classes() {
-    let skips: Vec<String> = ci_job_env("LIGHT_SKIP")
+    let (test_env, _) = ci_step(TEST_STEP);
+    let skips: Vec<String> = test_env["LIGHT_SKIP"]
         .split_whitespace()
         .map(str::to_owned)
         .collect();
@@ -1634,23 +1695,9 @@ fn ci_light_tier_skips_only_the_declared_heavy_classes() {
             "matrix::tests::q34_ matches {q34:#?}, not {want_q34:#?}"
         ));
     }
-    let (_, decide) = ci_step(DECIDE_STEP);
-    let stops: Vec<&String> = decide.iter().filter(|l| l.contains("run=false")).collect();
-    assert_eq!(
-        stops.len(),
-        1,
-        "the decide step stops parts twice: {decide:#?}"
-    );
-    assert!(
-        decide.iter().any(|l| l == LIGHT_STOPPED_PARTS),
-        "the light tier stops other parts than matrix-* and m-activate: {decide:#?}"
-    );
     let parts = ci_parts();
-    let stopped: Vec<&Part> = parts
-        .iter()
-        .filter(|p| p.name.starts_with("matrix-") || p.name == "m-activate")
-        .collect();
-    assert!(stopped.len() >= 4, "too few stopped parts");
+    let stopped: Vec<&Part> = parts.iter().filter(|p| p.condition == FULL_ONLY).collect();
+    assert_eq!(stopped.len(), 4, "the parts of the full tier: {stopped:?}");
     for p in stopped {
         for s in &p.selections {
             let only = if p.name == "m-activate" {
@@ -1685,8 +1732,8 @@ fn ci_light_tier_skips_only_the_declared_heavy_classes() {
     assert!(teeth >= 250, "the teeth class holds only {teeth} tests");
 }
 
-/// CI tiers (Daniel, 2026-11-16): the full tier is a manual run with the
-/// one input `full` ticked, and it runs every part with its own filters
+/// CI tiers (Daniel, 2026-11-16): the full tier is a push to `batch/**` or a
+/// manual run with the one input `full` ticked, and it runs every part with its own filters
 /// and skips and every property at its own case count. The light skips
 /// and the case cap sit only in the light arm of the test step, the full
 /// arm adds nothing, and an unknown tier fails the step. So the
@@ -1706,21 +1753,50 @@ fn ci_full_tier_adds_no_skip_and_no_case_cap() {
         .map(|l| l.trim().trim_end_matches(':'))
         .collect();
     assert_eq!(names, ["full"], "the manual run takes the one input full");
-    let (decide_env, decide) = ci_step(DECIDE_STEP);
+    let (select_env, select) = ci_step(SELECT_STEP);
     assert_eq!(
-        decide_env.get("WANT_FULL").map(String::as_str),
-        Some("${{ github.event_name == 'workflow_dispatch' && inputs.full }}")
+        select_env.get("WANT_FULL").map(String::as_str),
+        Some(
+            "${{ (github.event_name == 'workflow_dispatch' && inputs.full) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/batch/')) }}"
+        )
     );
-    assert!(
-        decide
-            .iter()
-            .any(|l| l == r#"if [[ "$WANT_FULL" == true ]]; then tier=full; else tier=light; fi"#),
-        "{decide:#?}"
+    // The full tier takes everything. Only a pull request, whose commit is
+    // the merge into its base, leaves something out.
+    assert_eq!(
+        select,
+        [
+            "set -euo pipefail",
+            r#"scope=(--all "a $EVENT run leaves nothing of its tier out")"#,
+            r#"if [[ "$WANT_FULL" == true ]]; then"#,
+            r#"scope=(--full --all "the full tier")"#,
+            r#"elif [[ "$EVENT" == pull_request ]] && git rev-parse -q --verify 'HEAD^2' > /dev/null; then"#,
+            "scope=(--base 'HEAD^1')",
+            "fi",
+            r#"cargo run -q --locked -p deps-check -- select "${scope[@]}" --out "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY""#,
+        ]
     );
+    assert_eq!(
+        select_env.get("EVENT").map(String::as_str),
+        Some("${{ github.event_name }}")
+    );
+    for output in [
+        "tier",
+        "parts",
+        "e2e",
+        "fuzz_shards",
+        "fuzz_projects",
+        "fuzz_label",
+    ] {
+        let want = format!("{output}: ${{{{ steps.select.outputs.{output} }}}}");
+        assert!(
+            lines.iter().any(|l| l.trim() == want),
+            "the deps-check job does not pass on {output}"
+        );
+    }
     let (test_env, script) = ci_step(TEST_STEP);
     assert_eq!(
         test_env.get("TIER").map(String::as_str),
-        Some("${{ steps.part.outputs.tier }}")
+        Some("${{ needs.deps-check.outputs.tier }}")
     );
     let full = tier_arm(&script, "full");
     assert_eq!(full.len(), 1, "the full arm is one line: {full:#?}");
@@ -1750,8 +1826,8 @@ fn ci_full_tier_adds_no_skip_and_no_case_cap() {
     );
     // Every selection change outside the light arm is a part's own.
     let own = [
-        r#"for f in $TEST_FILTER; do libtest+=("$f"); gate+=(--filter "$f"); done"#,
-        r#"for s in $TEST_SKIP; do libtest+=(--skip "$s"); gate+=(--skip "$s"); done"#,
+        r#"for f in ${TEST_FILTER:-}; do libtest+=("$f"); gate+=(--filter "$f"); done"#,
+        r#"for s in ${TEST_SKIP:-}; do libtest+=(--skip "$s"); gate+=(--skip "$s"); done"#,
     ];
     let mut bad = Vec::new();
     for l in &script {
@@ -1782,15 +1858,25 @@ fn ci_full_tier_adds_no_skip_and_no_case_cap() {
         }
     }
     assert!(bad.is_empty(), "{bad:#?}");
-    assert_eq!(ci_job_env("LIGHT_PROP_MAX_CASES"), LIGHT_PROP_MAX_CASES);
+    assert_eq!(test_env["LIGHT_PROP_MAX_CASES"], LIGHT_PROP_MAX_CASES);
+    for key in ["LIGHT_SKIP", "LIGHT_PROP_MAX_CASES", "TIER"] {
+        let set = lines
+            .iter()
+            .filter(|l| l.trim().starts_with(&format!("{key}: ")))
+            .count();
+        let want = if key == "TIER" { 2 } else { 1 };
+        assert_eq!(set, want, "ci.yml sets {key} {set} times");
+    }
 }
 
 /// TH-26, CI tiers (Daniel, 2026-11-16): the fuzz smoke runs every fuzz
 /// target on both tiers, and the tiers differ only in the time per
 /// target. The full tier keeps 60 s, and the light tier can only shorten
-/// it. The tier rule is the test job's. The shards are `0/N` to `N-1/N`
-/// of one N, the run passes no `--crate`, and `tools/fuzz-all.sh` gives
-/// the shards every fuzz project exactly once.
+/// it. Only a selection that names projects narrows the run (ADR-003, test
+/// selection), and `tools/fuzz-all.sh` gives the shards each selected
+/// project exactly once, and every project when none is named. That the
+/// selection is `all` outside pull requests, with shards `0/N` to `N-1/N`,
+/// is a test of deps-check.
 #[test]
 fn ci_fuzz_smoke_runs_every_target_on_both_tiers() {
     let full: u32 = ci_job_env("FUZZ_FULL_SECONDS").parse().unwrap();
@@ -1800,16 +1886,18 @@ fn ci_fuzz_smoke_runs_every_target_on_both_tiers() {
         (1..=full).contains(&light),
         "the light tier may only shorten the time: {light} s"
     );
-    let (decide_env, decide) = ci_step("Decide the fuzz tier and the time per target");
+    let (time_env, time) = ci_step("Decide the time per fuzz target");
     assert_eq!(
-        decide_env.get("WANT_FULL").map(String::as_str),
-        Some("${{ github.event_name == 'workflow_dispatch' && inputs.full }}")
+        time_env.get("TIER").map(String::as_str),
+        Some("${{ needs.deps-check.outputs.tier }}")
     );
-    assert!(
-        decide.iter().any(|l| l
-            == r#"if [[ "$WANT_FULL" == true ]]; then tier=full; seconds="$FUZZ_FULL_SECONDS"; else tier=light; seconds="$FUZZ_LIGHT_SECONDS"; fi"#),
-        "{decide:#?}"
-    );
+    for want in [
+        r#"full) seconds="$FUZZ_FULL_SECONDS" ;;"#,
+        r#"light) seconds="$FUZZ_LIGHT_SECONDS" ;;"#,
+        r#"*) echo "unknown tier '$TIER'"; exit 1 ;;"#,
+    ] {
+        assert!(time.iter().any(|l| l == want), "{time:#?}");
+    }
     let (run_env, run) = ci_step("Run every fuzz target of this shard");
     assert_eq!(
         run_env.get("FUZZ_SECONDS").map(String::as_str),
@@ -1818,25 +1906,26 @@ fn ci_fuzz_smoke_runs_every_target_on_both_tiers() {
     let commands: Vec<&String> = run.iter().filter(|l| !l.is_empty()).collect();
     assert_eq!(
         commands,
-        [r#"tools/fuzz-all.sh -j "$(nproc)" --shard "$FUZZ_SHARD" "$FUZZ_SECONDS""#],
-        "the fuzz smoke runs every target of its shard"
+        [
+            "set -euo pipefail",
+            "only=()",
+            r#"if [[ "$FUZZ_PROJECTS" != all ]]; then"#,
+            r#"for p in $FUZZ_PROJECTS; do only+=(--crate "$p"); done"#,
+            "fi",
+            r#"tools/fuzz-all.sh -j "$(nproc)" "${only[@]}" --shard "$FUZZ_SHARD" "$FUZZ_SECONDS""#,
+        ],
+        "the fuzz smoke runs every selected target of its shard"
     );
     let ci = read(CI_YML);
-    assert!(!ci.contains("--crate"), "ci.yml narrows the fuzz smoke");
-    assert_eq!(ci_job_env("FUZZ_SHARD"), "${{ matrix.shard }}");
-    let shard_lines: Vec<&str> = ci
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("shard: ["))
-        .collect();
-    assert_eq!(shard_lines.len(), 1, "ci.yml has one fuzz shard list");
-    let shards: Vec<String> = shard_lines[0]
-        .trim_end_matches(']')
-        .split(',')
-        .map(|s| s.trim().trim_matches('"').to_owned())
-        .collect();
-    let n = shards.len();
-    let want: Vec<String> = (0..n).map(|i| format!("{i}/{n}")).collect();
-    assert_eq!(shards, want, "the fuzz shards are 0/N to N-1/N");
+    for want in [
+        "if: needs.deps-check.outputs.fuzz_shards != '[]'",
+        "shard: ${{ fromJSON(needs.deps-check.outputs.fuzz_shards) }}",
+        "FUZZ_SHARD: ${{ matrix.shard }}",
+        "FUZZ_PROJECTS: ${{ needs.deps-check.outputs.fuzz_projects }}",
+    ] {
+        let n = ci.lines().filter(|l| l.trim() == want).count();
+        assert_eq!(n, 1, "ci.yml holds {n} times: {want}");
+    }
     let projects = |args: &[&str]| -> Vec<String> {
         let out = std::process::Command::new("bash")
             .arg(repo_root().join("tools/fuzz-all.sh"))
@@ -1865,13 +1954,26 @@ fn ci_fuzz_smoke_runs_every_target_on_both_tiers() {
         }
     }
     assert_eq!(all.len(), manifests, "fuzz-all.sh misses a fuzz project");
-    let mut sharded = Vec::new();
-    for s in &shards {
-        sharded.extend(projects(&["--shard", s]));
+    // Every project, and a selection of them that no shard count divides.
+    let some: Vec<&str> = all.iter().step_by(3).map(String::as_str).collect();
+    let named: Vec<&str> = some.iter().flat_map(|p| ["--crate", p]).collect();
+    for (narrow, want) in [
+        (Vec::new(), all.iter().map(String::as_str).collect()),
+        (named, some),
+    ] {
+        for n in 1..=4 {
+            let mut sharded = Vec::new();
+            for i in 0..n {
+                let shard = format!("{i}/{n}");
+                let mut args = narrow.clone();
+                args.extend(["--shard", shard.as_str()]);
+                sharded.extend(projects(&args));
+            }
+            sharded.sort();
+            assert_eq!(
+                sharded, want,
+                "{n} shards hold each selected fuzz project exactly once"
+            );
+        }
     }
-    sharded.sort();
-    assert_eq!(
-        sharded, all,
-        "the shards hold every fuzz project exactly once"
-    );
 }

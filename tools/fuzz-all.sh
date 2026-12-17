@@ -10,10 +10,11 @@
 #        tools/fuzz-all.sh [--crate NAME]... [--shard I/N] --projects
 #        tools/fuzz-all.sh --print-toolchain
 #
-# --shard I/N keeps the fuzz projects whose index in the sorted list of
-# all projects is I modulo N, with 0 <= I < N. The N shards of one N
-# together hold every project exactly once, so they run every target
-# (TH-26). --projects prints the selected projects without calling cargo.
+# --crate keeps the named fuzz projects. --shard I/N keeps, of those, the
+# projects whose index in the sorted list is I modulo N, with 0 <= I < N.
+# The N shards of one N together hold each of them exactly once. Without
+# --crate they hold every project, so they run every target (TH-26).
+# --projects prints the selected projects without calling cargo.
 #
 # Each target runs from its crate directory as
 #   cargo +<toolchain> fuzz run <target> <corpus> fuzz/seeds/<target> -- \
@@ -126,15 +127,18 @@ for manifest in "$repo_root"/crates/*/fuzz/Cargo.toml "$repo_root"/tools/*/fuzz/
   name="$(basename "$crate_dir")"
   [[ -z "${project_dir[$name]:-}" ]] || die "two fuzz projects are named $name"
   project_dir[$name]="${crate_dir#"$repo_root"/}"
-  index=$((index + 1))
-  ((index % shard_count == shard_index)) || continue
   if [[ ${#crates[@]} -gt 0 ]]; then
     keep=0
     for c in "${crates[@]}"; do [[ "$c" == "$name" ]] && keep=1; done
     ((keep)) || continue
   fi
+  index=$((index + 1))
+  ((index % shard_count == shard_index)) || continue
   projects+=("$name")
 done
+if [[ ${#crates[@]} -gt 0 ]]; then
+  for c in "${crates[@]}"; do [[ -n "${project_dir[$c]:-}" ]] || die "no fuzz project is named $c"; done
+fi
 [[ ${#projects[@]} -gt 0 ]] || die "no fuzz projects found under crates/*/fuzz or tools/*/fuzz"
 
 if [[ "$mode" == "projects" ]]; then
