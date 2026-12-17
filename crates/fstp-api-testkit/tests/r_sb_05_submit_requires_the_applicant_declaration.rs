@@ -150,3 +150,42 @@ fn r_sb_05_mcp_submit_without_the_declaration_is_refused() {
         r.as_ref().map(Value::to_compact).unwrap_or_default()
     );
 }
+
+/// R-SB-05: a wording version that names no text is refused on the page
+/// form, the codec form and through MCP, and PX stays in DRAFT.
+#[test]
+fn r_sb_05_submit_with_an_unknown_wording_version_is_refused() {
+    let c = McpCell::new();
+    let page = obj(vec![
+        ("ethics", Value::from("none")),
+        ("notice_version", Value::from("1")),
+        ("declaration_version", Value::from("2")),
+    ]);
+    let r = post(&c, &page);
+    assert!(r.is_err(), "page form with version 2: {r:?}");
+    for version in [0u32, 2, u32::MAX] {
+        let declaration = obj(vec![("wording", Value::Number(Number::from(version)))]);
+        let r = post(&c, &codec_form(Some(declaration)));
+        assert!(r.is_err(), "codec form with version {version}: {r:?}");
+    }
+
+    let token = c.token(LEAD, AGENT, [Scope::ProposalsRead, Scope::ProposalsBinding]);
+    let unknown = obj(vec![("wording", Value::Number(Number::from(2u32)))]);
+    let mut args = codec_form(Some(unknown));
+    if let Value::Object(o) = &mut args {
+        let _ = o.insert("proposal", dec(PX.raw()));
+    }
+    let r = call(
+        &c.server(),
+        Surface::Mcp,
+        Credential::Bearer(token),
+        "fstp_submit_proposal",
+        &args,
+    );
+    assert_eq!(
+        observed(&r),
+        Ok(Observed::Refused(Some("request".to_owned()))),
+        "MCP submission with version 2: {r:?}"
+    );
+    assert_eq!(state(&c), "DRAFT");
+}

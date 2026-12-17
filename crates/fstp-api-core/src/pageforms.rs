@@ -37,10 +37,19 @@ fn bad() -> ApiError {
     ApiError::bad_request(REQUEST_RULE)
 }
 
+/// The wording version of the applicant declaration the submit page shows
+/// (R-SB-05), `DECLARATION_VERSIONS.submission` of the web catalogue.
+/// TODO(legal): the text behind it is a placeholder until Daniel supplies
+/// the wording. No other version names a text, so none other is recorded.
+const DECLARATION_WORDING: u32 = 1;
+
 /// Rewrites the page form of `spec` in `request`, if it is one.
 pub(crate) fn rewrite(spec: &OpSpec, request: &mut Object) -> Result<(), ApiError> {
     match spec.name {
-        "proposal.submit" => submission(request),
+        "proposal.submit" => {
+            submission(request)?;
+            known_declaration(request)
+        }
         // R-EV-05 (lane mapp): the stage 2 revision page sends the plan
         // page form, which the revision records and submits in one entry.
         "proposal.record_plan" | "stage2.revise" => plan(request),
@@ -81,6 +90,21 @@ fn submission(request: &mut Object) -> Result<(), ApiError> {
     let _ = declaration.insert("wording", Value::Number(version_number(&wording)?));
     let _ = request.insert("declaration", Value::Object(declaration));
     Ok(())
+}
+
+/// Refuses an applicant declaration whose wording version names no text
+/// (R-SB-05), on every channel. A missing or malformed declaration is left
+/// to the strict check that follows.
+fn known_declaration(request: &Object) -> Result<(), ApiError> {
+    let wording = request
+        .get("declaration")
+        .and_then(Value::as_object)
+        .and_then(|d| d.get("wording"))
+        .and_then(Value::as_i64);
+    match wording {
+        Some(v) if v != i64::from(DECLARATION_WORDING) => Err(bad()),
+        _ => Ok(()),
+    }
 }
 
 /// A wording or notice version as the page sends it: a canonical decimal
@@ -219,7 +243,7 @@ mod tests {
         for (k, v) in members {
             let _ = o.insert(k, v);
         }
-        submission(&mut o).map(|()| o)
+        rewrite(fstp_access::op("proposal.submit").unwrap(), &mut o).map(|()| o)
     }
 
     /// R-SB-05, R-NG-06: a declaration of no issue carries the fixed text,
@@ -259,11 +283,11 @@ mod tests {
         let ok = submit(vec![
             ("ethics", Value::from("none")),
             ("notice_version", Value::from("1")),
-            ("declaration_version", Value::from("2")),
+            ("declaration_version", Value::from("1")),
         ])
         .unwrap();
         let mut expected = Object::new();
-        let _ = expected.insert("wording", Value::Number(Number::from(2u32)));
+        let _ = expected.insert("wording", Value::Number(Number::from(1u32)));
         assert_eq!(ok.get("declaration"), Some(&Value::Object(expected)));
         assert_eq!(ok.get("declaration_version"), None);
         let missing = submit(vec![
@@ -271,7 +295,7 @@ mod tests {
             ("notice_version", Value::from("1")),
         ]);
         assert!(missing.is_err(), "a page form without the declaration");
-        for bad in ["", "0", "01", "1a", "1234567890"] {
+        for bad in ["", "0", "01", "1a", "2", "1234567890"] {
             let r = submit(vec![
                 ("ethics", Value::from("none")),
                 ("notice_version", Value::from("1")),
@@ -279,5 +303,16 @@ mod tests {
             ]);
             assert!(r.is_err(), "declaration version {bad:?} was accepted");
         }
+    }
+
+    /// R-SB-05: the version the server accepts is the one the submit page
+    /// shows, so a recorded declaration always names a known text.
+    #[test]
+    fn r_sb_05_the_page_shows_the_declaration_version_the_server_accepts() {
+        let catalogue = include_str!("../../../web/src/applicant/messages.en.ts");
+        let shown = format!(
+            "DECLARATION_VERSIONS = Object.freeze({{ submission: \"{DECLARATION_WORDING}\" }})"
+        );
+        assert!(catalogue.contains(&shown), "the catalogue lacks {shown}");
     }
 }
