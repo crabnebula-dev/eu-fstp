@@ -65,6 +65,7 @@ The applicant lead makes the applicant declaration of R-SB-05 again before signi
 - A lead signature without a confirmation bound to the version being signed is refused. Confirming for one version does not carry over to a later one.
 - Other parties do not declare. The guardian of a minor signs without a declaration of their own.
 - The rule covers every lead signature, whatever rules version the call froze. A lead whose call required no declaration at submission makes it here for the first time.
+- The declaration and the signature are one ledger entry. Replay refuses an entry that holds the declaration without its signature.
 - Signatures recorded before this rule replay unchanged. No confirmation is invented for them.
 
 TODO(legal): the approved declaration wording replaces the pending text, under a new wording version.
