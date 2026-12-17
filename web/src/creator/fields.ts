@@ -113,6 +113,8 @@ function setOf(...options: string[]): Shape {
 
 /** `{"days": n}` (`fstp_domain::time::Days`). */
 const DAYS: Shape = obj(m("days", INT));
+/** `{"months": n}`, calendar months (`fstp_domain::time::Months`). */
+const MONTHS: Shape = obj(m("months", INT));
 /** `{"working_days": n}`. */
 const WORKING_DAYS: Shape = obj(m("working_days", INT));
 
@@ -205,6 +207,7 @@ const ROWS: readonly (readonly [FieldStep, string, Shape])[] = [
   ["evaluation", "p42_calibration_consent", BOOL],
   ["evaluation", "p75_agent_content_reads", BOOL],
   ["evaluation", "p77_mcp_binding_actions", oneOf("draft_only", "allowed")],
+  ["evaluation", "p81_min_open_period", MONTHS],
   // Step 6, money.
   ["money", "amount_criteria", LONG],
   ["money", "p04_grant_range", obj(m("min", AMOUNT), m("max", AMOUNT))],

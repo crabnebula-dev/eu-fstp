@@ -14,6 +14,8 @@ const LABELS: Readonly<Record<string, string>> = {
   "outcome.refused": "This was refused.",
   // ADR-021: a refusal of the setup gate, in words.
   "outcome.setup": "This organisation is still being set up. Its pages open once a second tenant administrator has approved its activation.",
+  "outcome.open_period":
+    "This call would be open for less time than the programme requires. Nothing was published. The minimum is set under Evaluation in the programme editor.",
   "outcome.refused_rule": "This was refused under rule {rule}.",
   "outcome.refused_values": "This was refused under rule {rule}. The values are {values}.",
   "outcome.refused_who": "{refusal} {who}. This page or action may need another role.",
@@ -270,6 +272,7 @@ const LABELS: Readonly<Record<string, string>> = {
   "creator.field.evaluation.p42_calibration_consent": "Calibration consent requests are enabled (P-42)",
   "creator.field.evaluation.p75_agent_content_reads": "Reviewers' agents may read full proposal content (P-75)",
   "creator.field.evaluation.p77_mcp_binding_actions": "Binding actions through agents (P-77)",
+  "creator.field.evaluation.p81_min_open_period": "Minimum time each call stays open, in months",
   // Step 6.
   "creator.field.money.amount_criteria": "Criteria for the exact amount",
   "creator.field.money.p04_grant_range": "Grant range per proposal (P-04)",
