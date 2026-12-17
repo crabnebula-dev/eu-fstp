@@ -45,7 +45,8 @@ use crate::policy::{
     VotingRules,
 };
 use crate::proposal::{
-    EthicsDeclaration, Milestone, NoticeVersion, PlanOrigin, ReentryStage, Task,
+    ApplicantDeclaration, DeclarationWording, EthicsDeclaration, Milestone, NoticeVersion,
+    PlanOrigin, ReentryStage, Task,
 };
 use crate::publicity::{PublicLevel, PublicPhase};
 use crate::record::{Declared, OutboxEvent, RulesVersion};
@@ -281,6 +282,7 @@ impl Wire for OpaqueValue {
 
 newtype_wire!(
     NoticeVersion,
+    DeclarationWording,
     CoolingOff,
     RulesVersion,
     ScoreVector,
@@ -982,6 +984,7 @@ flat_struct!(EthicsDeclaration {
     issues_declared,
     text
 });
+flat_struct!(ApplicantDeclaration { wording });
 flat_struct!(KnockOutCriterion { id, text });
 flat_struct!(InferenceBinding {
     provider,

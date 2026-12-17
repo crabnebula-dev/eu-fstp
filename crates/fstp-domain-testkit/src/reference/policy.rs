@@ -843,6 +843,7 @@ impl Ghost {
                     seq,
                     config: *config,
                     by: who,
+                    rules: Some(fstp_domain::record::RulesVersion::CURRENT),
                 }]
             }
             // I-67, M4 change D2: the activation names its approver and

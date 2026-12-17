@@ -34,7 +34,8 @@ use fstp_domain::id::{
 use fstp_domain::oracle::{Answer, Answers, Query};
 use fstp_domain::policy::{ProximityLists, ReadAccess};
 use fstp_domain::proposal::{
-    EthicsDeclaration, Milestone, NoticeVersion, PlanOrigin, ReentryStage, Task,
+    ApplicantDeclaration, DeclarationWording, EthicsDeclaration, Milestone, NoticeVersion,
+    PlanOrigin, ReentryStage, Task,
 };
 use fstp_domain::record::{BindingVoided, Record, Transitioned};
 use fstp_domain::refusal::{Refusal, RefusalReason, RuleRef};
@@ -253,6 +254,12 @@ pub fn ethics(proposal: ProposalId, issues_declared: bool) -> EthicsDeclaration 
 /// The data protection notice version every submission shows (R-NG-06).
 pub const NOTICE: NoticeVersion = NoticeVersion(1);
 
+/// The applicant declaration every submission records (R-SB-05), at
+/// wording version 1.
+pub const DECLARATION: ApplicantDeclaration = ApplicantDeclaration {
+    wording: DeclarationWording(1),
+};
+
 /// A `Submit` by `lead`.
 pub fn submit(lead: AccountId, proposal: ProposalId, plan: PlanVersionId, issues: bool) -> Step {
     Step::by(
@@ -263,6 +270,7 @@ pub fn submit(lead: AccountId, proposal: ProposalId, plan: PlanVersionId, issues
             plan,
             ethics: ethics(proposal, issues),
             notice: NOTICE,
+            declaration: Some(DECLARATION),
         },
     )
 }

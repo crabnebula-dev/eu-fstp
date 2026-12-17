@@ -90,6 +90,7 @@ test.describe('J4 submit', () => {
     const traffic = new Traffic(d.page);
     await d.page.goto(`${origin}${APP.submit(d.proposal)}`);
     await d.page.locator(AUI.submit.noticeRead).check();
+    await d.page.locator(AUI.submit.declaration).check();
 
     await d.page.locator(AUI.submit.confirm).click();
     const errors = d.page.locator(AUI.submit.errors);
@@ -192,6 +193,10 @@ test.describe('J4 submit', () => {
     // reads answered. Counting earlier always finds none.
     await settle(d.page);
     const confirm = d.page.locator(AUI.submit.confirm);
+    // R-SB-05: the button is enabled only once the declaration is ticked.
+    if ((await d.page.locator(AUI.submit.declaration).count()) > 0) {
+      await d.page.locator(AUI.submit.declaration).check();
+    }
     if ((await confirm.count()) > 0 && (await confirm.isEnabled())) {
       await d.page.locator(AUI.submit.noticeRead).check();
       await d.page.locator(AUI.submit.ethicsNone).check();

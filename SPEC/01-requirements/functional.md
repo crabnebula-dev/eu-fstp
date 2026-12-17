@@ -228,7 +228,7 @@ NOTE: R-WA-01 and R-WA-02 are deferred by Daniel on 2026-11-04 (B-03). Their ide
 
 ## Horizon Europe alignment
 
-- **R-SB-05** Submissions include an ethics self-declaration. Declared ethics issues are flagged to the assigned reviewers.
+- **R-SB-05** Submissions include an ethics self-declaration. Declared ethics issues are flagged to the assigned reviewers. Submissions on a call whose frozen rules version includes it also record an applicant declaration with its wording version: the applicants are not excluded, not under EU sanctions and not double funded, and their information is correct. Calls published earlier, and their records, keep their rules unchanged, and no declaration is inferred for them. The wording comes from the approved wording store (TODO(legal): wording pending Daniel). AC: a submission without the declaration under an applicable rules version is refused; a SUBMITTED proposal under that version always holds the declaration and its wording version.
 - **R-CF-04** A conflict that could compromise impartial implementation is recorded as notifiable and produces a notification draft for the coordinator to send to the granting authority.
 - **R-NG-06** Applicants receive a data protection notice at submission and at negotiation, covering transfer of recipient data to the granting authority and referencing the Portal Privacy Statement.
 - **R-EX-05** Grantees can notify events or circumstances affecting their subgrant. Notifications are logged and reach the programme manager.

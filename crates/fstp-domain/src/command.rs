@@ -24,7 +24,7 @@ use crate::id::{
 use crate::payment::{CheckPhase, CheckResult, PaymentKind, PaymentLine};
 use crate::policy::activation::ReportDigest;
 use crate::policy::{ModelRef, PolicyVersion, SpdxId};
-use crate::proposal::{EthicsDeclaration, NoticeVersion, PlanOrigin, Task};
+use crate::proposal::{ApplicantDeclaration, EthicsDeclaration, NoticeVersion, PlanOrigin, Task};
 use crate::roles::Role;
 use crate::scoring::{ScoreKey, ScoreVector};
 use crate::time::{Timestamp, ZoneName};
@@ -330,6 +330,11 @@ pub enum Command {
         ethics: EthicsDeclaration,
         /// The data protection notice version shown (R-NG-06).
         notice: NoticeVersion,
+        /// The applicant declaration with its wording version (R-SB-05).
+        /// The domain requires it when the call's frozen rules version is
+        /// [`crate::record::RulesVersion::APPLICANT_DECLARATION`] or later,
+        /// and the public API always does.
+        declaration: Option<ApplicantDeclaration>,
     },
     /// Declare whether a conflict exists (R-CF-02, R-CF-04).
     DeclareConflict {

@@ -25,6 +25,8 @@ const TABLE = `export const OPERATIONS = [
   { name: "proposal.record_plan", method: "PUT", path: "/proposals/{proposal}/plan", base: "api" },
   { name: "stage2.view", method: "GET", path: "/proposals/{proposal}/stage2", base: "api" },
   { name: "negotiation.view", method: "GET", path: "/proposals/{proposal}/negotiation", base: "api" },
+  { name: "proposal.submit", method: "POST", path: "/proposals/{proposal}/submission", base: "api" },
+  { name: "proposal.state_birth_date", method: "PUT", path: "/proposals/{proposal}/vault/birth_date", base: "api" },
 ];`;
 
 const SHELL =
@@ -295,4 +297,41 @@ test('r_wl_04_footer_holds_every_mandatory_element', async ({ page }) => {
       await expect(footer.locator(id), `${path} ${id}`).not.toBeEmpty();
     }
   }
+});
+
+/**
+ * R-SB-05 (issue 103): the submit page shows the applicant declaration
+ * with its wording version. The submit button stays disabled until the
+ * lead ticks the declaration, even with the notice read and the ethics
+ * question answered, and turns disabled again when it is unticked. The
+ * submission then names the wording version shown.
+ */
+test('r_sb_05_submit_stays_disabled_until_the_declaration_is_ticked', async ({ page }) => {
+  const sent = await fakeCell(page, proposalIn('DRAFT', 'lead'));
+  await page.goto(`${ORIGIN}/app/proposals/1/submit`);
+  const confirm = page.locator('#submit-confirm');
+  const declaration = page.locator('#submit-declaration');
+  await expect(declaration).not.toBeChecked();
+  await expect(confirm).toBeDisabled();
+  await page.locator('#submit-notice-read').check();
+  await page.locator('#ethics-none').check();
+  await expect(confirm).toBeDisabled();
+  await confirm.click({ force: true });
+  const posts = (): Sent[] => sent.filter((s) => s.method === 'POST');
+  expect(posts(), 'a disabled button sends nothing').toEqual([]);
+
+  await declaration.check();
+  await expect(confirm).toBeEnabled();
+  await declaration.uncheck();
+  await expect(confirm).toBeDisabled();
+  await declaration.check();
+  await expect(confirm).toBeEnabled();
+
+  const version = await page.locator('#submit-declaration-section').getAttribute('data-declaration-version');
+  expect(version).toBe('1');
+  await confirm.click();
+  await expect.poll(() => posts().length).toBe(1);
+  const post = posts()[0];
+  expect(post?.path).toBe('/api/v1/proposals/1/submission');
+  expect(JSON.parse(post?.body ?? '{}')).toMatchObject({ declaration_version: version, notice_version: '1', ethics: 'none' });
 });

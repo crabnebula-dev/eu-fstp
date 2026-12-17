@@ -1068,6 +1068,7 @@ async fn submit_one(seed: &mut Seeder<'_>, s: &Seeded) -> Result<(), String> {
                     ]),
                 ),
                 ("notice", wire::int(1)),
+                ("declaration", obj(vec![("wording", wire::int(1))])),
                 ("plan", dec(plan_of(s.proposal).raw())),
             ]),
         )

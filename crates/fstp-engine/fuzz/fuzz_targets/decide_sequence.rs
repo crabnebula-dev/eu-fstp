@@ -51,7 +51,9 @@ use fstp_domain::payment::{
 };
 use fstp_domain::policy::activation::ReportDigest;
 use fstp_domain::policy::{ModelRef, SpdxId};
-use fstp_domain::proposal::{EthicsDeclaration, NoticeVersion, PlanOrigin};
+use fstp_domain::proposal::{
+    ApplicantDeclaration, DeclarationWording, EthicsDeclaration, NoticeVersion, PlanOrigin,
+};
 use fstp_domain::record::Record as CoreRecord;
 use fstp_domain::roles::Role;
 use fstp_domain::scoring::{ScoreKey, ScoreVector, Stage};
@@ -277,6 +279,9 @@ fn command(b: &mut Bytes<'_>) -> Option<Core> {
                 text: b.text(),
             },
             notice: NoticeVersion(u32::from(b.u8() % 3)),
+            declaration: b.bool().then(|| ApplicantDeclaration {
+                wording: DeclarationWording(u32::from(b.u8() % 3)),
+            }),
         },
         13 => Core::DeclareConflict {
             subject: if b.bool() {

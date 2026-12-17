@@ -1005,7 +1005,11 @@ pub fn request_body(op: &str, state: StateProfile, ids: &BodyIds) -> Result<Obje
         "me.mailbox.mark_read" => obj(vec![("message", s("notice.outcome:1"))]),
         "proposal.declare_affiliations" => obj(vec![("affiliations", s("SYNTHETIC AFFILIATIONS"))]),
         "proposal.state_birth_date" => obj(vec![("date_of_birth", s("1990-01-01"))]),
-        "proposal.submit" => obj(vec![("ethics", s("none")), ("notice_version", s("1"))]),
+        "proposal.submit" => obj(vec![
+            ("ethics", s("none")),
+            ("notice_version", s("1")),
+            ("declaration_version", s("1")),
+        ]),
         "stage2.answer" => obj(vec![("text", s("SYNTHETIC ANSWERS"))]),
         "stage2.revise" => obj(vec![("plan", dec(ids.plan.unwrap_or(1)))]),
         "negotiation.acknowledge_notice" => obj(vec![("notice_version", s("1"))]),
@@ -3284,7 +3288,11 @@ fn submit(seed: &mut Seeder, lead: AccountId, x: ProposalId) -> Result<(), Strin
         lead,
         ApiMethod::Post,
         &format!("/proposals/{}/submission", x.raw()),
-        &obj(vec![("ethics", s("none")), ("notice_version", s("1"))]),
+        &obj(vec![
+            ("ethics", s("none")),
+            ("notice_version", s("1")),
+            ("declaration_version", s("1")),
+        ]),
     )?;
     Ok(())
 }

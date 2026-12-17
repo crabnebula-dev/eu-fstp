@@ -6,8 +6,8 @@
 //! codec spells the domain's values. Two operations differ:
 //!
 //! - `proposal.submit` sends `{ethics: "none" | "declared",
-//!   ethics_details?, notice_version}`. It becomes `{ethics:
-//!   {issues_declared, text}, notice}`. A declaration of no issue carries
+//!   ethics_details?, notice_version, declaration_version}`. It becomes
+//!   `{ethics: {issues_declared, text}, notice, declaration: {wording}}`. A declaration of no issue carries
 //!   the fixed text [`NO_ETHICS_ISSUE`], and a declared issue needs its
 //!   details (R-SB-05). The submitted plan is the server's: dispatch
 //!   names the proposal's latest recorded plan in the request before the
@@ -70,6 +70,22 @@ fn submission(request: &mut Object) -> Result<(), ApiError> {
         .remove("notice_version")
         .and_then(|v| v.as_str().map(str::to_owned))
         .ok_or_else(bad)?;
+    let _ = request.insert("notice", Value::Number(version_number(&version)?));
+    // R-SB-05: the applicant declaration names the wording version the
+    // page showed, which the lead ticked before the button enabled.
+    let wording = request
+        .remove("declaration_version")
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .ok_or_else(bad)?;
+    let mut declaration = Object::new();
+    let _ = declaration.insert("wording", Value::Number(version_number(&wording)?));
+    let _ = request.insert("declaration", Value::Object(declaration));
+    Ok(())
+}
+
+/// A wording or notice version as the page sends it: a canonical decimal
+/// from 1, at most nine digits, as a JSON number.
+fn version_number(version: &str) -> Result<Number, ApiError> {
     let canonical = !version.is_empty()
         && version.len() <= 9
         && version.bytes().all(|b| b.is_ascii_digit())
@@ -77,9 +93,7 @@ fn submission(request: &mut Object) -> Result<(), ApiError> {
     if !canonical {
         return Err(bad());
     }
-    let n = Number::from_lexeme(&version).map_err(|_| bad())?;
-    let _ = request.insert("notice", Value::Number(n));
-    Ok(())
+    Number::from_lexeme(version).map_err(|_| bad())
 }
 
 fn plan(request: &mut Object) -> Result<(), ApiError> {
@@ -216,12 +230,14 @@ mod tests {
         let ok = submit(vec![
             ("ethics", Value::from("none")),
             ("notice_version", Value::from("1")),
+            ("declaration_version", Value::from("1")),
         ]);
         assert!(ok.is_ok());
         assert!(
             submit(vec![
                 ("ethics", Value::from("declared")),
                 ("notice_version", Value::from("1")),
+                ("declaration_version", Value::from("1")),
             ])
             .is_err()
         );
@@ -229,8 +245,39 @@ mod tests {
             submit(vec![
                 ("ethics", Value::from("none")),
                 ("notice_version", Value::from("01")),
+                ("declaration_version", Value::from("1")),
             ])
             .is_err()
         );
+    }
+
+    /// R-SB-05: the page form carries the applicant declaration as the
+    /// wording version shown. It becomes `{declaration: {wording}}`, and a
+    /// form without it or with a non-canonical version is refused.
+    #[test]
+    fn r_sb_05_page_submission_needs_the_declaration_version() {
+        let ok = submit(vec![
+            ("ethics", Value::from("none")),
+            ("notice_version", Value::from("1")),
+            ("declaration_version", Value::from("2")),
+        ])
+        .unwrap();
+        let mut expected = Object::new();
+        let _ = expected.insert("wording", Value::Number(Number::from(2u32)));
+        assert_eq!(ok.get("declaration"), Some(&Value::Object(expected)));
+        assert_eq!(ok.get("declaration_version"), None);
+        let missing = submit(vec![
+            ("ethics", Value::from("none")),
+            ("notice_version", Value::from("1")),
+        ]);
+        assert!(missing.is_err(), "a page form without the declaration");
+        for bad in ["", "0", "01", "1a", "1234567890"] {
+            let r = submit(vec![
+                ("ethics", Value::from("none")),
+                ("notice_version", Value::from("1")),
+                ("declaration_version", Value::from(bad)),
+            ]);
+            assert!(r.is_err(), "declaration version {bad:?} was accepted");
+        }
     }
 }

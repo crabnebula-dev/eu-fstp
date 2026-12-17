@@ -990,6 +990,7 @@ fn sample(kind: CommandKind) -> Command {
                 text: text_ref(8),
             },
             notice: NoticeVersion(1),
+            declaration: None,
         },
         K::DeclareConflict => Command::DeclareConflict {
             subject: DeclarationSubject::Assignment(assignment),

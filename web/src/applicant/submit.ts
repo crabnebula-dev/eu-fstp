@@ -8,6 +8,10 @@
 // error, and sends nothing (WCAG 2.2 SC 3.3.1). The form holds no
 // identity, birth date, payment or file field, and asks for no guardian.
 //
+// R-SB-05 (issue 103): the page shows the applicant declaration with its
+// wording version. The submit button stays disabled until the lead ticks
+// it, and the submission names the version shown.
+//
 // Q23 B (design section 15.0, 2026-11-06): beside the submission form,
 // and never inside it, the lead may state a date of birth. It has its
 // own form and goes to the vault route alone
@@ -18,7 +22,7 @@ import { linkError, clearError } from "../core/a11y.js";
 import { h } from "../core/dom.js";
 import { call } from "./client.js";
 import { loadProposal } from "./load.js";
-import { NOTICE_VERSIONS } from "./messages.en.js";
+import { DECLARATION_VERSIONS, NOTICE_VERSIONS } from "./messages.en.js";
 import { draftEditable, leadActionsOffered } from "./rules.js";
 import {
   APP,
@@ -101,11 +105,44 @@ function form(f: Frame, id: string, done: (ethics: "none" | "declared") => void)
   none.input.addEventListener("change", showDetails);
   declared.input.addEventListener("change", showDetails);
 
+  const declare = h("input", {
+    id: "submit-declaration",
+    name: "submit-declaration",
+    type: "checkbox",
+    "aria-describedby": "submit-declaration-text",
+  });
+  if (!(declare instanceof HTMLInputElement)) {
+    throw new TypeError("the document did not create an input");
+  }
+  const declaration = h(
+    "section",
+    {
+      id: "submit-declaration-section",
+      "data-declaration-version": DECLARATION_VERSIONS.submission,
+      "aria-labelledby": "submit-declaration-heading",
+    },
+    [
+      h("h3", { id: "submit-declaration-heading" }, [t("submit.declaration.heading")]),
+      h("p", { id: "submit-declaration-text" }, [approved("declaration.submission")]),
+      h("div", { class: "fstp-choice" }, [declare, " ", h("label", { for: "submit-declaration" }, [t("submit.declaration_confirm")])]),
+    ],
+  );
+
   const confirm = button("submit-confirm", t("submit.confirm"), "submit");
+  const hint = h("p", { id: "submit-declaration-hint", class: "fstp-meta" }, [t("submit.declaration_hint")]);
+  confirm.setAttribute("aria-describedby", "submit-declaration-hint");
+  const syncConfirm = (): void => {
+    confirm.disabled = !declare.checked;
+    hint.hidden = declare.checked;
+  };
+  declare.addEventListener("change", syncConfirm);
+  syncConfirm();
   const el = h("form", { novalidate: true, "aria-label": t("submit.title") }, [
     summary,
     readRoot,
     ethics,
+    declaration,
+    hint,
     h("p", {}, [confirm]),
   ]);
 
@@ -123,6 +160,9 @@ function form(f: Frame, id: string, done: (ethics: "none" | "declared") => void)
 
   el.addEventListener("submit", (e) => {
     e.preventDefault();
+    if (!declare.checked) {
+      return;
+    }
     clearAlert(f);
     const items: SummaryItem[] = [];
     const readMessage = read.checked ? null : t("submit.notice_required");
@@ -159,13 +199,14 @@ function form(f: Frame, id: string, done: (ethics: "none" | "declared") => void)
     }
     summary.hidden = true;
     summaryList.replaceChildren();
+    const versions = { notice_version: NOTICE_VERSIONS.submission, declaration_version: DECLARATION_VERSIONS.submission };
     const body: Body = declared.input.checked
-      ? { ethics: "declared", ethics_details: issue, notice_version: NOTICE_VERSIONS.submission }
-      : { ethics: "none", notice_version: NOTICE_VERSIONS.submission };
+      ? { ethics: "declared", ethics_details: issue, ...versions }
+      : { ethics: "none", ...versions };
     confirm.disabled = true;
     run(f, async () => {
       const r = await call("proposal.submit", { proposal: id }, body, decodeAccepted);
-      confirm.disabled = false;
+      syncConfirm();
       if (!r.ok) {
         showFailure(f, r.failure);
         return;
@@ -263,6 +304,8 @@ function mountReceipt(id: string, r: Receipt): void {
         h("dd", {}, [t("receipt.notice_version", { version: NOTICE_VERSIONS.submission })]),
         h("dt", {}, [t("receipt.ethics")]),
         h("dd", {}, [t(r.ethics === "declared" ? "receipt.ethics_declared" : "receipt.ethics_none")]),
+        h("dt", {}, [t("receipt.declaration")]),
+        h("dd", {}, [t("receipt.declaration_version", { version: DECLARATION_VERSIONS.submission })]),
       ]),
     ]),
     h("section", { class: "card", "aria-labelledby": "receipt-next-heading" }, [

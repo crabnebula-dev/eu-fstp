@@ -171,7 +171,7 @@ use fstp_domain::id::{
 };
 use fstp_domain::oracle::Query;
 use fstp_domain::policy::{ReadAccess, ReviewerAnonymity};
-use fstp_domain::proposal::{EthicsDeclaration, NoticeVersion, PlanOrigin};
+use fstp_domain::proposal::{ApplicantDeclaration, EthicsDeclaration, NoticeVersion, PlanOrigin};
 use fstp_domain::record::{
     AssignmentReleased, BindingEnded, ConflictDeclared, ConflictDetected, ContentRead, Declared,
     Record, Transitioned,
@@ -294,6 +294,8 @@ pub struct RefSubmission {
     pub ethics: EthicsDeclaration,
     /// The notice version (R-NG-06).
     pub notice: NoticeVersion,
+    /// The applicant declaration (R-SB-05).
+    pub declaration: Option<ApplicantDeclaration>,
 }
 
 /// Where an assignment stands.
@@ -787,6 +789,7 @@ impl RevView {
                 plan,
                 ethics,
                 notice,
+                declaration,
             } => {
                 if !self.proposals.contains_key(proposal) {
                     return Err(format!("unknown proposal {proposal:?} submitted"));
@@ -797,6 +800,7 @@ impl RevView {
                         plan: *plan,
                         ethics: *ethics,
                         notice: *notice,
+                        declaration: *declaration,
                     },
                 );
             }
@@ -1881,12 +1885,14 @@ pub fn expected(
             plan,
             ethics,
             notice,
+            declaration,
         } => audit(vec![
             Record::Submitted {
                 proposal: *proposal,
                 plan: *plan,
                 ethics: *ethics,
                 notice: *notice,
+                declaration: *declaration,
             },
             Record::Transitioned(Transitioned {
                 proposal: *proposal,

@@ -84,6 +84,24 @@ pub struct EthicsDeclaration {
     pub text: TextRef,
 }
 
+/// The version of the applicant declaration wording shown at submission
+/// (R-SB-05). A version names exactly one approved text, so a changed
+/// text needs a new version. TODO(legal): the declaration text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DeclarationWording(pub u32);
+
+/// The applicant declaration of a submission (R-SB-05): the lead declares
+/// that the applicants are not excluded, not under EU sanctions and not
+/// funded twice for the same work, and that the information given is
+/// correct. The declaration is the text of `wording`, which the lead
+/// affirmed by submitting. Its presence is the affirmation, so it holds
+/// no flag that could record a refusal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ApplicantDeclaration {
+    /// The wording version the lead affirmed.
+    pub wording: DeclarationWording,
+}
+
 /// The stage a deferred proposal left, where it re-enters (NOTE 8).
 ///
 /// Declared by W1c for the interface. Lane L-LIFE completes it.

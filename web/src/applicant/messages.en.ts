@@ -192,6 +192,8 @@ export const APPLICANT_LABELS: Readonly<Record<string, string>> = Object.freeze(
   "receipt.ethics": "Ethics self-declaration",
   "receipt.ethics_none": "Recorded: no ethics issue.",
   "receipt.ethics_declared": "Recorded, with the issue you described.",
+  "receipt.declaration": "Applicant declaration",
+  "receipt.declaration_version": "Version {version} declared.",
   "receipt.next": "What happens next",
   "receipt.next_check": "Your application is now with the FSTP coordinator for an eligibility check.",
   "receipt.next_withdraw": "You can still withdraw it before a grant is awarded.",
@@ -205,6 +207,9 @@ export const APPLICANT_LABELS: Readonly<Record<string, string>> = Object.freeze(
   "submit.ethics.details": "Describe the ethics issue",
   "submit.ethics_required": "Answer the ethics self-declaration.",
   "submit.ethics_details_required": "Describe the ethics issue you declare.",
+  "submit.declaration.heading": "Applicant declaration",
+  "submit.declaration_confirm": "I make this declaration",
+  "submit.declaration_hint": "Tick the declaration to submit the proposal.",
   "submit.errors.heading": "There is a problem",
   "submit.confirm": "Submit the proposal",
   "submit.done": "The proposal is submitted.",
@@ -322,6 +327,11 @@ export const APPLICANT_APPROVED: Readonly<Record<string, string>> = Object.freez
     "Wording pending legal review. This notice covers the transfer of recipient data to the granting authority and refers to the Portal Privacy Statement.",
   "notice.negotiation":
     "Wording pending legal review. This notice covers the transfer of recipient data to the granting authority and refers to the Portal Privacy Statement.",
+  // R-SB-05 (issue 103). TODO(legal): Daniel supplies the approved
+  // wording of the applicant declaration. Until then the text says that
+  // its wording is pending and names what the declaration covers.
+  "declaration.submission":
+    "Wording pending legal review. The lead declares that no applicant is excluded from EU funding, that no applicant is subject to EU sanctions, that the work receives no other funding for the same costs, and that the information given is correct.",
 });
 
 /**
@@ -351,3 +361,10 @@ export const FOOTER_APPROVED: Readonly<Record<string, string>> = Object.freeze({
 
 /** The notice version each approved notice text carries (R-NG-06). */
 export const NOTICE_VERSIONS = Object.freeze({ submission: "1", negotiation: "1" });
+
+/**
+ * The wording version each approved applicant declaration text carries
+ * (R-SB-05). A version names exactly one text, so a changed text needs a
+ * new version.
+ */
+export const DECLARATION_VERSIONS = Object.freeze({ submission: "1" });

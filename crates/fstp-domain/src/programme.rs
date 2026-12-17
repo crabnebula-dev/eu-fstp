@@ -52,7 +52,7 @@ use crate::oracle::{Answers, Query};
 use crate::policy::{
     ExclusionClasses, FrozenPolicy, LiveSnapshot, PolicyVersion, actor_account, require_holder,
 };
-use crate::record::Record;
+use crate::record::{Record, RulesVersion};
 use crate::refusal::{Refusal, RefusalReason, RuleRef};
 use crate::roles::Role;
 use crate::state::{State, UsedId};
@@ -218,6 +218,9 @@ pub struct CallView {
     approval: Option<Approval>,
     frozen: Option<FrozenPolicy>,
     llm_config: Option<LlmConfigId>,
+    /// The rules version frozen at publication, or `None` for a call
+    /// published before calls froze one (R-SB-05).
+    rules: Option<RulesVersion>,
     /// The drafter set fixed at publication: the authors plus the last
     /// authors of P-01 and P-09 in the frozen version (R-PC-03 NOTE).
     drafters_at_publication: Option<BTreeSet<AccountId>>,
@@ -296,6 +299,20 @@ impl CallView {
     /// The pinned LLM configuration, once published (I-11, R-LA-05).
     pub fn llm_config(&self) -> Option<LlmConfigId> {
         self.llm_config
+    }
+
+    /// The rules version frozen at publication. `None` before publication
+    /// and for a call published before calls froze one (R-SB-05).
+    pub fn rules(&self) -> Option<RulesVersion> {
+        self.rules
+    }
+
+    /// Whether a submission on the call must record the applicant
+    /// declaration (R-SB-05): its frozen rules version is
+    /// [`RulesVersion::APPLICANT_DECLARATION`] or later.
+    pub fn requires_applicant_declaration(&self) -> bool {
+        self.rules
+            .is_some_and(|r| r >= RulesVersion::APPLICANT_DECLARATION)
     }
 
     /// Whether the call is published and open at `t`: from its opening
@@ -739,6 +756,7 @@ fn check(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, Refusal
                 seq,
                 config: *config,
                 by: actor,
+                rules: Some(RulesVersion::CURRENT),
             }])
         }
         _ => Err(Refusal::new(RuleRef::Input, RefusalReason::WrongState)),
@@ -814,6 +832,7 @@ pub(crate) fn apply(
                     approval: None,
                     frozen: None,
                     llm_config: None,
+                    rules: None,
                     drafters_at_publication: None,
                     limits: None,
                     guide: None,
@@ -906,6 +925,7 @@ pub(crate) fn apply(
             call,
             seq: number,
             config,
+            rules,
             ..
         } => {
             let view = state
@@ -941,6 +961,7 @@ pub(crate) fn apply(
             });
             view.frozen = Some(frozen);
             view.llm_config = Some(*config);
+            view.rules = *rules;
             view.drafters_at_publication = Some(fixed);
             state.calls.published.insert((programme, *number), *call);
             Ok(())

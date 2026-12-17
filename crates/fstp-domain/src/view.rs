@@ -10,6 +10,8 @@
 //! - [`plan_version`] gives one recorded plan version of a proposal, so
 //!   the team reads back the plan it recorded (R-SB-01, lane
 //!   m4/author-reads).
+//! - [`submission`] gives what the submission of a proposal recorded,
+//!   with its applicant declaration (R-SB-05).
 //!
 //! Each accessor reads the projection and changes nothing. No record and
 //! no rule changes.
@@ -79,6 +81,32 @@ pub fn plan_version(
         content: p.content,
         text: p.text,
         total: crate::proposal::intake::plan_total(p),
+    })
+}
+
+/// What the submission of a proposal recorded, read-only (R-SB-05,
+/// R-NG-06).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SubmissionView {
+    /// The submitted plan.
+    pub plan: crate::id::PlanVersionId,
+    /// The ethics self-declaration.
+    pub ethics: crate::proposal::EthicsDeclaration,
+    /// The data protection notice version shown.
+    pub notice: crate::proposal::NoticeVersion,
+    /// The applicant declaration with its wording version, or `None` for
+    /// a submission on a call that did not require one.
+    pub declaration: Option<crate::proposal::ApplicantDeclaration>,
+}
+
+/// The submission of `proposal`, or `None` before it was submitted
+/// (R-SB-05). It reads the projection only.
+pub fn submission(state: &State, proposal: ProposalId) -> Option<SubmissionView> {
+    crate::proposal::intake::submission(state, proposal).map(|s| SubmissionView {
+        plan: s.plan,
+        ethics: s.ethics,
+        notice: s.notice,
+        declaration: s.declaration,
     })
 }
 

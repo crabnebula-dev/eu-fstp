@@ -124,7 +124,7 @@ pub enum RuleRef {
     Rsb03,
     /// R-SB-04: a copy of the application at an address the applicant gives.
     Rsb04,
-    /// R-SB-05: ethics self-declaration.
+    /// R-SB-05: ethics self-declaration and applicant declaration.
     Rsb05,
     /// R-EV-01: a failed knock-out ends review.
     Rev01,
