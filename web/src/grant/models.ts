@@ -364,7 +364,7 @@ export interface Line {
 }
 
 /** Where the committee stands on the deliverables of one milestone of a request. */
-export const DELIVERABLE_STATUSES = ["open", "accepted", "changes_requested", "rejected"] as const;
+export const DELIVERABLE_STATUSES = ["open", "accepted", "not_required", "changes_requested", "rejected", "unknown"] as const;
 
 /** The committee outcome on the deliverables of one milestone of a request (R-PR-13). */
 export interface DeliverableRow {

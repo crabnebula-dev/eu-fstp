@@ -147,6 +147,8 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
   "pay.deliverables.col_status": "Committee review",
   "pay.deliverables.open": "Waiting for review: {n} of {of} acceptances",
   "pay.deliverables.accepted": "Accepted: {n} of {of} acceptances",
+  "pay.deliverables.not_required": "No review needed. No amount was approved for this milestone.",
+  "pay.deliverables.unknown": "The platform cannot show the outcome of this review. Ask the programme team.",
   "pay.deliverables.changes_requested": "Changes requested. Correct the evidence and resubmit the request.",
   "pay.deliverables.because": "Reason: {reason}",
   "pay.deliverables.rejected": "Rejected. This request cannot be paid. Withdraw it and submit a new one.",

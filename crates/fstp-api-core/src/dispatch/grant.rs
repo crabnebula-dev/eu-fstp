@@ -242,11 +242,22 @@ pub(super) fn request_row(
 ) -> RequestRow {
     use fstp_domain::payment::DeliverableStatus;
     let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+    // R-PR-13: a milestone whose lines all ended at zero needs no acceptance.
+    let at_zero = |m| {
+        s.lines
+            .iter()
+            .filter(|l| l.milestone == m)
+            .all(|l| l.decision.is_some_and(|(_, a)| a.amount().minor() == 0))
+    };
     let deliverables = fstp_domain::payment::deliverables_of(core, s.request)
         .unwrap_or_default()
         .into_iter()
         .map(|(milestone, d)| {
             let (status, acceptances, needed) = match d {
+                DeliverableStatus::Open {
+                    acceptances,
+                    needed,
+                } if at_zero(milestone) => ("not_required", acceptances, needed),
                 DeliverableStatus::Open {
                     acceptances,
                     needed,
@@ -427,27 +438,23 @@ async fn payment_status<P: Seams>(
     account: AccountId,
     clearance: &fstp_access::ReadClearance,
 ) -> Vec<RequestRow> {
-    use crate::journal::DeliverableReturn;
     use fstp_access::ReadRule;
     let state = &call.state;
     let mut rows = Vec::new();
     for s in state.core.payments().summaries().filter(|s| s.grant == p) {
-        rows.push(request_row(&state.core, &s, account));
+        rows.push((s.status, request_row(&state.core, &s, account)));
     }
     // The journal's lock ends before the text store is asked.
     let mut reasons = Vec::new();
     {
         let journal = super::journal(call);
-        for (i, row) in rows.iter_mut().enumerate() {
+        for (i, (status, row)) in rows.iter_mut().enumerate() {
             for (j, d) in row.deliverables.iter_mut().enumerate() {
-                let Some(back) = journal.deliverable_return(row.request, d.milestone) else {
-                    continue;
-                };
-                d.status = match back {
-                    DeliverableReturn::ChangesRequested(_) => "changes_requested",
-                    DeliverableReturn::Rejected(_) => "rejected",
-                };
-                reasons.push((i, j, back.reason()));
+                let back = journal.deliverable_return(row.request, d.milestone);
+                d.status = shown_outcome(d.status, *status, back);
+                if let Ok(Some(back)) = back {
+                    reasons.push((i, j, back.reason()));
+                }
             }
         }
     }
@@ -456,12 +463,44 @@ async fn payment_status<P: Seams>(
     if told {
         for (i, j, r) in reasons {
             let reason = outcome_reason(call, r, clearance).await;
-            if let Some(d) = rows.get_mut(i).and_then(|row| row.deliverables.get_mut(j)) {
+            if let Some(d) = rows
+                .get_mut(i)
+                .and_then(|(_, row)| row.deliverables.get_mut(j))
+            {
                 d.reason = reason;
             }
         }
     }
-    rows
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+/// The outcome a milestone's row shows: `shown`, as the domain holds it,
+/// or the return the journal kept. The domain keeps a return as the
+/// request's own status only. So when the journal may have dropped it, a
+/// request that can have been returned shows `unknown` and not `open`.
+fn shown_outcome(
+    shown: &'static str,
+    request: RequestStatus,
+    back: Result<Option<crate::journal::DeliverableReturn>, crate::journal::Unknown>,
+) -> &'static str {
+    use crate::journal::{DeliverableReturn, Unknown};
+    match back {
+        Ok(Some(DeliverableReturn::ChangesRequested(_))) => "changes_requested",
+        Ok(Some(DeliverableReturn::Rejected(_))) => "rejected",
+        Ok(None) => shown,
+        Err(Unknown)
+            if shown == "open"
+                && matches!(
+                    request,
+                    RequestStatus::ChangesRequested
+                        | RequestStatus::Withdrawn
+                        | RequestStatus::Closed
+                ) =>
+        {
+            "unknown"
+        }
+        Err(Unknown) => shown,
+    }
 }
 
 /// The reason behind `r`, read from the text store under the team's own
@@ -1614,6 +1653,7 @@ pub(crate) type SharedSigning = Option<Arc<Signing>>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::journal::{DeliverableReturn, Unknown};
 
     /// R-RP-04, R-CT-01: the open call package shows the agreement that is
     /// sent for signature, block by block, with markers for the values
@@ -1641,5 +1681,41 @@ mod tests {
             })
             .collect();
         assert_eq!(shown, agreement);
+    }
+
+    /// R-PR-13: a return the journal may have dropped shows as unknown on
+    /// a request that can have been returned, and never as open. A request
+    /// still in review cannot have been returned, so it stays open.
+    #[test]
+    fn r_pr_13_a_return_that_may_be_lost_is_not_shown_as_open() {
+        for s in [
+            RequestStatus::ChangesRequested,
+            RequestStatus::Withdrawn,
+            RequestStatus::Closed,
+        ] {
+            assert_eq!(shown_outcome("open", s, Err(Unknown)), "unknown", "{s:?}");
+            assert_eq!(shown_outcome("open", s, Ok(None)), "open", "{s:?}");
+            assert_eq!(shown_outcome("rejected", s, Err(Unknown)), "rejected");
+        }
+        for s in [RequestStatus::UnderReview, RequestStatus::Accepted] {
+            assert_eq!(shown_outcome("open", s, Err(Unknown)), "open", "{s:?}");
+        }
+    }
+
+    /// R-PR-13: a return the journal holds is the outcome shown, also on a
+    /// milestone that ended at zero.
+    #[test]
+    fn r_pr_13_a_kept_return_is_the_outcome_shown() {
+        let r = fstp_domain::id::TextRef::new(
+            fstp_domain::id::TextId::from_raw(1),
+            fstp_domain::id::ContentDigest::from_bytes([0; 32]),
+        );
+        let s = RequestStatus::ChangesRequested;
+        for shown in ["open", "not_required"] {
+            let back = Ok(Some(DeliverableReturn::ChangesRequested(r)));
+            assert_eq!(shown_outcome(shown, s, back), "changes_requested");
+            let back = Ok(Some(DeliverableReturn::Rejected(r)));
+            assert_eq!(shown_outcome(shown, s, back), "rejected");
+        }
     }
 }

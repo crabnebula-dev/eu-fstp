@@ -158,3 +158,55 @@ test("r_pr_13_r_pr_14_withdraw_is_offered_until_the_release", async () => {
     assert(fakeDocument.getElementById("pay-withdraw-submit") !== null, "Withdraw is offered on the accepted request");
   }
 });
+
+const REVIEW = "GET /grants/3/payment-requests/41/line-review";
+
+/** The row of milestone `m`, as one of `needed` reviewers reads it. */
+const open1 = (m: string, acceptances: number, needed: number, mine = false): Record<string, unknown> => ({
+  milestone: m,
+  status: "open",
+  acceptances,
+  needed,
+  accepted_by_me: mine,
+  reason: null,
+});
+
+/** The line review view of request 41. `lines` gives each milestone's approved amount. */
+function lineReview(lines: Readonly<Record<string, string | null>>, more: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return request("41", null, {
+    ...more,
+    lines: Object.entries(lines).map(([m, approved]) => ({
+      line: `41${m}`,
+      milestone: m,
+      requested: "100.00",
+      approved,
+      location: null,
+      release: null,
+      licence: null,
+      report: null,
+    })),
+  });
+}
+
+/** R-PR-13, I-99: a milestone at zero asks for no review, and no committee form shows after the coordinator accepted. */
+test("r_pr_13_zero_milestone_and_accepted_request_offer_no_committee_form", async () => {
+  const zero = { ...open1("8", 0, 1), status: "not_required" };
+  const done = { ...open1("7", 1, 1), status: "accepted" };
+  const form = (m: string): unknown => fakeDocument.getElementById(`pay-deliverables-form-${m}`);
+  await open("/app/grants/3/payments/41", { [REVIEW]: lineReview({ 7: "60.00", 8: "0.00" }, { deliverables: [open1("7", 0, 1), zero] }) });
+  assert(text("pay-deliverables-table").includes("No review needed"), text("pay-deliverables-table"));
+  assert(form("7") !== null && form("8") === null, "only the milestone with an amount is reviewed");
+  for (const accepted of [false, true]) {
+    const r = request("41", "60.00", { deliverables: [done, open1("8", 0, 1)], milestones_accepted: accepted });
+    await open("/app/grants/3/payments/41", { "GET /grants/3/payment-requests": [r] });
+    eq(form("8") !== null, !accepted, `milestones accepted: ${String(accepted)}`);
+  }
+});
+
+/** R-PR-13: an outcome the cell can no longer show is said to be missing, not open. */
+test("r_pr_13_a_missing_outcome_is_named", async () => {
+  const d = { ...open1("7", 0, 1), status: "unknown" };
+  await open("/app/grants/3/payments/41", { "GET /grants/3/payment-requests": [request("41", "60.00", { status: "CHANGES_REQUESTED", deliverables: [d] })] });
+  const said = text("pay-deliverables-table");
+  assert(said.includes("cannot show the outcome") && !said.includes("Waiting"), said);
+});

@@ -848,7 +848,14 @@ const DELIVERABLES: Shape = Shape::Array(&Shape::Object(&[
     m("milestone", Shape::Id),
     m(
         "status",
-        Shape::Enum(&["open", "accepted", "changes_requested", "rejected"]),
+        Shape::Enum(&[
+            "open",
+            "accepted",
+            "not_required",
+            "changes_requested",
+            "rejected",
+            "unknown",
+        ]),
     ),
     m("acceptances", Shape::Int),
     m("needed", Shape::Int),

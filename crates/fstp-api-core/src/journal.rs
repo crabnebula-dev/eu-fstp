@@ -480,7 +480,8 @@ impl Journal {
 
     /// Keeps the outcome that returned or rejected the deliverables of
     /// `milestone` in payment request `request` (R-PR-13). Past the bounds
-    /// nothing is kept, and the view shows no reason rather than a wrong one.
+    /// nothing is kept, and [`Journal::deliverable_return`] then says
+    /// [`Unknown`].
     fn keep_return(
         &mut self,
         request: RequestId,
@@ -870,14 +871,26 @@ impl Journal {
     }
 
     /// The outcome that returned or rejected the deliverables of
-    /// `milestone` in payment request `request`, if this core recorded one
-    /// (R-PR-13).
+    /// `milestone` in payment request `request`, or `None` when none did
+    /// (R-PR-13). [`Unknown`] when a bound was reached, since the journal
+    /// may then have dropped it.
     pub(crate) fn deliverable_return(
         &self,
         request: RequestId,
         milestone: MilestoneId,
-    ) -> Option<DeliverableReturn> {
-        self.returns.get(&request)?.get(&milestone).copied()
+    ) -> Result<Option<DeliverableReturn>, Unknown> {
+        let Some(of) = self.returns.get(&request) else {
+            return if self.returns.len() < MAX_REQUESTS {
+                Ok(None)
+            } else {
+                Err(Unknown)
+            };
+        };
+        match of.get(&milestone) {
+            Some(r) => Ok(Some(*r)),
+            None if of.len() < MAX_LINES => Ok(None),
+            None => Err(Unknown),
+        }
     }
 
     /// Whether a declaration raised a notifiable conflict on `proposal`.
@@ -923,6 +936,29 @@ mod tests {
         j.fold(&submit(7, 70), &state, now);
         assert_eq!(j.latest_plan(p), Ok(Some(PlanVersionId::from_raw(70))));
         assert_eq!(j.latest_plan(ProposalId::from_raw(8)), Err(Unknown));
+    }
+
+    /// R-PR-13: below the bound a request without a return has none. At
+    /// the bound the first dropped return is unknown, not absent, and the
+    /// kept ones still read.
+    #[test]
+    fn r_pr_13_a_return_dropped_at_the_bound_is_unknown() {
+        let mut j = Journal::default();
+        let m = MilestoneId::from_raw(1);
+        let back = DeliverableOutcome::ChangesRequested(text(1));
+        let last = MAX_REQUESTS.saturating_sub(1);
+        for raw in (1u128..).take(last) {
+            j.keep_return(RequestId::from_raw(raw), m, back);
+        }
+        let dropped = RequestId::from_raw(u128::MAX);
+        assert_eq!(j.deliverable_return(dropped, m), Ok(None));
+        j.keep_return(RequestId::from_raw(u128::MAX - 1), m, back);
+        j.keep_return(dropped, m, back);
+        assert_eq!(j.deliverable_return(dropped, m), Err(Unknown));
+        assert_eq!(
+            j.deliverable_return(RequestId::from_raw(1), m),
+            Ok(Some(DeliverableReturn::ChangesRequested(text(1))))
+        );
     }
 
     /// R-SB-01: a fold past a bound makes its proposal unknown instead of

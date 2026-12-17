@@ -4449,7 +4449,7 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
         kind: "object",
         fields: {
           "milestone": { schema: { kind: "id" }, optional: false },
-          "status": { schema: { kind: "enum", values: ["open", "accepted", "changes_requested", "rejected"] }, optional: false },
+          "status": { schema: { kind: "enum", values: ["open", "accepted", "not_required", "changes_requested", "rejected", "unknown"] }, optional: false },
           "acceptances": { schema: { kind: "int" }, optional: false },
           "needed": { schema: { kind: "int" }, optional: false },
           "accepted_by_me": { schema: { kind: "bool" }, optional: false },
@@ -4481,7 +4481,7 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
         kind: "object",
         fields: {
           "milestone": { schema: { kind: "id" }, optional: false },
-          "status": { schema: { kind: "enum", values: ["open", "accepted", "changes_requested", "rejected"] }, optional: false },
+          "status": { schema: { kind: "enum", values: ["open", "accepted", "not_required", "changes_requested", "rejected", "unknown"] }, optional: false },
           "acceptances": { schema: { kind: "int" }, optional: false },
           "needed": { schema: { kind: "int" }, optional: false },
           "accepted_by_me": { schema: { kind: "bool" }, optional: false },
@@ -4520,7 +4520,7 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
             kind: "object",
             fields: {
               "milestone": { schema: { kind: "id" }, optional: false },
-              "status": { schema: { kind: "enum", values: ["open", "accepted", "changes_requested", "rejected"] }, optional: false },
+              "status": { schema: { kind: "enum", values: ["open", "accepted", "not_required", "changes_requested", "rejected", "unknown"] }, optional: false },
               "acceptances": { schema: { kind: "int" }, optional: false },
               "needed": { schema: { kind: "int" }, optional: false },
               "accepted_by_me": { schema: { kind: "bool" }, optional: false },

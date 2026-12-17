@@ -454,44 +454,42 @@ function deliverablesTable(t: I18n, r: RequestRow): HTMLElement {
  * A milestone the caller accepted already offers nothing more (P-80).
  */
 function deliverablesSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: () => Promise<void>): HTMLElement {
-  const forms = r.deliverables
-    .filter(decidable)
-    .map((d) => {
-      const m = { m: d.milestone };
-      const id = `pay-deliverables-choice-${d.milestone}`;
-      const choice = selectEl({ id, name: "choice" }, [
-        h("option", { value: "accept" }, [t.label("pay.deliverables.accept")]),
-        h("option", { value: "changes" }, [t.label("pay.deliverables.changes")]),
-        h("option", { value: "reject" }, [t.label("pay.deliverables.reject")]),
-      ]);
-      const pick = h("div", { class: "fstp-field" }, [h("label", { for: id }, [t.label("pay.deliverables.choice", m)]), choice]);
-      const reason = textField(`pay-deliverables-reason-${d.milestone}`, t.label("pay.deliverables.reason", m));
-      const submit = buttonEl(`pay-deliverables-submit-${d.milestone}`, "submit", t.label("pay.deliverables.submit", m));
-      const form = formEl(`pay-deliverables-form-${d.milestone}`, [pick, reason.root, submit]);
-      onSubmit(f, form, submit, async () => {
-        f.clearAlert();
-        const c = choice.value === "changes" || choice.value === "reject" ? choice.value : "accept";
-        const b = deliverablesBody(c, reason.control.value);
-        if (b === null) {
-          f.alert(t.label("pay.deliverables.err"));
-          return;
-        }
-        const a = await act(env, "payment.decide_deliverables", { request: r.request, milestone: d.milestone }, b, anyObject);
-        if (!a.ok) {
-          f.problem(a.problem);
-          return;
-        }
-        await reload();
-        f.status(t.label("pay.deliverables.done"));
-      });
-      return form;
+  const forms = decidable(r).map((d) => {
+    const m = { m: d.milestone };
+    const id = `pay-deliverables-choice-${d.milestone}`;
+    const choice = selectEl({ id, name: "choice" }, [
+      h("option", { value: "accept" }, [t.label("pay.deliverables.accept")]),
+      h("option", { value: "changes" }, [t.label("pay.deliverables.changes")]),
+      h("option", { value: "reject" }, [t.label("pay.deliverables.reject")]),
+    ]);
+    const pick = h("div", { class: "fstp-field" }, [h("label", { for: id }, [t.label("pay.deliverables.choice", m)]), choice]);
+    const reason = textField(`pay-deliverables-reason-${d.milestone}`, t.label("pay.deliverables.reason", m));
+    const submit = buttonEl(`pay-deliverables-submit-${d.milestone}`, "submit", t.label("pay.deliverables.submit", m));
+    const form = formEl(`pay-deliverables-form-${d.milestone}`, [pick, reason.root, submit]);
+    onSubmit(f, form, submit, async () => {
+      f.clearAlert();
+      const c = choice.value === "changes" || choice.value === "reject" ? choice.value : "accept";
+      const b = deliverablesBody(c, reason.control.value);
+      if (b === null) {
+        f.alert(t.label("pay.deliverables.err"));
+        return;
+      }
+      const a = await act(env, "payment.decide_deliverables", { request: r.request, milestone: d.milestone }, b, anyObject);
+      if (!a.ok) {
+        f.problem(a.problem);
+        return;
+      }
+      await reload();
+      f.status(t.label("pay.deliverables.done"));
     });
+    return form;
+  });
   return section("pay-deliverables", t.label("pay.deliverables.heading"), [h("p", {}, [t.label("pay.deliverables.intro")]), ...forms]);
 }
 
-/** Whether the caller can still record an outcome on the deliverables of `d`. */
-function decidable(d: DeliverableRow): boolean {
-  return d.status === "open" && !d.accepted_by_me;
+/** The milestones of `r` whose deliverables the caller can still decide: none once the FSTP coordinator accepted them (I-99). */
+function decidable(r: RequestRow): readonly DeliverableRow[] {
+  return r.milestones_accepted ? [] : r.deliverables.filter((d) => d.status === "open" && !d.accepted_by_me);
 }
 
 /** Whether the deliverables of a milestone of `r` were rejected, so the request can only close. */
@@ -619,7 +617,7 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
     if (r.status === "UNDER_REVIEW" && can(roles, "committee_member")) {
       body.push(reviewSection(env, t, f, r, render));
     }
-    if (["UNDER_REVIEW", "ACCEPTED"].includes(r.status) && can(roles, "committee_member") && r.deliverables.some(decidable)) {
+    if (["UNDER_REVIEW", "ACCEPTED"].includes(r.status) && can(roles, "committee_member") && decidable(r).length > 0) {
       body.push(deliverablesSection(env, t, f, r, render));
     }
     if (r.status === "ACCEPTED" && can(roles, "finance_approver")) {
@@ -743,7 +741,7 @@ async function reviewerFallback(
     h("p", { class: "text-sm" }, [t.label("pay.sod")]),
     ...(r.deliverables.length > 0 ? [deliverablesTable(t, r)] : []),
     ...(r.status === "UNDER_REVIEW" ? [reviewSection(env, t, f, r, reload)] : []),
-    ...(r.deliverables.some(decidable) ? [deliverablesSection(env, t, f, r, reload)] : []),
+    ...(decidable(r).length > 0 ? [deliverablesSection(env, t, f, r, reload)] : []),
   ]);
   return true;
 }

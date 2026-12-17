@@ -468,3 +468,23 @@ fn i86_mcp_payment_status_gives_the_outcome_without_the_free_text() {
         assert!(!all.contains("SYNTHETIC REASON"), "I-86: {kind}: {all}");
     }
 }
+
+/// R-PR-13: a milestone whose lines all ended at zero needs no acceptance,
+/// and its row says so. An outcome recorded before that is kept.
+#[test]
+fn r_pr_13_a_milestone_at_zero_needs_no_review() {
+    let zero = obj(vec![
+        ("approved", s("0.00")),
+        ("currency", s("EUR")),
+        ("reason", s("SYNTHETIC: not delivered")),
+    ]);
+    for (before, status) in [(None, "not_required"), (Some("Rejected"), "rejected")] {
+        let mut c = Case::new_undecided();
+        assert_eq!(c.standing().0, "open", "the line is undecided");
+        if let Some(kind) = before {
+            c.decide(REVIEWER, kind, Some("SYNTHETIC REASON")).unwrap();
+        }
+        c.decide_line(&zero);
+        assert_eq!(c.standing().0, status, "after {before:?}");
+    }
+}

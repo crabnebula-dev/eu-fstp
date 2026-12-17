@@ -316,7 +316,9 @@ impl ToJson for LineRow {
 pub struct DeliverableRow {
     /// The milestone.
     pub milestone: MilestoneId,
-    /// `open`, `accepted`, `changes_requested` or `rejected`.
+    /// `open`, `accepted`, `changes_requested` or `rejected`. It is
+    /// `not_required` once every line of the milestone ended at zero, and
+    /// `unknown` when the cell may no longer hold a recorded return.
     pub status: &'static str,
     /// The distinct reviewers who accepted them so far.
     pub acceptances: u64,
