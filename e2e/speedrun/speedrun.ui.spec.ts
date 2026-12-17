@@ -165,6 +165,10 @@ test.describe('payment path by clicking', () => {
     await click(c1.page, '#home-milestone-accept a[data-work="operations"]', /\/app\/operations$/);
     await press(c1.page, 'ul[data-task="accept"] li button', '#page-status:not(:empty)');
     await expect(c1.page.locator('ul[data-task="accept"] li button')).toHaveCount(0);
+    // Back on Home without a page load, the card no longer offers the accepted milestones.
+    await click(c1.page, 'aside nav a[data-nav="home"]', /\/app\/$/);
+    await expect(c1.page.locator('#home-work')).toBeVisible();
+    await expect(c1.page.locator('#home-milestone-accept')).toHaveCount(0);
     await c1.close();
 
     // F1: Home, Operations, the approval queue, approve.

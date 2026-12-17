@@ -236,7 +236,15 @@ async function inIrcReview(env: ReturnType<typeof browserEnv>, x: AssignmentSumm
 let queueRows: Promise<readonly QueueRow[] | null> | null = null;
 
 /**
- * The payment requests waiting on the caller's own `task`, read once per page load from
+ * Forgets the queue, so the next count reads it again. Every render of Home calls it: the
+ * document outlives an in-app link, and the caller may have worked on the queue since.
+ */
+function forgetPaymentQueue(): void {
+  queueRows = null;
+}
+
+/**
+ * The payment requests waiting on the caller's own `task`, read once per render of Home from
  * `payment.queue`, or null when it cannot be read. The cell lists a request for review only
  * to an active assigned reviewer of its grant (R-PR-08), and for milestone acceptance only
  * to an FSTP coordinator of its programme who decided none of it (R-PR-14).
@@ -255,6 +263,7 @@ export function paymentReviewCount(): Promise<number | null> {
 
 /** Reads the counts the caller's cards show. Each read is made only for a card the caller has. */
 async function readCounts(w: Work, r: MyRoles): Promise<Counts> {
+  forgetPaymentQueue();
   const env = browserEnv(document.body);
   const has = (kind: string): boolean => w.items.some((i) => i.kind === kind);
   const toScore = has("assignments")
