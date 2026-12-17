@@ -16,6 +16,8 @@ const LABELS: Readonly<Record<string, string>> = {
   "outcome.setup": "This organisation is still being set up. Its pages open once a second tenant administrator has approved its activation.",
   "outcome.open_period":
     "This call would be open for less time than the programme requires. Nothing was published. The minimum is set under Evaluation in the programme editor.",
+  "outcome.open_period_unreadable":
+    "The minimum open period of this programme could not be read, so nothing was published. A later deadline would not help.",
   "outcome.refused_rule": "This was refused under rule {rule}.",
   "outcome.refused_values": "This was refused under rule {rule}. The values are {values}.",
   "outcome.refused_who": "{refusal} {who}. This page or action may need another role.",

@@ -429,6 +429,9 @@ pub enum RefusalDetail {
         /// P-58 as the save would leave it.
         p58: NonNegAmount,
     },
+    /// P-81: the stored minimum open period does not read, so publication
+    /// fails closed. No deadline would pass (issue #102).
+    MinimumOpenPeriodUnreadable,
 }
 
 impl core::fmt::Display for RefusalDetail {
@@ -439,6 +442,7 @@ impl core::fmt::Display for RefusalDetail {
             RefusalDetail::CapAboveCeiling { p05, p58 } => {
                 write!(f, "P-05 {} is above P-58 {}", p05.amount(), p58.amount())
             }
+            RefusalDetail::MinimumOpenPeriodUnreadable => f.write_str("P-81 does not read"),
         }
     }
 }

@@ -18,7 +18,7 @@ use fstp_domain::command::Command;
 use fstp_domain::id::DecisionId;
 use fstp_domain::policy::{OpaqueValue, ParamId};
 use fstp_domain::record::Record;
-use fstp_domain::refusal::{RefusalReason, RuleRef};
+use fstp_domain::refusal::{Refusal, RefusalDetail, RefusalReason, RuleRef};
 use fstp_domain::time::{MICROS_PER_DAY, Timestamp, ZoneName};
 use fstp_domain_testkit::r#gen::policy::{eur, opaque, text};
 use fstp_domain_testkit::r#gen::review::run_records;
@@ -338,12 +338,15 @@ fn p81_absent_or_zero_sets_no_minimum() {
 fn p81_unreadable_value_refuses_publication() {
     let opens = at(2027, 1, 1, 0);
     let deadline = at(2028, 1, 1, 0);
-    assert!(
-        !publish_at(
-            &mut world(P81::Unreadable, opens, deadline),
-            at(2026, 12, 1, 0)
-        )
+    let mut s = world(P81::Unreadable, opens, deadline);
+    let r = run_records(&mut s, &publish(call(1)), at(2026, 12, 1, 0))
         .unwrap()
+        .expect_err("an unreadable minimum publishes nothing");
+    // Distinct from a short period, which a later deadline would mend.
+    assert_eq!(
+        r,
+        Refusal::new(RuleRef::Param(ParamId::P81), RefusalReason::InvalidValue)
+            .naming(RefusalDetail::MinimumOpenPeriodUnreadable)
     );
 }
 

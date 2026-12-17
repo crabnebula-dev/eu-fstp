@@ -58,7 +58,7 @@ use crate::policy::{
     require_holder,
 };
 use crate::record::Record;
-use crate::refusal::{Refusal, RefusalReason, RuleRef};
+use crate::refusal::{Refusal, RefusalDetail, RefusalReason, RuleRef};
 use crate::roles::Role;
 use crate::state::{State, UsedId};
 use crate::time::{Months, Timestamp, ZoneName, add_months};
@@ -621,9 +621,16 @@ fn check_call_fields(
     Ok(())
 }
 
-/// The refusal of a publication under P-81.
+/// The refusal of a publication whose open period is shorter than P-81.
 const fn p81_refused() -> Refusal {
     Refusal::new(RuleRef::Param(ParamId::P81), RefusalReason::GuardFailed)
+}
+
+/// The refusal of a publication whose P-81 value does not read. It is
+/// distinct, since no later deadline would mend it.
+const fn p81_unreadable() -> Refusal {
+    Refusal::new(RuleRef::Param(ParamId::P81), RefusalReason::InvalidValue)
+        .naming(RefusalDetail::MinimumOpenPeriodUnreadable)
 }
 
 /// The P-81 minimum open period of the policy version `head`, from its
@@ -634,9 +641,9 @@ fn p81(head: &PolicyVersion) -> Result<Option<Months>, Refusal> {
     let Some(value) = head.live.opaque.get(&ParamId::P81) else {
         return Ok(None);
     };
-    let parsed = fstp_json::parse(value.as_str().as_bytes()).map_err(|_| p81_refused())?;
+    let parsed = fstp_json::parse(value.as_str().as_bytes()).map_err(|_| p81_unreadable())?;
     let fstp_json::Value::Object(o) = &parsed else {
-        return Err(p81_refused());
+        return Err(p81_unreadable());
     };
     let months = match o.get("months") {
         Some(fstp_json::Value::Number(n)) if o.len() == 1 => n.as_u64(),
@@ -645,7 +652,7 @@ fn p81(head: &PolicyVersion) -> Result<Option<Months>, Refusal> {
     months
         .and_then(|m| u8::try_from(m).ok())
         .map(|m| Some(Months::new(m)))
-        .ok_or_else(p81_refused)
+        .ok_or_else(p81_unreadable)
 }
 
 /// Checks P-81 for a publication at `now` of a call with `opens` and

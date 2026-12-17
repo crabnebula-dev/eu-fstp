@@ -128,9 +128,10 @@ export function anyObject(v: unknown): boolean {
  */
 export function refusedText(rule: string | null, values: Readonly<Record<string, string>> | undefined): string {
   if (rule === "P-81") {
-    // The call would close too soon. No other role could publish it
-    // either, so the line on the person's roles is left out.
-    return t.label("outcome.open_period");
+    // The call would close too soon, or the stored minimum does not read.
+    // No other role could publish it either, so the line on the person's
+    // roles is left out.
+    return t.label(values?.["P-81"] === "unreadable" ? "outcome.open_period_unreadable" : "outcome.open_period");
   }
   const base = refusalOf(rule, values);
   // Daniel, 2026-11-14: with many roles, a refusal says which roles the
