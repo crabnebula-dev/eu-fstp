@@ -360,6 +360,8 @@ pub struct RequestRow {
     pub lines: Vec<LineRow>,
     /// The committee outcome on each milestone's deliverables (R-PR-13).
     pub deliverables: Vec<DeliverableRow>,
+    /// Whether the FSTP coordinator accepted the milestones (R-PR-14).
+    pub milestones_accepted: bool,
 }
 
 impl ToJson for RequestRow {
@@ -373,6 +375,7 @@ impl ToJson for RequestRow {
         let _ = o.insert("acceptance_checks", Value::Bool(self.acceptance_checks));
         let _ = o.insert("lines", array(&self.lines));
         let _ = o.insert("deliverables", array(&self.deliverables));
+        let _ = o.insert("milestones_accepted", Value::Bool(self.milestones_accepted));
         Value::Object(o)
     }
 }
@@ -453,6 +456,7 @@ pub(crate) fn samples() -> Vec<GrantModel> {
             acceptances: 1,
             needed: 2,
         }],
+        milestones_accepted: false,
     };
     vec![
         GrantModel::Overview(Box::new(GrantOverview {

@@ -1331,6 +1331,9 @@ pub const ACTOR_RULES: &[(CommandKind, ActorRule)] = &[
     // R-PR-13, I-98: the committee outcome on deliverables is an assigned
     // reviewer's act, decided 2026-12-16.
     (K::DecideDeliverables, ActorRule::AssignedReviewer),
+    // R-PR-14, I-99: the coordinating organisation accepts the milestones,
+    // decided at the FSTP discussion of 2026-12-16.
+    (K::AcceptMilestones, COORDINATOR),
 ];
 
 /// The actor rule of `kind`, from [`ACTOR_RULES`].

@@ -418,7 +418,7 @@ fn draft_path(setup: &MoneySetup) -> Result<Vec<Step>, String> {
 /// NEGOTIATION. The amount determination, the acceptance, the approval,
 /// the contract fact and the start of execution take it to IN_EXECUTION.
 /// Lead c then requests the milestone, R1 accepts the line, R2 accepts
-/// the deliverables and FIN approves. So the admin who releases is neither
+/// the deliverables, the coordinator the milestones, and FIN approves. So the admin who releases is neither
 /// an acceptor nor the approver (I-05, SoD-04, SoD-19).
 fn release_path(setup: &MoneySetup) -> Result<Vec<Step>, String> {
     let c1 = call(1);
@@ -512,6 +512,8 @@ fn release_path(setup: &MoneySetup) -> Result<Vec<Step>, String> {
         money::milestone_n(PC, 0),
         money::Verdict::Accept,
     ));
+    // R-PR-14, I-99: the coordinator accepts the milestones.
+    out.push(money::accept_milestones(COORDINATOR, RELEASE_REQUEST));
     out.push(money::approve_payment(FIN, RELEASE_REQUEST));
     Ok(out)
 }

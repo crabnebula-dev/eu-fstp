@@ -681,8 +681,8 @@ every! {
     /// Every rule except `Param`, whose rules are `PARAMS`.
     FIXED_RULES: [RuleRef; RuleRef::ALL_FIXED] by rule_name {
         I01, I02, I03, I04, I05, I06, I07, I08, I09, I10, I11, I12, I13, I14, I15, I18,
-        I23, I31, I32, I33, I34, I35, I36, I37, I41, I42, I50, I52, I64, I65, I66, I67, I78, I84, I85, I98,
-        Sod01, Sod02, Sod03, Sod04, Sod05, Sod06, Sod07, Sod09, Sod10, Sod11, Sod12, Sod19,
+        I23, I31, I32, I33, I34, I35, I36, I37, I41, I42, I50, I52, I64, I65, I66, I67, I78, I84, I85, I98, I99,
+        Sod01, Sod02, Sod03, Sod04, Sod05, Sod06, Sod07, Sod09, Sod10, Sod11, Sod12, Sod19, Sod20,
         Rpc01, Rpc02, Rpc03, Rsb01, Rsb02, Rsb03, Rsb04, Rsb05,
         Rev01, Rev02, Rev03, Rev05, Rev06, Rev07, Rev08, Rev09, Rir01, Rir02, Rir04,
         Rng02, Rng03, Rng05, Rng06, Rcf02, Rcf04, Rac01, Ran01, Rla03, Rla05, Rex04, Rpr04, Rmc05,
@@ -809,6 +809,7 @@ const fn rule_name(r: RuleRef) -> &'static str {
         | RuleRef::I84
         | RuleRef::I85
         | RuleRef::I98
+        | RuleRef::I99
         | RuleRef::Sod01
         | RuleRef::Sod02
         | RuleRef::Sod03
@@ -821,6 +822,7 @@ const fn rule_name(r: RuleRef) -> &'static str {
         | RuleRef::Sod11
         | RuleRef::Sod12
         | RuleRef::Sod19
+        | RuleRef::Sod20
         | RuleRef::Rpc01
         | RuleRef::Rpc02
         | RuleRef::Rpc03

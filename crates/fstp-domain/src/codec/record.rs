@@ -420,6 +420,7 @@ tagged_enum! {
         TeamInvited { proposal, invitation, contact, guardian, by, expires },
         TeamInvitationClosed { proposal, invitation, joined },
         DeliverablesDecided { request, milestone, by, outcome },
+        MilestonesAccepted { request, by },
     }
     money {
         CallDrafted { call, programme, opens, deadline, deadline_zone, budget, text, author },

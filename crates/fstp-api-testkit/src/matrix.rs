@@ -347,7 +347,7 @@ pub enum ObservedClass {
 /// the actor. A refusal of a draft programme names I-66 (change D3), since
 /// only activation lifts it. The non-spec `RuleRef::Actor` travels as
 /// `"actor"`.
-const AUTH_RULES: [(&str, AuthClass); 32] = [
+const AUTH_RULES: [(&str, AuthClass); 34] = [
     ("actor", AuthClass::Actor),
     ("I-01", AuthClass::Actor),
     ("I-02", AuthClass::Actor),
@@ -368,6 +368,10 @@ const AUTH_RULES: [(&str, AuthClass); 32] = [
     ("SoD-12", AuthClass::Actor),
     // SoD-18: the requester of activation is not its approver.
     ("SoD-18", AuthClass::Actor),
+    // SoD-19 and SoD-20: who accepted the deliverables or the milestones
+    // of a request neither approves nor releases it (R-PR-13, R-PR-14).
+    ("SoD-19", AuthClass::Actor),
+    ("SoD-20", AuthClass::Actor),
     ("R-PC-03", AuthClass::Actor),
     ("R-AC-01", AuthClass::Visibility),
     ("I-17", AuthClass::Visibility),
@@ -389,7 +393,7 @@ const AUTH_RULES: [(&str, AuthClass); 32] = [
 /// guards, money, scoring, policy validation, the ledger and input
 /// checks. SoD-10 and SoD-11 refuse an assignment for the reviewer's
 /// organisation, which is the assignment's input, not the actor.
-const GUARD_RULES: [&str; 62] = [
+const GUARD_RULES: [&str; 64] = [
     "I-07",
     "I-08",
     "I-09",
@@ -456,6 +460,10 @@ const GUARD_RULES: [&str; 62] = [
     "R-CT-01",
     "R-RP-01",
     "R-RP-04",
+    // I-98 and I-99: an approval waits for the accepted deliverables and
+    // the coordinator's milestone acceptance, the request's state.
+    "I-98",
+    "I-99",
     // M9 lane P1: the public choice guards. I-41 judges the grant's state
     // and its current choice, I-42 its minor flag, never the actor.
     "I-41",

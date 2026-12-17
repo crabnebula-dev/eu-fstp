@@ -3,13 +3,18 @@
 
 export const OPERATIONS_LABELS: Readonly<Record<string, string>> = {
   "ops.title": "Operations",
-  "ops.intro": "Your queues: payment requests to review, approve, release and confirm, contracts to countersign and funder reports.",
+  "ops.intro": "Your queues: payment requests to review, accept, approve, release and confirm, contracts to countersign and funder reports.",
   "ops.sod": "Approver and releaser are different people for any single payment (SoD-04). The contract signatory holds no Receiving role in the same programme (SoD-03).",
   "ops.roles_callout": "Org roles must be assigned before payments can start. The tenant admin assigns them during onboarding.",
   "ops.roles_link": "Open the tenant set-up",
   "ops.queue.heading": "Payment requests",
   "ops.queue.none": "No payment request is waiting for you.",
   "ops.queue.task.review": "To review",
+  "ops.queue.task.accept": "To accept the milestones",
+  "ops.accept.intro":
+    "The committee has accepted the deliverables of these requests. Check each milestone against the acceptance criteria of the contract, then accept it. Finance approves the payment after you. You cannot approve or release a payment whose milestones you accepted.",
+  "ops.accept.submit": "Accept the milestones",
+  "ops.accept.done": "The milestones of the request of proposal {proposal} are accepted. It now waits for finance.",
   "ops.queue.task.approve": "To approve",
   "ops.queue.task.release": "To release",
   "ops.queue.task.confirm": "To confirm as paid",

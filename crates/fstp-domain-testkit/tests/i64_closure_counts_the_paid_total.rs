@@ -19,10 +19,10 @@ use fstp_domain::id::{LineId, RequestId};
 use fstp_domain::rules::StateTag;
 use fstp_domain_testkit::r#gen::money::{
     FINREL, LA, LB, MoneyDraft, MoneySetup, MoneyStory, PA, PB, REL, Verdict, accept_line,
-    amount_decision, approve_payment, complete, confirm_paid, decide_deliverables, determine,
-    milestone_n, release_payment, request_payment, terminate,
+    accept_milestones, amount_decision, approve_payment, complete, confirm_paid,
+    decide_deliverables, determine, milestone_n, release_payment, request_payment, terminate,
 };
-use fstp_domain_testkit::r#gen::review::{R1, plan_of};
+use fstp_domain_testkit::r#gen::review::{COORDINATOR, R1, plan_of};
 use fstp_domain_testkit::r#gen::roster::{Backend, STAFF_PM, T0};
 
 fn setup() -> MoneySetup {
@@ -64,6 +64,8 @@ fn paid_one_milestone(b: Backend) -> MoneyStory {
         Verdict::Accept,
     ))
     .unwrap_or_else(|e| panic!("R-PR-13, I-98: R1 accepts the deliverables: {e}"));
+    s.run(&accept_milestones(COORDINATOR, r))
+        .unwrap_or_else(|e| panic!("R-PR-14, I-99: the coordinator accepts the milestones: {e}"));
     s.run(&approve_payment(FINREL, r))
         .unwrap_or_else(|e| panic!("the finance approver approves: {e}"));
     s.run(&release_payment(REL, r))
@@ -126,6 +128,8 @@ fn approved_then_terminated(b: Backend) {
         Verdict::Accept,
     ))
     .unwrap_or_else(|e| panic!("R-PR-13, I-98: R1 accepts the deliverables: {e}"));
+    s.run(&accept_milestones(COORDINATOR, r))
+        .unwrap_or_else(|e| panic!("R-PR-14, I-99: the coordinator accepts the milestones: {e}"));
     s.run(&approve_payment(FINREL, r))
         .unwrap_or_else(|e| panic!("the finance approver approves: {e}"));
     s.run(&terminate(STAFF_PM, PA))

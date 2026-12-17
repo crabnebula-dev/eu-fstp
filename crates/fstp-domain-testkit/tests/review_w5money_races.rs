@@ -17,11 +17,11 @@ use fstp_domain::rules::StateTag;
 use fstp_domain::{Answers, roles::Role};
 use fstp_domain_testkit::r#gen::money::{
     FINREL, LA, LB, LC, MoneySetup, MoneyStory, MoneyWorld, PA, PB, PC, REL, Verdict, accept_grant,
-    accept_line, amount_decision, approve_grant, approve_payment, contract_effective,
-    decide_deliverables, decline_negotiation, determine, milestone_n, release_payment,
-    request_payment, terminate,
+    accept_line, accept_milestones, amount_decision, approve_grant, approve_payment,
+    contract_effective, decide_deliverables, decline_negotiation, determine, milestone_n,
+    release_payment, request_payment, terminate,
 };
-use fstp_domain_testkit::r#gen::review::{R1, plan_of};
+use fstp_domain_testkit::r#gen::review::{COORDINATOR, R1, plan_of};
 use fstp_domain_testkit::r#gen::roster::{Backend, STAFF_PM, Step};
 use fstp_domain_testkit::reference::money::check_i14;
 
@@ -177,6 +177,8 @@ fn review_i14_release_after_termination_exceeds_the_cap() {
         Verdict::Accept,
     ))
     .unwrap_or_else(|e| panic!("R-PR-13, I-98: R1 accepts the deliverables: {e}"));
+    s.run(&accept_milestones(COORDINATOR, r))
+        .unwrap_or_else(|e| panic!("R-PR-14, I-99: the coordinator accepts the milestones: {e}"));
     s.run(&approve_payment(FINREL, r))
         .unwrap_or_else(|e| panic!("the finance approver approves: {e}"));
     s.run(&terminate(STAFF_PM, PA))

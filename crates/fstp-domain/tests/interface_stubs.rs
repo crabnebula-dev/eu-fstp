@@ -1243,5 +1243,8 @@ fn sample(kind: CommandKind) -> Command {
             milestone: fstp_domain::id::MilestoneId::from_raw(7),
             outcome: fstp_domain::payment::DeliverableOutcome::Accepted,
         },
+        K::AcceptMilestones => Command::AcceptMilestones {
+            request: fstp_domain::id::RequestId::from_raw(7),
+        },
     }
 }

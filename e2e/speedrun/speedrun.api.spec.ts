@@ -36,6 +36,7 @@ test.describe('speedrun at the wire', () => {
     const lead = await Seat.signIn(browser, cell, WHO.lead);
     const pm = await Seat.signIn(browser, cell, WHO.pm);
     const reviewer = await Seat.signIn(browser, cell, WHO.reviewer);
+    const coordinator = await Seat.signIn(browser, cell, WHO.coordinator);
     const signatory = await Seat.signIn(browser, cell, WHO.signatory);
     const finance = await Seat.signIn(browser, cell, WHO.finance);
     const releaser = await Seat.signIn(browser, cell, WHO.releaser);
@@ -146,7 +147,7 @@ test.describe('speedrun at the wire', () => {
     const line = String(((reviewing.find(ready)?.lines as Json[] | undefined) ?? [])[0]?.line);
     const milestone = String(((reviewing.find(ready)?.lines as Json[] | undefined) ?? [])[0]?.milestone);
 
-    // Row 11: line review, deliverable acceptance, payment approval, release, paid (I-05, I-31, I-33).
+    // Row 11: line review, deliverable acceptance, milestone acceptance, payment approval, release, paid (I-05, I-31, I-33).
     await lead.refused('POST', `/payment-requests/${request}/lines/${line}/decision`, {
       approved: '60000.00',
       currency: 'EUR',
@@ -160,6 +161,13 @@ test.describe('speedrun at the wire', () => {
     const deliverables = `/payment-requests/${request}/milestones/${milestone}/deliverables`;
     await lead.refused('POST', deliverables, { outcome: { type: 'Accepted' } });
     await reviewer.ok('POST', deliverables, { outcome: { type: 'Accepted' } });
+    // R-PR-14, I-99: then the FSTP coordinator accepts the milestones, and only then can
+    // finance approve. SoD-20: the coordinator cannot approve.
+    await finance.refused('POST', `/payment-requests/${request}/approval`, {});
+    const acceptance = `/payment-requests/${request}/milestone-acceptance`;
+    await finance.refused('POST', acceptance, {});
+    await coordinator.ok('POST', acceptance, {});
+    await coordinator.refused('POST', `/payment-requests/${request}/approval`, {});
     await finance.ok('POST', `/payment-requests/${request}/approval`, {});
     // I-33: the bank hold has not elapsed, so the release is refused.
     await releaser.refused('POST', `/payment-requests/${request}/release`, {});

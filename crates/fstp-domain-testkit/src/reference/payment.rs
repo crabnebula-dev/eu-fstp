@@ -53,12 +53,18 @@
 //!   follows a rejection or P-80 acceptances. An acceptance needs both
 //!   passed check runs (I-32). Changes requested makes the request
 //!   CHANGES_REQUESTED.
+//! - `AcceptMilestones` is an active FSTP coordinator's on an ACCEPTED
+//!   request whose deliverables are accepted (I-98), once, while the grant
+//!   is open (R-PR-14). The coordinator decided none of its lines or
+//!   deliverables (SoD-20). No committee outcome follows it.
 //! - `ApprovePayment` is an active finance approver's on an ACCEPTED
 //!   request. Every milestone with a line approved above zero has P-80
 //!   distinct acceptances of its deliverables in the request and no
 //!   rejection (I-98). P-80 is read from the head policy: absent means 1,
 //!   and a value that is not a whole number of at least 1 refuses. The
-//!   approver accepted no deliverables of the request (SoD-19). A
+//!   approver accepted no deliverables of the request (SoD-19). The
+//!   coordinator accepted the milestones (I-99), and the approver is not
+//!   that coordinator (SoD-20). A
 //!   hardship request needs evidence the vault verified for the grant
 //!   (R-PR-04).
 //! - `ReleasePayment` is an active payment releaser's on a
@@ -78,7 +84,8 @@
 //!   ACCEPTED whose deliverables a reviewer rejected closes too (decided
 //!   2026-12-16).
 //! - `ReleasePayment` is also refused to a reviewer who accepted
-//!   deliverables of the request (SoD-19).
+//!   deliverables of the request (SoD-19), and to the coordinator
+//!   who accepted its milestones (SoD-20).
 //! - PAID, REJECTED, WITHDRAWN and CLOSED are terminal.
 //! - Paid is the approved amount of released lines, RELEASED or PAID.
 //!   Pending is the requested amount of undecided lines and the approved
@@ -285,6 +292,8 @@ pub struct RefRequest {
     pub releaser: Option<AccountId>,
     /// The committee outcomes on deliverables, per milestone (R-PR-13).
     pub deliverables: BTreeMap<MilestoneId, RefDeliverables>,
+    /// The FSTP coordinator who accepted the milestones (R-PR-14, I-99).
+    pub milestone_acceptor: Option<AccountId>,
 }
 
 /// The committee outcomes on the deliverables of one milestone of a request.
@@ -479,6 +488,7 @@ impl PayView {
                         approver: None,
                         releaser: None,
                         deliverables: BTreeMap::new(),
+                        milestone_acceptor: None,
                     },
                 );
             }
@@ -561,8 +571,31 @@ impl PayView {
                     ));
                 }
             }
+            Record::MilestonesAccepted { request, by } => {
+                let r = self.get_mut(*request)?;
+                let decided = r
+                    .lines
+                    .values()
+                    .any(|l| l.decided.is_some_and(|(who, _)| who == *by));
+                if decided || r.deliverable_acceptors().contains(by) {
+                    breaches.insert(format!(
+                        "SoD-20: {by:?} accepted the milestones of {request:?}, whose lines or deliverables they decided"
+                    ));
+                }
+                r.milestone_acceptor = Some(*by);
+            }
             Record::PaymentApproved { request, by } => {
                 let r = self.get_mut(*request)?;
+                if r.milestone_acceptor.is_none() {
+                    breaches.insert(format!(
+                        "I-99: {request:?} was approved without the coordinator's milestone acceptance"
+                    ));
+                }
+                if r.milestone_acceptor == Some(*by) {
+                    breaches.insert(format!(
+                        "SoD-20: {by:?} approved {request:?}, whose milestones they accepted"
+                    ));
+                }
                 let needed = money.p80(r.grant).unwrap_or(usize::MAX);
                 if !r.ready_for_approval(needed) {
                     breaches.insert(format!(
@@ -581,6 +614,12 @@ impl PayView {
                 let r = self.get_mut(x.request())?;
                 let acceptors = r.acceptors();
                 let releaser = x.releaser();
+                if r.milestone_acceptor == Some(releaser) {
+                    breaches.insert(format!(
+                        "SoD-20: {releaser:?} released {:?}, whose milestones they accepted",
+                        x.request()
+                    ));
+                }
                 if r.deliverable_acceptors().contains(&releaser) {
                     breaches.insert(format!(
                         "SoD-19: {releaser:?} released {:?}, whose deliverables they accepted",
@@ -668,6 +707,35 @@ pub fn check_sod19(view: &PayView, breaches: &BTreeSet<String>) -> Result<(), St
     Ok(())
 }
 
+/// I-99: no request was approved without the coordinator's milestone
+/// acceptance, in every folded approval.
+pub fn check_i99(breaches: &BTreeSet<String>) -> Result<(), String> {
+    match breaches.iter().find(|b| b.starts_with("I-99:")) {
+        Some(b) => Err(b.clone()),
+        None => Ok(()),
+    }
+}
+
+/// SoD-20: the coordinator who accepted the milestones of a request
+/// decided none of its lines or deliverables, and neither approved nor
+/// released it, in every folded record and on the view.
+pub fn check_sod20(view: &PayView, breaches: &BTreeSet<String>) -> Result<(), String> {
+    if let Some(b) = breaches.iter().find(|b| b.starts_with("SoD-20:")) {
+        return Err(b.clone());
+    }
+    for (id, r) in &view.requests {
+        let Some(c) = r.milestone_acceptor else {
+            continue;
+        };
+        if r.approver == Some(c) || r.releaser == Some(c) {
+            return Err(format!(
+                "SoD-20: {c:?} approved or released {id:?}, whose milestones they accepted"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// SoD-12: no line of a grant was accepted by an account the vault relates to its lead.
 pub fn check_sod12(breaches: &BTreeSet<String>) -> Result<(), String> {
     match breaches.iter().find(|b| b.starts_with("SoD-12:")) {
@@ -715,6 +783,7 @@ pub fn pay_verdict(cx: &MoneyCx<'_>, actor: Actor, cmd: &Command) -> Option<Mone
             milestone,
             outcome,
         } => decide_deliverables(cx, actor, *request, *milestone, *outcome),
+        Command::AcceptMilestones { request } => accept_milestones(cx, actor, *request),
         Command::ApprovePayment { request } => approve(cx, actor, *request),
         Command::ReleasePayment {
             request,
@@ -968,6 +1037,9 @@ fn decide_deliverables(
     let Some(needed) = cx.money.p80(r.grant) else {
         return refuse("P-80 does not read");
     };
+    if r.milestone_acceptor.is_some() {
+        return refuse("the coordinator accepted the milestones, so the committee is done");
+    }
     let d = r.deliverables.get(&milestone).cloned().unwrap_or_default();
     if d.rejected || d.accepted.len() >= needed || d.accepted.contains(&a) {
         return refuse("the deliverables are decided, or this reviewer accepted them");
@@ -983,6 +1055,44 @@ fn decide_deliverables(
         by: a,
         outcome,
     });
+    MoneyVerdict::Accept(e)
+}
+
+/// `AcceptMilestones` (R-PR-14): an active FSTP coordinator accepts the
+/// milestones of an ACCEPTED request whose deliverables are accepted
+/// (I-98), once, while the grant is open. The coordinator decided none of
+/// the request's lines or deliverables (SoD-20).
+fn accept_milestones(cx: &MoneyCx<'_>, actor: Actor, request: RequestId) -> MoneyVerdict {
+    let Some(a) = account(actor) else {
+        return refuse("AcceptMilestones is the FSTP coordinator's");
+    };
+    let Some(r) = cx.money.pay.requests.get(&request) else {
+        return refuse("unknown request");
+    };
+    if !holds(cx, a, Role::FstpCoordinator, r.grant) {
+        return refuse("AcceptMilestones is the FSTP coordinator's");
+    }
+    if r.state != RequestState::Accepted || r.milestone_acceptor.is_some() {
+        return refuse("AcceptMilestones needs ACCEPTED, once");
+    }
+    if grant_closed(cx, r.grant) {
+        return refuse("I-64: no acceptance once the grant is COMPLETED or TERMINATED");
+    }
+    let Some(needed) = cx.money.p80(r.grant) else {
+        return refuse("P-80 does not read");
+    };
+    if !r.ready_for_approval(needed) {
+        return refuse("I-98: the deliverables are not accepted");
+    }
+    let decided = r
+        .lines
+        .values()
+        .any(|l| l.decided.is_some_and(|(who, _)| who == a));
+    if decided || r.deliverable_acceptors().contains(&a) {
+        return refuse("SoD-20: the coordinator decided a line or deliverables of the request");
+    }
+    let mut e = MoneyExpect::new();
+    e.push_exact(Record::MilestonesAccepted { request, by: a });
     MoneyVerdict::Accept(e)
 }
 
@@ -1015,6 +1125,12 @@ fn approve(cx: &MoneyCx<'_>, actor: Actor, request: RequestId) -> MoneyVerdict {
     };
     if !r.ready_for_approval(needed) {
         return refuse("I-98: a milestone with an approved line lacks accepted deliverables");
+    }
+    if r.milestone_acceptor.is_none() {
+        return refuse("I-99: the coordinator has not accepted the milestones");
+    }
+    if r.milestone_acceptor == Some(a) {
+        return refuse("SoD-20: the approver accepted the milestones");
     }
     if r.deliverable_acceptors().contains(&a) {
         return refuse("SoD-19: the approver accepted deliverables of the request");
@@ -1076,6 +1192,9 @@ fn release(
     }
     if r.deliverable_acceptors().contains(&a) {
         return refuse("SoD-19: the releaser accepted deliverables of the request");
+    }
+    if r.milestone_acceptor == Some(a) {
+        return refuse("SoD-20: the releaser accepted the milestones");
     }
     let mut e = MoneyExpect::new();
     e.wants.push(Want::Release {

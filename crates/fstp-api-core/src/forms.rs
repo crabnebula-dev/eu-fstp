@@ -514,10 +514,12 @@ pub(crate) fn command_form(kind: CommandKind) -> Option<CmdForm> {
             derive: Derive::PaymentLines,
             ..form(kind)
         },
-        K::WithdrawPaymentRequest | K::ApprovePayment | K::ConfirmPaid => CmdForm {
-            params: REQUEST,
-            ..form(kind)
-        },
+        K::WithdrawPaymentRequest | K::ApprovePayment | K::ConfirmPaid | K::AcceptMilestones => {
+            CmdForm {
+                params: REQUEST,
+                ..form(kind)
+            }
+        }
         K::ReleasePayment => CmdForm {
             params: REQUEST,
             derive: Derive::RecordFile,

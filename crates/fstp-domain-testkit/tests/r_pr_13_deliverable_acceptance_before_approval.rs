@@ -15,10 +15,11 @@ use fstp_domain::id::{LineId, PolicyVersionId, RequestId};
 use fstp_domain::payment::deliverables_waiting;
 use fstp_domain::roles::Role;
 use fstp_domain_testkit::r#gen::money::{
-    FINREL, LC, MoneyDraft, MoneySetup, MoneyStory, PC, REL, Verdict, accept_line, approve_payment,
-    decide_deliverables, edit_p80, milestone_n, release_payment, request_payment,
+    FINREL, LC, MoneyDraft, MoneySetup, MoneyStory, PC, REL, Verdict, accept_line,
+    accept_milestones, approve_payment, decide_deliverables, edit_p80, milestone_n,
+    release_payment, request_payment,
 };
-use fstp_domain_testkit::r#gen::review::{R1, R2, R3};
+use fstp_domain_testkit::r#gen::review::{COORDINATOR, R1, R2, R3};
 use fstp_domain_testkit::r#gen::roster::{Backend, STAFF_PM, T0};
 use fstp_domain_testkit::reference::money::Ext;
 use fstp_domain_testkit::reference::payment::RequestState;
@@ -98,6 +99,8 @@ fn approval_waits(b: Backend) {
         .unwrap_or_else(|e| panic!("R-PR-13: one outcome per reviewer: {e}"));
     s.refused(&deliver(R3, Verdict::Reject))
         .unwrap_or_else(|e| panic!("R-PR-13: no outcome once P-80 = 1 acceptance holds: {e}"));
+    s.run(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("R-PR-14: the coordinator accepts the milestones: {e}"));
     s.run(&approve_payment(FINREL, REQ))
         .unwrap_or_else(|e| panic!("I-98: the deliverables are accepted: {e}"));
     s.refused(&release_payment(R1, REQ))
@@ -118,6 +121,8 @@ fn two_acceptances(b: Backend) {
         .unwrap_or_else(|e| panic!("I-98: one acceptance of the two P-80 asks for: {e}"));
     s.run(&deliver(R1, Verdict::Accept))
         .unwrap_or_else(|e| panic!("R-PR-13: R1 accepts too: {e}"));
+    s.run(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("R-PR-14: the coordinator accepts the milestones: {e}"));
     s.refused(&approve_payment(R2, REQ))
         .unwrap_or_else(|e| panic!("SoD-19: R2 accepted the deliverables: {e}"));
     s.run(&approve_payment(FINREL, REQ))
@@ -223,6 +228,8 @@ fn r_pr_13_zero_milestone_keeps_no_request_waiting() {
     );
     s.run(&deliver(R1, Verdict::Accept))
         .unwrap_or_else(|e| panic!("R1 accepts the paid milestone: {e}"));
+    s.run(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("R-PR-14: the coordinator accepts the milestones: {e}"));
     assert!(
         !waiting(&s),
         "I-98: the zero milestone needs no acceptance, so nothing waits"

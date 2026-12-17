@@ -281,6 +281,7 @@ pub const MAILBOX_KINDS: &[&str] = &[
     "admin.override_activation",
     "contract.sign",
     "payment.review",
+    "payment.accept",
     "payment.approve",
     "payment.release",
     "payment.confirm",
@@ -859,6 +860,7 @@ const PAYMENT_REQUEST: Shape = Shape::Object(&[
     m("submission_checks", Shape::Bool),
     m("acceptance_checks", Shape::Bool),
     m("deliverables", DELIVERABLES),
+    m("milestones_accepted", Shape::Bool),
     m(
         "lines",
         Shape::Array(&Shape::Object(&[
@@ -1084,7 +1086,7 @@ pub const REPLIES: &[(&str, Shape)] = &[
         Shape::Array(&Shape::Object(&[
             m(
                 "task",
-                Shape::Enum(&["review", "approve", "release", "confirm"]),
+                Shape::Enum(&["review", "accept", "approve", "release", "confirm"]),
             ),
             m("request", PAYMENT_REQUEST),
         ])),

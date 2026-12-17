@@ -159,4 +159,7 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
   "pay.deliverables.done": "The decision on the deliverables is recorded.",
   "pay.deliverables.waits":
     "The payment can be approved once the committee has accepted the deliverables of every approved line. You cannot approve a payment whose deliverables you accepted.",
+  // R-PR-14: the FSTP coordinator accepts the milestones before finance approves.
+  "pay.milestones.waits":
+    "The committee has accepted the deliverables. The payment can be approved once the FSTP coordinator has accepted the milestones. You cannot approve a payment whose milestones you accepted.",
 };

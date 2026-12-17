@@ -599,11 +599,14 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
       body.push(deliverablesSection(env, t, f, r, render));
     }
     if (r.status === "ACCEPTED" && can(roles, "finance_approver")) {
-      // I-98: the approval opens once the committee accepted the deliverables.
+      // I-98, I-99: the approval opens once the committee accepted the deliverables and the
+      // FSTP coordinator then accepted the milestones (R-PR-14).
       body.push(
-        deliverablesReady(r)
-          ? simple(env, t, f, "approve", "payment.approve", r, render)
-          : h("p", { id: "pay-approve-waits", "data-callout": "deliverables-open" }, [t.label("pay.deliverables.waits")]),
+        !deliverablesReady(r)
+          ? h("p", { id: "pay-approve-waits", "data-callout": "deliverables-open" }, [t.label("pay.deliverables.waits")])
+          : !r.milestones_accepted
+            ? h("p", { id: "pay-approve-waits", "data-callout": "milestones-open" }, [t.label("pay.milestones.waits")])
+            : simple(env, t, f, "approve", "payment.approve", r, render),
       );
     }
     if (r.status === "PAYMENT_APPROVED" && can(roles, "payment_releaser")) {

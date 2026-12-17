@@ -1055,4 +1055,13 @@ pub enum Record {
         /// The outcome, with its reason for changes or a rejection.
         outcome: DeliverableOutcome,
     },
+    /// An FSTP coordinator accepted the milestones of a payment request
+    /// against the contract's acceptance criteria (R-PR-14, I-99). It is
+    /// the milestone log of the request: who accepted and when.
+    MilestonesAccepted {
+        /// The request.
+        request: RequestId,
+        /// The FSTP coordinator.
+        by: AccountId,
+    },
 }

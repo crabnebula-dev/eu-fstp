@@ -686,6 +686,11 @@ pub fn decide_deliverables(
     )
 }
 
+/// An `AcceptMilestones` by `coordinator` on `request` (R-PR-14, I-99).
+pub fn accept_milestones(coordinator: AccountId, request: RequestId) -> Step {
+    by(coordinator, Command::AcceptMilestones { request })
+}
+
 /// An `ApprovePayment` by `approver`.
 pub fn approve_payment(approver: AccountId, request: RequestId) -> Step {
     by(approver, Command::ApprovePayment { request })

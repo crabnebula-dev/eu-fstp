@@ -2906,6 +2906,14 @@ pub const OPS: &[OpSpec] = &[
         "/payment-requests/{request}/milestones/{milestone}/deliverables",
     )
     .acting(REVIEWER),
+    // R-PR-14, I-99: the FSTP coordinator accepts the request's milestones.
+    OpSpec::command(
+        "payment.accept_milestones",
+        CK::AcceptMilestones,
+        Post,
+        "/payment-requests/{request}/milestone-acceptance",
+    )
+    .acting(COORDINATOR),
     OpSpec::command(
         "payment.approve",
         CK::ApprovePayment,

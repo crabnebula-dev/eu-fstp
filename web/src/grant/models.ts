@@ -387,6 +387,8 @@ export interface RequestRow {
   readonly lines: readonly Line[];
   /** One row per milestone of the request. Empty when the cell sent none. */
   readonly deliverables: readonly DeliverableRow[];
+  /** Whether the FSTP coordinator accepted the milestones (R-PR-14). False when the cell sent nothing. */
+  readonly milestones_accepted: boolean;
 }
 
 function line(v: unknown): Line | null {
@@ -422,11 +424,13 @@ function requestRow(v: unknown): RequestRow | null {
   const kind = o["kind"] === "milestone" || o["kind"] === "hardship" ? o["kind"] : null;
   const lines = each(o["lines"], line);
   const deliverables = o["deliverables"] === undefined ? [] : each(o["deliverables"], deliverableRow);
+  const accepted = o["milestones_accepted"] === undefined ? false : o["milestones_accepted"];
   if (
     status === null ||
     kind === null ||
     lines === null ||
     deliverables === null ||
+    typeof accepted !== "boolean" ||
     typeof o["submission_checks"] !== "boolean" ||
     typeof o["acceptance_checks"] !== "boolean"
   ) {
@@ -441,6 +445,7 @@ function requestRow(v: unknown): RequestRow | null {
     acceptance_checks: o["acceptance_checks"],
     lines,
     deliverables,
+    milestones_accepted: accepted,
   });
 }
 
@@ -450,7 +455,7 @@ export function decodePayments(v: unknown): readonly RequestRow[] | null {
 }
 
 /** What the caller does with a queued request. */
-export type QueueTask = "review" | "approve" | "release" | "confirm";
+export type QueueTask = "review" | "accept" | "approve" | "release" | "confirm";
 
 /** One item of the caller's payment work queue. */
 export interface QueueRow {
@@ -466,7 +471,7 @@ export function decodeQueue(v: unknown): readonly QueueRow[] | null {
       return null;
     }
     const t = o["task"];
-    const task = t === "review" || t === "approve" || t === "release" || t === "confirm" ? t : null;
+    const task = t === "review" || t === "accept" || t === "approve" || t === "release" || t === "confirm" ? t : null;
     const request = requestRow(o["request"]);
     return task === null || request === null ? null : Object.freeze({ task, request });
   });

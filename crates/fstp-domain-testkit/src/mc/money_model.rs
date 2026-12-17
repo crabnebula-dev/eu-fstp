@@ -33,13 +33,13 @@ use fstp_mc::{Model, Property};
 
 use crate::r#gen::money::{
     FINREL, LA, LB, MoneyDraft, MoneySetup, MoneyWorld, PA, PB, PC, REL, Verdict,
-    accept_decision_n, accept_grant_as, accept_grant_naming, accept_line, amount_decision,
-    approve_decision_n, approve_grant_as, approve_grant_naming, approve_payment, complete,
-    confirm_paid, contract_effective_as, contract_of, contract_of_n, decide_deliverables,
+    accept_decision_n, accept_grant_as, accept_grant_naming, accept_line, accept_milestones,
+    amount_decision, approve_decision_n, approve_grant_as, approve_grant_naming, approve_payment,
+    complete, confirm_paid, contract_effective_as, contract_of, contract_of_n, decide_deliverables,
     decline_negotiation, determine, edit_p05, money_plan, record_deliverable, release_payment,
     request_payment, start_execution, superseded_determination, terminate,
 };
-use crate::r#gen::review::{R1, plan_of, withdraw};
+use crate::r#gen::review::{COORDINATOR, R1, plan_of, withdraw};
 use crate::r#gen::roster::{Backend, STAFF_PM, Step};
 use crate::reference::money::{
     Ext, MoneyVerdict, Recipient, check_i13, check_i14, check_i15, check_i64, forge_grant,
@@ -337,9 +337,11 @@ fn steps(w: &MoneyWorld, versions: usize, action: &McAction) -> Option<Vec<Step>
                 .iter()
                 .find(|(_, r)| r.grant == *p && r.state == RequestState::Accepted)?;
             let m = r.lines.values().next()?.milestone;
-            // R-PR-13, I-98: R1 accepts the deliverables before the approval.
+            // R-PR-13, I-98, I-99: R1 accepts the deliverables and the
+            // coordinator the milestones before the approval.
             vec![
                 decide_deliverables(R1, *id, m, Verdict::Accept),
+                accept_milestones(COORDINATOR, *id),
                 approve_payment(FINREL, *id),
                 release_payment(REL, *id),
                 confirm_paid(*id),

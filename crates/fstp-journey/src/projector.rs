@@ -819,6 +819,10 @@ impl Projector {
                         .texts([*reason])
                 }
             },
+            // R-PR-14: the grantee sees the coordinator's milestone acceptance.
+            CoreRecord::MilestonesAccepted { request, .. } => {
+                Derived::new(pay(*request), K::MilestonePayment, S::MilestonesAccepted)
+            }
             CoreRecord::PaymentRequestClosed {
                 request, reason, ..
             } => {

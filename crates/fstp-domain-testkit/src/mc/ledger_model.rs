@@ -1699,7 +1699,8 @@ pub fn act_step(ghost: &LedgerGhost, proposal: ProposalId, act: Act) -> Result<V
     };
     if act == Act::AcceptLine {
         // R-PR-13, I-98: R1 accepts the deliverables of the milestone with
-        // the line, so the approval meets accepted deliverables.
+        // the line, and the coordinator its milestones (I-99), so the
+        // approval meets both.
         return Ok(vec![
             one,
             money::decide_deliverables(
@@ -1708,6 +1709,8 @@ pub fn act_step(ghost: &LedgerGhost, proposal: ProposalId, act: Act) -> Result<V
                 amended_milestone(proposal),
                 money::Verdict::Accept,
             ),
+            // R-PR-14, I-99: the coordinator accepts the milestones.
+            money::accept_milestones(COORDINATOR, payment_request(proposal)),
         ]);
     }
     if act == Act::Request {

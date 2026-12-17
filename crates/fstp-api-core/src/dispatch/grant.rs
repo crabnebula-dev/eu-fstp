@@ -258,6 +258,7 @@ pub(super) fn request_row(core: &fstp_domain::State, s: &RequestSummary) -> Requ
         .collect();
     RequestRow {
         deliverables,
+        milestones_accepted: core.payments().milestone_acceptor(s.request).is_some(),
         request: s.request,
         proposal: s.grant,
         status: request_status(s.status),
@@ -420,6 +421,7 @@ fn queue(state: &EngineState, account: AccountId, now: Timestamp) -> Vec<QueueRo
         })
         .map(|a| a.proposal)
         .collect();
+    let payments = state.core.payments();
     let mut out = Vec::new();
     for s in state.core.payments().summaries() {
         let programme = programme_of(state, s.grant);
@@ -435,24 +437,29 @@ fn queue(state: &EngineState, account: AccountId, now: Timestamp) -> Vec<QueueRo
             {
                 Some("review")
             }
+            // R-PR-14, I-99, SoD-20: then the coordinator accepts the
+            // milestones, unless they decided a line or deliverable of it.
+            RequestStatus::Accepted
+                if holds(state, account, Role::FstpCoordinator, programme, now)
+                    && fstp_domain::payment::milestones_waiting(&state.core, s.request)
+                    && !payments.decided_by(s.request, account) =>
+            {
+                Some("accept")
+            }
             RequestStatus::Accepted
                 if holds(state, account, Role::FinanceApprover, programme, now)
                     && fstp_domain::payment::deliverables_ready(&state.core, s.request)
-                    && !state
-                        .core
-                        .payments()
-                        .deliverable_acceptors(s.request)
-                        .contains(&account) =>
+                    && payments
+                        .milestone_acceptor(s.request)
+                        .is_some_and(|c| c != account)
+                    && !payments.deliverable_acceptors(s.request).contains(&account) =>
             {
                 Some("approve")
             }
             RequestStatus::PaymentApproved
                 if holds(state, account, Role::PaymentReleaser, programme, now)
-                    && !state
-                        .core
-                        .payments()
-                        .deliverable_acceptors(s.request)
-                        .contains(&account) =>
+                    && payments.milestone_acceptor(s.request) != Some(account)
+                    && !payments.deliverable_acceptors(s.request).contains(&account) =>
             {
                 Some("release")
             }

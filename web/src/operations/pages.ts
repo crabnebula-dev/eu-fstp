@@ -4,8 +4,10 @@
 // and the funder reports of a programme.
 //
 // - The payment queue is the caller's own `payment.queue`: line review,
-//   approval, release and confirmation, each only for the role that holds
-//   it (SoD-04, SoD-12).
+//   the coordinator's milestone acceptance, approval, release and
+//   confirmation, each only for the role that holds it (SoD-04, SoD-12,
+//   SoD-20). The coordinator reads no request page, so a milestone
+//   acceptance is made from its queue item (R-PR-14).
 // - R-RP-03: a report stays a draft until a Financial signatory who did
 //   not generate it approves it. The page shows the rule from the cell.
 // - I-44: a generation that does not reconcile fails. The page shows the
@@ -52,9 +54,38 @@ import { requestLabel, statusBadge } from "../payments/pages.js";
 import { contractStateBadge } from "../contract/pages.js";
 import { isStateTag } from "../reviewer/kit.js";
 
-const TASKS = ["review", "approve", "release", "confirm"] as const;
+const TASKS = ["review", "accept", "approve", "release", "confirm"] as const;
 
-function queueSection(t: I18n, rows: readonly QueueRow[]): HTMLElement {
+/**
+ * One queued milestone acceptance (R-PR-14). The FSTP coordinator reads no request page,
+ * so the item carries the action: the committee has accepted the deliverables, and the
+ * coordinator accepts the milestones against the contract's acceptance criteria.
+ */
+function acceptItem(env: PageEnv, t: I18n, f: Frame, r: QueueRow): HTMLElement {
+  const request = r.request.request;
+  const li = h("li", { "data-request": request }, [
+    requestLabel(t, r.request, null),
+    " ",
+    t.label("ops.queue.of_proposal", { proposal: r.request.proposal }),
+    " ",
+    statusBadge(t, r.request.status),
+  ]);
+  const b = actionButton(`ops-accept-${request}`, t.label("ops.accept.submit"), f, async () => {
+    f.clearAlert();
+    const a = await act(env, "payment.accept_milestones", { request }, {}, anyObject);
+    if (!a.ok) {
+      f.problem(a.problem);
+      return;
+    }
+    li.replaceChildren(t.label("ops.accept.done", { proposal: r.request.proposal }));
+    f.status(t.label("ops.accept.done", { proposal: r.request.proposal }));
+  });
+  b.className = "fstp-primary";
+  li.append(" ", b);
+  return li;
+}
+
+function queueSection(env: PageEnv, t: I18n, f: Frame, rows: readonly QueueRow[]): HTMLElement {
   if (rows.length === 0) {
     return section("ops-queue", t.label("ops.queue.heading"), [h("p", { id: "ops-queue-none" }, [t.label("ops.queue.none")])]);
   }
@@ -66,17 +97,20 @@ function queueSection(t: I18n, rows: readonly QueueRow[]): HTMLElement {
     }
     groups.push(
       h("h3", {}, [t.label(`ops.queue.task.${task}`), " ", h("span", { class: "text-sm" }, [t.label("ops.queue.count", { n: String(mine.length) })])]),
+      ...(task === "accept" ? [h("p", { class: "text-sm" }, [t.label("ops.accept.intro")])] : []),
       h(
         "ul",
         { class: "fstp-list", "data-task": task },
         mine.map((r) =>
-          h("li", { "data-request": r.request.request }, [
-            h("a", { href: GRANT_PATHS.payment(r.request.proposal, r.request.request) }, [requestLabel(t, r.request, null)]),
-            " ",
-            t.label("ops.queue.of_proposal", { proposal: r.request.proposal }),
-            " ",
-            statusBadge(t, r.request.status),
-          ]),
+          task === "accept"
+            ? acceptItem(env, t, f, r)
+            : h("li", { "data-request": r.request.request }, [
+                h("a", { href: GRANT_PATHS.payment(r.request.proposal, r.request.request) }, [requestLabel(t, r.request, null)]),
+                " ",
+                t.label("ops.queue.of_proposal", { proposal: r.request.proposal }),
+                " ",
+                statusBadge(t, r.request.status),
+              ]),
         ),
       ),
     );
@@ -112,7 +146,7 @@ async function mountOperations(env: PageEnv): Promise<void> {
     const body: Child[] = [h("p", {}, [t.label("ops.intro")]), h("p", { class: "text-sm" }, [t.label("ops.sod")])];
     const q = await readOp(env, "payment.queue", {}, (v): v is readonly QueueRow[] => decodeQueue(v) !== null);
     if (q.ok) {
-      body.push(queueSection(t, decodeQueue(q.data) ?? []));
+      body.push(queueSection(env, t, f, decodeQueue(q.data) ?? []));
     } else {
       f.problem(q.problem);
     }

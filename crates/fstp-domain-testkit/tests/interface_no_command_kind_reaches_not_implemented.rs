@@ -34,11 +34,11 @@ use fstp_domain::scoring::{ScoreKey, Stage};
 use fstp_domain::time::Timestamp;
 use fstp_domain_testkit::r#gen::money::{
     FINREL, LA, LB, LC, MoneyDraft, MoneySetup, MoneyWorld, PA, PB, PC, REL, Verdict, accept_grant,
-    accept_line, activate_amendment, amendment_assignment, amount_decision, approve_grant,
-    approve_payment, assign_amendment_declared, close_milestone, close_request, complete,
-    confirm_paid, contract_effective, decide_deliverables, decline_negotiation, determine,
-    edit_p05, milestone_n, money_plan, propose_amendment, record_deliverable, release_payment,
-    request_changes, request_payment, route_amendment, start_execution, terminate,
+    accept_line, accept_milestones, activate_amendment, amendment_assignment, amount_decision,
+    approve_grant, approve_payment, assign_amendment_declared, close_milestone, close_request,
+    complete, confirm_paid, contract_effective, decide_deliverables, decline_negotiation,
+    determine, edit_p05, milestone_n, money_plan, propose_amendment, record_deliverable,
+    release_payment, request_changes, request_payment, route_amendment, start_execution, terminate,
     withdraw_request,
 };
 use fstp_domain_testkit::r#gen::policy::text;
@@ -474,6 +474,7 @@ fn walk(backend: Backend) {
     walk.go(&request_payment(LA, r3, PA, &[(l3, m0, 300)]).unwrap());
     walk.go(&accept_line(R1, r3, l3, 300, false).unwrap());
     walk.go(&decide_deliverables(R1, r3, m0, Verdict::Accept));
+    walk.go(&accept_milestones(COORDINATOR, r3));
     walk.go(&approve_payment(FINREL, r3));
     walk.go(&release_payment(REL, r3));
     walk.go(&confirm_paid(r3));

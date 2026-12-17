@@ -677,7 +677,8 @@ export function navLinksOf(r: MyRoles, reviewWork = false): readonly NavLink[] {
   }
   // R-PR-08 (lane m5/polish-access): an assigned reviewer with payment lines to decide
   // reaches them through Operations, which lists the requests to review.
-  if (holdsOperations(r) || (reviewWork && holds("committee_member"))) {
+  // R-PR-14: an FSTP coordinator with milestones to accept reaches them there too.
+  if (holdsOperations(r) || (reviewWork && (holds("committee_member") || holds("fstp_coordinator")))) {
     out.push({ kind: "operations", href: WORK_PATHS.operations, label: "nav.operations" });
   }
   if (r.tenantAdmin) {

@@ -662,6 +662,15 @@ async fn seed_grant(seed: &mut Seeder<'_>, at: GrantAt) -> Result<Reached, Strin
         &obj(vec![("outcome", obj(vec![("type", "Accepted".into())]))]),
     )
     .await?;
+    // R-PR-14, I-99: the FSTP coordinator accepts the milestones before
+    // finance approves.
+    seed.api(
+        COORDINATOR,
+        ApiMethod::Post,
+        &format!("/payment-requests/{r}/milestone-acceptance"),
+        &obj(vec![]),
+    )
+    .await?;
     seed.api(
         FINANCE,
         ApiMethod::Post,

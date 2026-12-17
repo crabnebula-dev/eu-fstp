@@ -228,6 +228,7 @@ pub struct PaymentChain<S> {
 pub struct LinesAccepted {
     acceptors: BTreeSet<AccountId>,
     deliverable_acceptors: BTreeSet<AccountId>,
+    milestone_acceptor: Option<AccountId>,
 }
 
 /// The finance approver approved the payment.
@@ -235,6 +236,7 @@ pub struct LinesAccepted {
 pub struct Approved {
     acceptors: BTreeSet<AccountId>,
     deliverable_acceptors: BTreeSet<AccountId>,
+    milestone_acceptor: Option<AccountId>,
     approver: AccountId,
 }
 
@@ -260,14 +262,16 @@ impl<S> PaymentChain<S> {
 }
 
 impl PaymentChain<LinesAccepted> {
-    /// The chain of `request` whose lines `acceptors` decided and whose
-    /// deliverables `deliverable_acceptors` accepted, rebuilt from the
-    /// projection. It needs at least one acceptor.
+    /// The chain of `request` whose lines `acceptors` decided, whose
+    /// deliverables `deliverable_acceptors` accepted and whose milestones
+    /// `milestone_acceptor` accepted, rebuilt from the projection. It needs
+    /// at least one acceptor.
     fn lines_accepted(
         request: RequestId,
         grant: ProposalId,
         acceptors: BTreeSet<AccountId>,
         deliverable_acceptors: BTreeSet<AccountId>,
+        milestone_acceptor: Option<AccountId>,
     ) -> Result<PaymentChain<LinesAccepted>, Refusal> {
         if acceptors.is_empty() {
             return Err(wrong_state());
@@ -278,15 +282,19 @@ impl PaymentChain<LinesAccepted> {
             state: LinesAccepted {
                 acceptors,
                 deliverable_acceptors,
+                milestone_acceptor,
             },
         })
     }
 
     /// The approval by the finance approver `by`, who accepted none of the
-    /// request's deliverables (SoD-19).
+    /// request's deliverables (SoD-19) and not its milestones (SoD-20).
     pub fn approve(self, by: AccountId) -> Result<PaymentChain<Approved>, Refusal> {
         if self.state.deliverable_acceptors.contains(&by) {
             return Err(guard(RuleRef::Sod19));
+        }
+        if self.state.milestone_acceptor == Some(by) {
+            return Err(guard(RuleRef::Sod20));
         }
         Ok(PaymentChain {
             request: self.request,
@@ -294,6 +302,7 @@ impl PaymentChain<LinesAccepted> {
             state: Approved {
                 acceptors: self.state.acceptors,
                 deliverable_acceptors: self.state.deliverable_acceptors,
+                milestone_acceptor: self.state.milestone_acceptor,
                 approver: by,
             },
         })
@@ -308,13 +317,17 @@ impl PaymentChain<LinesAccepted> {
 impl PaymentChain<Approved> {
     /// The only constructor of `Released`. The releaser `by` is not an
     /// acceptor of any line and not the approver (I-05, SoD-04, R-EX-04),
-    /// and accepted none of the request's deliverables (SoD-19).
+    /// accepted none of the request's deliverables (SoD-19), and did not
+    /// accept its milestones (SoD-20).
     pub fn release(self, by: AccountId) -> Result<PaymentChain<Released>, Refusal> {
         if self.state.acceptors.contains(&by) || self.state.approver == by {
             return Err(guard(RuleRef::I05));
         }
         if self.state.deliverable_acceptors.contains(&by) {
             return Err(guard(RuleRef::Sod19));
+        }
+        if self.state.milestone_acceptor == Some(by) {
+            return Err(guard(RuleRef::Sod20));
         }
         Ok(PaymentChain {
             request: self.request,
@@ -529,6 +542,9 @@ struct Request {
     /// The committee outcomes on the deliverables, per milestone of the
     /// request that has one (R-PR-13).
     deliverables: BTreeMap<MilestoneId, Deliverables>,
+    /// The FSTP coordinator who accepted the milestones of the request
+    /// (R-PR-14, I-99).
+    milestones_accepted_by: Option<AccountId>,
 }
 
 /// The committee outcomes on the deliverables of one milestone of a
@@ -648,6 +664,28 @@ impl PaymentState {
     /// The releaser of `request`, once released.
     pub fn releaser(&self, request: RequestId) -> Option<AccountId> {
         self.requests.get(&request).and_then(|r| r.releaser)
+    }
+
+    /// Whether `account` decided a line or accepted deliverables of
+    /// `request`, so it may not accept its milestones (SoD-20).
+    pub fn decided_by(&self, request: RequestId, account: AccountId) -> bool {
+        self.requests.get(&request).is_some_and(|r| {
+            r.lines
+                .values()
+                .filter_map(|l| l.decision)
+                .any(|(who, _)| who == account)
+                || r.deliverables
+                    .values()
+                    .any(|d| d.accepted.contains(&account))
+        })
+    }
+
+    /// The FSTP coordinator who accepted the milestones of `request`
+    /// (R-PR-14, I-99), once accepted.
+    pub fn milestone_acceptor(&self, request: RequestId) -> Option<AccountId> {
+        self.requests
+            .get(&request)
+            .and_then(|r| r.milestones_accepted_by)
     }
 
     fn of(&self, grant: ProposalId) -> impl Iterator<Item = &Request> {
@@ -1056,7 +1094,8 @@ fn check_deliverables(
     if !matches!(
         r.status,
         RequestStatus::UnderReview | RequestStatus::Accepted
-    ) {
+    ) || r.milestones_accepted_by.is_some()
+    {
         return Err(wrong_state());
     }
     if !r.milestones().contains(&milestone) {
@@ -1105,7 +1144,34 @@ fn chain_of(request: RequestId, r: &Request) -> Result<PaymentChain<LinesAccepte
     if r.lines.values().any(|l| l.decision.is_none()) {
         return Err(wrong_state());
     }
-    PaymentChain::lines_accepted(request, r.grant, r.acceptors(), r.deliverable_acceptors())
+    PaymentChain::lines_accepted(
+        request,
+        r.grant,
+        r.acceptors(),
+        r.deliverable_acceptors(),
+        r.milestones_accepted_by,
+    )
+}
+
+/// The checked `AcceptMilestones` (R-PR-14, I-99, SoD-20). The actor is
+/// an FSTP coordinator of the grant's programme. The request is ACCEPTED
+/// on a grant still open, its deliverables are accepted (I-98), and its
+/// milestones are not accepted yet. The coordinator decided none of its
+/// lines and accepted none of its deliverables.
+fn check_milestones(state: &State, request: RequestId, ctx: &Ctx) -> Result<Vec<Record>, Refusal> {
+    let r = request_of(state, request)?;
+    let by = holder(state, r.grant, Role::FstpCoordinator, ctx)?;
+    if r.status != RequestStatus::Accepted
+        || r.milestones_accepted_by.is_some()
+        || grant_closed(state, r.grant)?
+    {
+        return Err(wrong_state());
+    }
+    require_accepted_deliverables(state, r)?;
+    if state.payments.decided_by(request, by) {
+        return Err(guard(RuleRef::Sod20));
+    }
+    Ok(vec![Record::MilestonesAccepted { request, by }])
 }
 
 /// I-98: refuses unless the deliverables of every milestone of `r` with a
@@ -1157,12 +1223,17 @@ fn decide_plain(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, 
                 return Err(wrong_state());
             }
             require_accepted_deliverables(state, r)?;
+            // I-99: the coordinator accepted the milestones first.
+            if r.milestones_accepted_by.is_none() {
+                return Err(guard(RuleRef::I99));
+            }
             let approved = chain_of(*request, r)?.approve(by)?;
             Ok(vec![Record::PaymentApproved {
                 request: approved.request(),
                 by: approved.approver(),
             }])
         }
+        Command::AcceptMilestones { request } => check_milestones(state, *request, ctx),
         Command::ReleasePayment {
             request,
             record_file,
@@ -1345,6 +1416,19 @@ pub fn deliverables_ready(state: &State, request: RequestId) -> bool {
         .is_some_and(|r| require_accepted_deliverables(state, r).is_ok())
 }
 
+/// Whether `request` waits for the FSTP coordinator's milestone acceptance
+/// (R-PR-14, I-99): it is ACCEPTED on a grant still open, its deliverables are
+/// accepted (I-98), and no coordinator accepted its milestones yet.
+#[must_use]
+pub fn milestones_waiting(state: &State, request: RequestId) -> bool {
+    state.payments.requests.get(&request).is_some_and(|r| {
+        r.status == RequestStatus::Accepted
+            && r.milestones_accepted_by.is_none()
+            && matches!(grant_closed(state, r.grant), Ok(false))
+            && require_accepted_deliverables(state, r).is_ok()
+    })
+}
+
 /// Whether approval of `request` waits only for committee acceptances
 /// (R-PR-13, I-98): no milestone was rejected, P-80 reads, and a milestone
 /// with a line approved above zero lacks acceptances. A milestone whose
@@ -1524,6 +1608,7 @@ pub(crate) fn apply(
                     approver: None,
                     releaser: None,
                     deliverables: BTreeMap::new(),
+                    milestones_accepted_by: None,
                 },
             );
             Ok(())
@@ -1540,6 +1625,9 @@ pub(crate) fn apply(
             }
             if !r.milestones().contains(milestone) {
                 return Err(FoldError::UnknownEntity);
+            }
+            if r.milestones_accepted_by.is_some() {
+                return Err(FoldError::Inconsistent);
             }
             let d = r.deliverables.entry(*milestone).or_default();
             if d.rejected || d.accepted.contains(by) {
@@ -1606,6 +1694,14 @@ pub(crate) fn apply(
                 | (CheckPhase::Acceptance, S::UnderReview) => r.status = S::ChecksFailed,
                 _ => return Err(FoldError::Inconsistent),
             }
+            Ok(())
+        }
+        Record::MilestonesAccepted { request, by } => {
+            let r = request_mut(state, *request)?;
+            if r.status != S::Accepted || r.milestones_accepted_by.is_some() {
+                return Err(FoldError::Inconsistent);
+            }
+            r.milestones_accepted_by = Some(*by);
             Ok(())
         }
         Record::PaymentApproved { request, by } => {
@@ -1686,6 +1782,7 @@ pub(crate) fn governing_policy(state: &State, cmd: &Command) -> Result<PolicySco
         | Command::WithdrawPaymentRequest { request }
         | Command::RequestPaymentChanges { request, .. }
         | Command::DecideDeliverables { request, .. }
+        | Command::AcceptMilestones { request }
         | Command::ClosePaymentRequest { request, .. } => request_of(state, *request)?.grant,
         _ => return Err(wrong_state()),
     };

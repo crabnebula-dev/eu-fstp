@@ -31,9 +31,10 @@ fn model(backend: Backend) {
     }
 }
 
-/// I-05, SoD-04, SoD-12, R-EX-04, I-98, SoD-19: the releaser is never an
-/// acceptor or the approver, approval follows accepted deliverables, and no
-/// deliverable acceptor approves or releases.
+/// I-05, SoD-04, SoD-12, R-EX-04, I-98, SoD-19, I-99, SoD-20: the releaser
+/// is never an acceptor or the approver, approval follows accepted
+/// deliverables and the coordinator's milestone acceptance, and neither a
+/// deliverable acceptor nor the accepting coordinator approves or releases.
 #[test]
 fn i05_m_pay() {
     model(Backend::Production);

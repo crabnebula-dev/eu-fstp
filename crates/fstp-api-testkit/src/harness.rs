@@ -1183,7 +1183,9 @@ fn request_of(cell: &Cell, w: &Built, session: Option<u128>) -> Result<Request, 
                 let v = match (name, cell.op) {
                     // M5 lane L-API: the approval names the ACCEPTED request,
                     // the release the PAYMENT_APPROVED one.
-                    ("request", "payment.approve") => w.targets.accepted.unwrap_or(1).to_string(),
+                    ("request", "payment.approve" | "payment.accept_milestones") => {
+                        w.targets.accepted.unwrap_or(1).to_string()
+                    }
                     ("request", "payment.release") => w.targets.approved.unwrap_or(1).to_string(),
                     ("binding", "roles.reinstate") => w
                         .targets
@@ -3892,8 +3894,9 @@ fn m5_granted(
 }
 
 /// M5 lane L-API: an IN_EXECUTION world holds three payment requests of
-/// the lead: one under review, one whose line the assigned reviewer
-/// accepted, and one the finance approver approved for payment.
+/// the lead: one under review, one whose line and deliverables the
+/// assigned reviewer accepted and whose milestones the coordinator accepted,
+/// and one the finance approver approved for payment.
 fn m5_executing(
     seed: &mut Seeder,
     x: ProposalId,
@@ -3935,6 +3938,10 @@ fn m5_executing(
                 outcome: fstp_domain::payment::DeliverableOutcome::Accepted,
             },
         )?;
+        // R-PR-14, I-99: the FSTP coordinator accepts the milestones, so
+        // finance may approve. The coordinator neither approves nor
+        // releases (SoD-20).
+        seed.by(COORD, Core::AcceptMilestones { request: r })?;
         if stage == 1 {
             reached.accepted = Some(r.raw());
         } else {
@@ -5251,9 +5258,10 @@ mod m5_api_tests {
         seed.ports.engine.state().core.payments().status(r)
     }
 
-    /// R-PR-01, I-05, I-31, I-33, I-86, M5 exit "a call cycle runs through
-    /// to PAID": a milestone claim of the lead runs through the checks,
-    /// line review by the assigned reviewer, approval, release after the
+    /// R-PR-01, R-PR-14, I-05, I-31, I-33, I-86, I-99, M5 exit "a call cycle
+    /// runs through to PAID": a milestone claim of the lead runs through the
+    /// checks, line review by the assigned reviewer, the coordinator's
+    /// milestone acceptance, approval, release after the
     /// bank hold and the paid confirmation, each through the API. Every
     /// new read is scanned for identity and bank values on the way.
     #[test]
@@ -5347,6 +5355,32 @@ mod m5_api_tests {
         assert!(
             rows.to_compact().contains(r#""status":"accepted""#),
             "R-PR-13: the grantee sees the outcome: {}",
+            rows.to_compact()
+        );
+        // R-PR-14, I-99: then finance waits for the FSTP coordinator, who
+        // has the request in the queue and alone accepts the milestones.
+        let refused = seed
+            .api(FINANCE, POST, &approval, &obj(vec![]))
+            .expect_err("I-99: approval before the milestone acceptance");
+        assert!(refused.contains("I-99"), "{refused}");
+        let q = read(&mut seed, COORD, "/me/payment-queue");
+        assert!(q.to_compact().contains(r#""accept""#), "{}", q.to_compact());
+        let acceptance = format!("/payment-requests/{}/milestone-acceptance", r.raw());
+        for who in [LEAD, FINANCE, REVIEWER] {
+            assert!(
+                seed.api(who, POST, &acceptance, &obj(vec![])).is_err(),
+                "R-PR-14: {who:?} is no coordinator"
+            );
+        }
+        seed.api(COORD, POST, &acceptance, &obj(vec![])).unwrap();
+        let rows = read(
+            &mut seed,
+            LEAD,
+            &format!("/grants/{}/payment-requests", x.raw()),
+        );
+        assert!(
+            rows.to_compact().contains(r#""milestones_accepted":true"#),
+            "R-PR-14: the grantee sees the acceptance: {}",
             rows.to_compact()
         );
         seed.api(

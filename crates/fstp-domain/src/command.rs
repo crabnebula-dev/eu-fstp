@@ -835,6 +835,13 @@ pub enum Command {
         /// Accepted, or changes requested or rejected with a reason.
         outcome: DeliverableOutcome,
     },
+    /// An FSTP coordinator accepts the milestones of a payment request
+    /// against the acceptance criteria of the contract (R-PR-14, I-99,
+    /// `SPEC/02-domain/payment-requests.md` Milestone acceptance).
+    AcceptMilestones {
+        /// The request.
+        request: RequestId,
+    },
 }
 
 /// The fieldless tag of a [`Command`].
@@ -990,11 +997,13 @@ pub enum CommandKind {
     DeclineTeamInvitation,
     /// [`Command::DecideDeliverables`].
     DecideDeliverables,
+    /// [`Command::AcceptMilestones`].
+    AcceptMilestones,
 }
 
 impl CommandKind {
     /// Every kind, in declaration order.
-    pub const ALL: [CommandKind; 75] = [
+    pub const ALL: [CommandKind; 76] = [
         CommandKind::CreateProgramme,
         CommandKind::ActivateProgramme,
         CommandKind::EditPolicy,
@@ -1070,6 +1079,7 @@ impl CommandKind {
         CommandKind::AcceptTeamInvitation,
         CommandKind::DeclineTeamInvitation,
         CommandKind::DecideDeliverables,
+        CommandKind::AcceptMilestones,
     ];
 
     /// Whether the kind is a high-risk action from the list in
@@ -1206,6 +1216,7 @@ impl Command {
             Command::AcceptTeamInvitation { .. } => CommandKind::AcceptTeamInvitation,
             Command::DeclineTeamInvitation { .. } => CommandKind::DeclineTeamInvitation,
             Command::DecideDeliverables { .. } => CommandKind::DecideDeliverables,
+            Command::AcceptMilestones { .. } => CommandKind::AcceptMilestones,
         }
     }
 

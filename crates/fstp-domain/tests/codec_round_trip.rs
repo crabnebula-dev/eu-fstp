@@ -152,6 +152,7 @@ record_round_trip! {
     m10_f079_codec_round_trip_record_team_invited => TeamInvited,
     m10_f079_codec_round_trip_record_team_invitation_closed => TeamInvitationClosed,
     r_pr_13_codec_round_trip_record_deliverables_decided => DeliverablesDecided,
+    r_pr_14_codec_round_trip_record_milestones_accepted => MilestonesAccepted,
 }
 
 witness_round_trip! {
@@ -230,6 +231,7 @@ command_round_trip! {
     m10_f079_codec_round_trip_command_accept_team_invitation => AcceptTeamInvitation,
     m10_f079_codec_round_trip_command_decline_team_invitation => DeclineTeamInvitation,
     r_pr_13_codec_round_trip_command_decide_deliverables => DecideDeliverables,
+    r_pr_14_codec_round_trip_command_accept_milestones => AcceptMilestones,
 }
 
 /// I-23, I-12, ADR-007: a generated policy version survives encode,

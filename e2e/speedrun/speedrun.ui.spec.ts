@@ -159,6 +159,14 @@ test.describe('payment path by clicking', () => {
     await expect(r1.page.locator('#pay-review-complete')).toBeVisible();
     await r1.close();
 
+    // R-PR-14, I-99: C1, the FSTP coordinator, reaches the request from the Home card and
+    // accepts its milestones in the Operations queue. Finance approves after that.
+    const c1 = await Seat.signIn(browser, cell, WHO.coordinator);
+    await click(c1.page, '#home-milestone-accept a[data-work="operations"]', /\/app\/operations$/);
+    await press(c1.page, 'ul[data-task="accept"] li button', '#page-status:not(:empty)');
+    await expect(c1.page.locator('ul[data-task="accept"] li button')).toHaveCount(0);
+    await c1.close();
+
     // F1: Home, Operations, the approval queue, approve.
     const f1 = await Seat.signIn(browser, cell, WHO.finance);
     await click(f1.page, '#home-work a[data-work="operations"]', /\/app\/operations$/);

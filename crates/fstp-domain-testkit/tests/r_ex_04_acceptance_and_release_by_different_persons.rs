@@ -17,10 +17,10 @@
 use fstp_domain::id::{LineId, RequestId};
 use fstp_domain_testkit::r#gen::money::MoneyStory;
 use fstp_domain_testkit::r#gen::money::{
-    FINREL, LC, PC, REL, Verdict, accept_line, approve_payment, confirm_paid, decide_deliverables,
-    milestone_n, release_payment, request_payment,
+    FINREL, LC, PC, REL, Verdict, accept_line, accept_milestones, approve_payment, confirm_paid,
+    decide_deliverables, milestone_n, release_payment, request_payment,
 };
-use fstp_domain_testkit::r#gen::review::{R1, R2, R3};
+use fstp_domain_testkit::r#gen::review::{COORDINATOR, R1, R2, R3};
 use fstp_domain_testkit::r#gen::roster::Backend;
 use fstp_domain_testkit::mc::pay_model::pay_setup;
 use fstp_domain_testkit::reference::payment::RequestState;
@@ -46,6 +46,8 @@ fn story(b: Backend) {
         Verdict::Accept,
     ))
     .unwrap_or_else(|e| panic!("R-PR-13, I-98: R1 accepts the deliverables: {e}"));
+    s.run(&accept_milestones(COORDINATOR, r1))
+        .unwrap_or_else(|e| panic!("R-PR-14, I-99: the coordinator accepts the milestones: {e}"));
     s.run(&approve_payment(R2, r1))
         .unwrap_or_else(|e| panic!("R2 approves as finance approver: {e}"));
     s.refused(&release_payment(R1, r1))
@@ -68,6 +70,8 @@ fn story(b: Backend) {
         Verdict::Accept,
     ))
     .unwrap_or_else(|e| panic!("R-PR-13, I-98: R2 accepts the deliverables: {e}"));
+    s.run(&accept_milestones(COORDINATOR, r2))
+        .unwrap_or_else(|e| panic!("R-PR-14, I-99: the coordinator accepts the milestones: {e}"));
     s.run(&approve_payment(FINREL, r2))
         .unwrap_or_else(|e| panic!("FINREL approves: {e}"));
     s.refused(&release_payment(FINREL, r2))
@@ -109,6 +113,8 @@ fn rejecter_releases(b: Backend) {
         Verdict::Accept,
     ))
     .unwrap_or_else(|e| panic!("R-PR-13, I-98: R2 accepts the deliverables: {e}"));
+    s.run(&accept_milestones(COORDINATOR, r))
+        .unwrap_or_else(|e| panic!("R-PR-14, I-99: the coordinator accepts the milestones: {e}"));
     s.run(&approve_payment(FINREL, r))
         .unwrap_or_else(|e| panic!("FINREL approves: {e}"));
     s.run(&release_payment(R1, r)).unwrap_or_else(|e| {

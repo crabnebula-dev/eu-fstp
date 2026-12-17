@@ -46,11 +46,12 @@ pub enum SummaryKey {
     DeliverablesAccepted,
     DeliverablesChangesRequested,
     DeliverablesRejected,
+    MilestonesAccepted,
 }
 
 impl SummaryKey {
     /// Every key, in code order.
-    pub const ALL: [SummaryKey; 35] = [
+    pub const ALL: [SummaryKey; 36] = [
         SummaryKey::StateTransitioned,
         SummaryKey::DeadlineSet,
         SummaryKey::DeadlineMoved,
@@ -86,6 +87,7 @@ impl SummaryKey {
         SummaryKey::DeliverablesAccepted,
         SummaryKey::DeliverablesChangesRequested,
         SummaryKey::DeliverablesRejected,
+        SummaryKey::MilestonesAccepted,
     ];
 
     /// The stored code, from 1.
@@ -126,6 +128,7 @@ impl SummaryKey {
             SummaryKey::DeliverablesAccepted => 33,
             SummaryKey::DeliverablesChangesRequested => 34,
             SummaryKey::DeliverablesRejected => 35,
+            SummaryKey::MilestonesAccepted => 36,
         }
     }
 
@@ -169,6 +172,7 @@ impl SummaryKey {
                 "journey.payment.deliverables_changes_requested"
             }
             SummaryKey::DeliverablesRejected => "journey.payment.deliverables_rejected",
+            SummaryKey::MilestonesAccepted => "journey.payment.milestones_accepted",
         }
     }
 
@@ -193,7 +197,7 @@ mod tests {
             assert!(names.insert(k.name()), "{k:?}");
             assert_eq!(SummaryKey::from_code(k.code()), Some(k));
         }
-        let want: std::collections::BTreeSet<u16> = (1..=35).collect();
+        let want: std::collections::BTreeSet<u16> = (1..=36).collect();
         assert_eq!(codes, want);
         assert_eq!(SummaryKey::from_code(0), None);
     }

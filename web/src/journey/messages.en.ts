@@ -252,6 +252,7 @@ export const JOURNEY_LABELS: Readonly<Record<string, string>> = Object.freeze({
   "journey.diary.sentence.payment_deliverables_accepted": "The deliverables of a milestone were accepted.",
   "journey.diary.sentence.payment_deliverables_changes_requested": "Changes to the deliverables of a milestone were asked for.",
   "journey.diary.sentence.payment_deliverables_rejected": "The deliverables of a milestone were rejected.",
+  "journey.diary.sentence.payment_milestones_accepted": "The milestones of a payment request were accepted.",
   "journey.diary.sentence.milestone_closed": "A milestone was accepted.",
   "journey.diary.sentence.milestone_deliverable": "A deliverable was recorded.",
   "journey.diary.sentence.other": "A step was recorded.",

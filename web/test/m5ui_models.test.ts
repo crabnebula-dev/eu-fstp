@@ -183,6 +183,16 @@ test("r_pr_13_deliverable_rows_decode", () => {
   eq(decodePayments([{ ...REQUEST, deliverables: "all" }]), null, "not a list");
 });
 
+/** R-PR-14: the coordinator's milestone acceptance decodes, absent means not yet, and the queue carries the accept task. */
+test("r_pr_14_milestone_acceptance_decodes", () => {
+  eq(decodePayments([REQUEST])?.[0]?.milestones_accepted, false, "absent means not yet");
+  eq(decodePayments([{ ...REQUEST, milestones_accepted: true }])?.[0]?.milestones_accepted, true, "accepted");
+  eq(decodePayments([{ ...REQUEST, milestones_accepted: "yes" }]), null, "not a boolean");
+  const q = decodeQueue([{ task: "accept", request: REQUEST }]);
+  assert(q !== null, "queue");
+  eq(q[0]?.task, "accept", "task");
+});
+
 /** R-PR-13: an acceptance needs no reason; a return or a rejection needs one. */
 test("r_pr_13_deliverables_body", () => {
   eq(JSON.stringify(deliverablesBody("accept", "")), '{"outcome":{"type":"Accepted"}}', "accept");

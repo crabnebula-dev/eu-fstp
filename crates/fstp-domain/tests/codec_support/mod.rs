@@ -760,13 +760,15 @@ pub(crate) enum RecordTag {
     GuidePublished,
     // R-PR-13, I-98.
     DeliverablesDecided,
+    // R-PR-14, I-99.
+    MilestonesAccepted,
 }
 
 impl RecordTag {
     /// Every tag: the M2 tags in declaration order of [`Record`], then the
     /// tags of M4 changes D2 and D5, then the Guide record of R-GA-01, then
     /// the deliverable outcome of R-PR-13.
-    pub(crate) const ALL: [RecordTag; 76] = [
+    pub(crate) const ALL: [RecordTag; 77] = [
         RecordTag::ProgrammeCreated,
         RecordTag::PolicyVersionRecorded,
         RecordTag::CallDrafted,
@@ -843,6 +845,7 @@ impl RecordTag {
         RecordTag::TermsAccepted,
         RecordTag::GuidePublished,
         RecordTag::DeliverablesDecided,
+        RecordTag::MilestonesAccepted,
     ];
 
     /// The payloads that only a witness or a core guard builds: the four of
@@ -959,6 +962,7 @@ impl RecordTag {
             Record::TermsAccepted { .. } => RecordTag::TermsAccepted,
             Record::GuidePublished { .. } => RecordTag::GuidePublished,
             Record::DeliverablesDecided { .. } => RecordTag::DeliverablesDecided,
+            Record::MilestonesAccepted { .. } => RecordTag::MilestonesAccepted,
         }
     }
 
@@ -2069,6 +2073,9 @@ pub(crate) fn command(g: &mut Gen, d: &mut Draw, k: CommandKind) -> G<Command> {
             milestone: id(g, d, MilestoneId::from_raw),
             outcome: deliverable_outcome(g, d),
         },
+        CommandKind::AcceptMilestones => Command::AcceptMilestones {
+            request: id(g, d, RequestId::from_raw),
+        },
     })
 }
 
@@ -2511,6 +2518,10 @@ pub(crate) fn record(g: &mut Gen, d: &mut Draw, t: RecordTag) -> G<Record> {
             milestone: id(g, d, MilestoneId::from_raw),
             by: id(g, d, AccountId::from_raw),
             outcome: deliverable_outcome(g, d),
+        },
+        RecordTag::MilestonesAccepted => Record::MilestonesAccepted {
+            request: id(g, d, RequestId::from_raw),
+            by: id(g, d, AccountId::from_raw),
         },
         RecordTag::CutOffRoundOpened => Record::CutOffRoundOpened {
             round: id(g, d, DecisionId::from_raw),
