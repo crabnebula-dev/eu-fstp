@@ -88,6 +88,8 @@ LLM findings may compare deliverables with the promised scope. They are advisory
 
 NOTE: For I-05, the payment releaser is a different person from every assigned reviewer who approved a line of the request, and from the finance approver (SoD-04). This satisfies R-EX-04, SoD-04 and the roles table at once (decided 2026-10-25).
 
+NOTE: Milestone acceptance is the finance approver's approval, made for the coordinating organisation against the acceptance criteria of the grant's contract. The assigned reviewer's line decisions are the technical check before it. No separate committee approval of deliverables is added, in line with the SuperSAFE process annex (decided 2026-12-17, issue #89).
+
 ## Milestone closure
 
 COMPLETED needs every milestone closed and every payment request in a terminal state (`02-domain/state-machine.md` NOTE 12). These rules were decided on 2026-10-25 (O-51).
