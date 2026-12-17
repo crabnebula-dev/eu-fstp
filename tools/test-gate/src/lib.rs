@@ -44,6 +44,9 @@ pub struct Run {
     pub binaries: BTreeSet<String>,
     /// Binaries that started and printed no `test result:` line.
     pub unfinished: BTreeSet<String>,
+    /// Whether the `cargo test` invocation exited with a failure. The log
+    /// does not say it: the caller sets it.
+    pub cargo_failed: bool,
     /// Whether the output holds a compile error.
     pub compile_error: bool,
 }
@@ -243,6 +246,8 @@ pub enum Problem {
     CompileError,
     /// No test binary ran.
     NothingRan,
+    /// `cargo test` failed, and no failed test explains it.
+    UnexplainedExit,
     /// A binary started and printed no result.
     Unfinished(String),
     /// A test failed that the list does not name.
@@ -260,6 +265,9 @@ impl fmt::Display for Problem {
         match self {
             Problem::CompileError => write!(f, "the output holds a compile error"),
             Problem::NothingRan => write!(f, "no test binary ran"),
+            Problem::UnexplainedExit => {
+                write!(f, "cargo test failed and no failed test explains it")
+            }
             Problem::Unfinished(b) => {
                 write!(f, "{b}: started and printed no result (crash or abort)")
             }
@@ -325,6 +333,10 @@ fn judge(run: &Run, list: &[Entry], judged_stale: impl Fn(&Entry) -> bool) -> Ve
     }
     if run.binaries.is_empty() {
         problems.insert(Problem::NothingRan);
+    }
+    let any_failed = run.tests.values().any(|o| o.contains(&Outcome::Failed));
+    if run.cargo_failed && !any_failed {
+        problems.insert(Problem::UnexplainedExit);
     }
     for b in &run.unfinished {
         problems.insert(Problem::Unfinished(b.clone()));

@@ -380,14 +380,22 @@ jobs:
           # cargo cannot mix --doc with other targets, so a part may hold
           # several selections, separated by ";". read keeps each * as
           # it is, and cargo matches it against the target names.
+          # cargo may refuse one selection before any test starts. So
+          # test-gate judges each invocation by its own output and exit
+          # status. cargo-test.log keeps them all for the steps below.
           : > "$RUNNER_TEMP/cargo-test.log"
+          one="$RUNNER_TEMP/cargo-test-one.log"
+          verdict=0
           IFS=';' read -ra selections <<< "$TEST_PACKAGES"
           for selection in "${selections[@]}"; do
             read -ra packages <<< "$selection"
+            status=0
             echo "cargo test ${profile[*]} ${packages[*]} -- ${libtest[*]} (shard ${TEST_SHARD:-none})"
-            cargo test "${profile[@]}" "${packages[@]}" --locked --no-fail-fast -- "${libtest[@]}" 2>&1 | tee -a "$RUNNER_TEMP/cargo-test.log" || true
+            cargo test "${profile[@]}" "${packages[@]}" --locked --no-fail-fast -- "${libtest[@]}" 2>&1 | tee "$one" || status=$?
+            cat "$one" >> "$RUNNER_TEMP/cargo-test.log"
+            cargo run -q --locked -p test-gate -- --known-red ci/known-red.txt --cargo-exit "$status" "${gate[@]}" "$one" || verdict=1
           done
-          cargo run -q --locked -p test-gate -- --known-red ci/known-red.txt "${gate[@]}" "$RUNNER_TEMP/cargo-test.log"
+          exit "$verdict"
       # The background removal of "Free disk space" must have finished and
       # succeeded. It waits on the removal's own PID for at most 300 s. The
       # disk use after the tests is the data for any later change here.

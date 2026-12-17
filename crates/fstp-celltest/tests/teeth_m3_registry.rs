@@ -1869,6 +1869,76 @@ fn ci_full_tier_adds_no_skip_and_no_case_cap() {
     }
 }
 
+/// Runs the script of the test step for two cargo selections, with a
+/// `cargo` that answers `cargo test` from `logs` and records each call of
+/// test-gate. Returns whether the step passed, and for each gate call its
+/// `--cargo-exit` and the log it judged.
+fn run_test_step(name: &str, logs: [(&str, i32); 2], gate_exit: [i32; 2]) -> (bool, Vec<String>) {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("bin")).unwrap();
+    for (i, (log, exit)) in logs.iter().enumerate() {
+        fs::write(dir.join(format!("test{i}")), log).unwrap();
+        fs::write(dir.join(format!("test{i}.rc")), exit.to_string()).unwrap();
+        fs::write(dir.join(format!("gate{i}.rc")), gate_exit[i].to_string()).unwrap();
+    }
+    let cargo = r#"#!/usr/bin/env bash
+d="$FAKE"; kind=gate; [[ "$1" == test ]] && kind=test
+n=$(cat "$d/$kind.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$d/$kind.n"
+if [[ $kind == test ]]; then cat "$d/test$n"; exit "$(cat "$d/test$n.rc")"; fi
+code=none; while [[ $# -gt 1 ]]; do [[ "$1" == --cargo-exit ]] && code="$2"; shift; done
+{ echo "exit $code"; cat "$1"; } > "$d/judged$n"
+exit "$(cat "$d/gate$n.rc")"
+"#;
+    let tool = dir.join("bin/cargo");
+    fs::write(&tool, cargo).unwrap();
+    let mut mode = fs::metadata(&tool).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
+    fs::set_permissions(&tool, mode).unwrap();
+    let (_, script) = ci_step(TEST_STEP);
+    let path = format!(
+        "{}:{}",
+        dir.join("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+    // GitHub runs a step as `bash -e`.
+    let out = std::process::Command::new("bash")
+        .args(["-e", "-c", &script.join("\n")])
+        .env("PATH", path)
+        .env("FAKE", &dir)
+        .env("RUNNER_TEMP", &dir)
+        .env("PART", "celltest")
+        .env("TIER", "full")
+        .env("TEST_PACKAGES", "-p x --test a_* ; -p x --doc")
+        .output()
+        .unwrap();
+    let judged = (0..2)
+        .filter_map(|i| fs::read_to_string(dir.join(format!("judged{i}"))).ok())
+        .collect();
+    (out.status.success(), judged)
+}
+
+/// A part runs one `cargo test` per selection, and cargo may refuse one
+/// before any test starts. So the step judges each invocation by its own
+/// log and exit status, and one failed verdict fails the step. What the
+/// verdict is, the tests of test-gate check.
+#[test]
+fn ci_test_step_judges_each_cargo_invocation_on_its_own() {
+    let refused = ("error: no test target matches pattern\n", 101);
+    let passed = ("test result: ok. 0 passed\n", 0);
+    let (ok, judged) = run_test_step("step-refused", [refused, passed], [1, 0]);
+    assert_eq!(
+        judged,
+        [
+            "exit 101\nerror: no test target matches pattern\n",
+            "exit 0\ntest result: ok. 0 passed\n"
+        ]
+    );
+    assert!(!ok, "the step passes although a verdict failed");
+    assert!(!run_test_step("step-second", [passed, refused], [0, 1]).0);
+    assert!(run_test_step("step-passed", [passed, passed], [0, 0]).0);
+}
+
 /// TH-26, CI tiers (Daniel, 2026-11-16): the fuzz smoke runs every fuzz
 /// target on both tiers, and the tiers differ only in the time per
 /// target. The full tier keeps 60 s, and the light tier can only shorten
