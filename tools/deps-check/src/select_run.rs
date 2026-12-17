@@ -208,11 +208,14 @@ pub(crate) fn read_repo(root: &Path, offline: bool) -> Result<Repo, String> {
             }
         }
     }
-    for path in paths(&git(root, &["ls-files", "-z", "--", "*.rs"])?) {
-        // Deleted in the working tree, not yet in the index.
-        if root.join(&path).exists() {
-            let text = read(&path)?;
-            out.sources.insert(path, text);
+    out.tracked = paths(&git(root, &["ls-files", "-z"])?);
+    // A file may be gone from the working tree and not yet from the index.
+    out.tracked.retain(|p| root.join(p).exists());
+    for path in &out.tracked {
+        if path.ends_with(".rs") {
+            out.sources.insert(path.clone(), read(path)?);
+        } else if path.starts_with("e2e/") && path.ends_with(".ts") {
+            out.specs.insert(path.clone(), read(path)?);
         }
     }
     check(&out)?;
@@ -356,6 +359,18 @@ mod tests {
         assert_eq!(parts("crates/fstp-domain/src/lib.rs"), all);
         assert_eq!(parts(WORKFLOW), all);
         assert_eq!(parts("SPEC/10-open-questions.md"), ["workspace"]);
+        let select_one = |changed: &str| select(&repo, &BTreeSet::from([changed.to_owned()]));
+        assert!(
+            select_one("SPEC/10-open-questions.md")
+                .fuzz_projects()
+                .is_empty()
+        );
+        // e2e/site/screens.spec.ts compares the pages with the prototypes.
+        assert!(
+            select_one("design/prototypes/seal-ceremony.html")
+                .e2e
+                .is_some()
+        );
         // The reference model parses the parameter table, which its tests
         // build.
         assert!(parts("SPEC/02-domain/policy-parameters.md").contains(&"domain-money".to_owned()));

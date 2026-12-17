@@ -459,7 +459,7 @@ pub fn sbom_integrity(data: &[u8]) -> Result<(), String> {
 /// own. Each path is inside the repository, and a path that a closed source
 /// is made to name is found.
 pub fn ci_selection(data: &[u8]) -> Result<(), String> {
-    use crate::select::{Code, parse_parts, reads};
+    use crate::select::{Code, parse_parts, reads, spec_reads};
 
     let text = String::from_utf8_lossy(data);
     if let Ok(parts) = parse_parts(&text) {
@@ -479,9 +479,18 @@ pub fn ci_selection(data: &[u8]) -> Result<(), String> {
             }
         }
     }
+    let tracked = std::collections::BTreeSet::from(["probe-dir/a/b.md".to_owned()]);
+    for path in spec_reads(&text, "e2e/a/b.ts", &tracked) {
+        if !matches!(
+            path.as_str(),
+            "probe-dir" | "probe-dir/a" | "probe-dir/a/b.md"
+        ) {
+            return Err(format!("{path:?} is no tracked path"));
+        }
+    }
     if crate::layering_m3::lex(&text).closed {
-        let probe = format!("{text}\nf(\"SPEC/probe.md\")");
-        if !reads(&probe, source, dir, Code::All).contains("SPEC/probe.md") {
+        let probe = format!("{text}\nf(\"probe-dir/probe.md\")");
+        if !reads(&probe, source, dir, Code::All).contains("probe-dir/probe.md") {
             return Err(format!("the path appended to {text:?} is not found"));
         }
     }
@@ -503,6 +512,7 @@ mod ci_selection_tests {
             b"\"a\").join(",
             b"env!(\"CARGO_MANIFEST_DIR\") \"..\" \"{x}/../{\" \"/*/\" \"\xff/..//.\"",
             b"r#\"a/b\"# \"unclosed/x",
+            b"join(R, '..', 'probe-dir', 'a', 'b.md', `/probe-dir/${x}`)",
         ] {
             assert_eq!(
                 ci_selection(data),

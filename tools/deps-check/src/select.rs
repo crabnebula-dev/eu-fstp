@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use crate::layering_m3::{LexKind, Lexeme, lex};
+use crate::web_scan::{TsKind, lex_ts};
 
 /// The directories that cargo never builds from. A change there reaches a
 /// Rust test only through a source that names it.
@@ -39,6 +40,9 @@ const READ_AREAS: [&str; 11] = [
 /// The packages that decide or judge every part, so a change to one
 /// selects everything: this tool and the gate over the test output.
 const JUDGES: [&str; 2] = ["deps-check", "test-gate"];
+
+/// The browser tests.
+const SPECS: &str = "e2e";
 
 /// The compiled pages. A test that reads them depends on their sources.
 const BUILT_PAGES: &str = "web/dist";
@@ -309,6 +313,10 @@ pub(crate) struct Repo {
     pub(crate) fuzz: BTreeMap<String, Unit>,
     /// Every tracked `.rs` file, with its text.
     pub(crate) sources: BTreeMap<String, String>,
+    /// Every tracked TypeScript file of the browser tests, with its text.
+    pub(crate) specs: BTreeMap<String, String>,
+    /// Every tracked path.
+    pub(crate) tracked: BTreeSet<String>,
     /// The test parts of the workflow.
     pub(crate) parts: Vec<Part>,
     /// The packages of the demo cell, which the browser tests run against.
@@ -559,8 +567,17 @@ pub(crate) fn select(repo: &Repo, changed: &BTreeSet<String>) -> Selection {
         .collect();
     let e2e = changed
         .iter()
-        .find(|c| within(c, "web") || within(c, "e2e"))
+        .find(|c| within(c, PAGES) || within(c, SPECS))
         .map(|c| format!("`{c}` changed"))
+        .or_else(|| {
+            repo.specs.iter().find_map(|(spec, text)| {
+                let reads = spec_reads(text, spec, &repo.tracked);
+                let c = changed
+                    .iter()
+                    .find(|c| reads.iter().any(|r| within(c, r)))?;
+                Some(format!("`{spec}` reads `{c}`"))
+            })
+        })
         // The cell runs as a binary, so the tests of its packages do not
         // count.
         .or_else(|| {
@@ -671,12 +688,15 @@ pub(crate) enum Code {
 /// same file. A bare `..` is also what a traversal check looks for, and it
 /// counts only where the file takes its own package directory. A word
 /// without a `/` counts in the tests of a package, and in shipped code only
-/// where the file handles paths or files.
+/// where the file handles paths or files. Elsewhere it declares a name and
+/// reads nothing.
 pub(crate) fn reads(text: &str, source: &str, dir: &str, code: Code) -> BTreeSet<String> {
     let parent = |p: &str| p.rsplit_once('/').map_or("", |(d, _)| d).to_owned();
     let bases = [parent(source), dir.to_owned(), parent(dir), String::new()];
     let lexemes = lex(text).lexemes;
-    let own_dir = lexemes.iter().any(|l| l.s.contains("CARGO_MANIFEST_DIR"));
+    let own_dir = lexemes
+        .windows(3)
+        .any(|w| matches!(w, [a, b, c] if (a.s == "!" || a.s.starts_with("var")) && b.s == "(" && c.s == "CARGO_MANIFEST_DIR"));
     let files = own_dir
         || code != Code::Shipped
         || lexemes
@@ -767,6 +787,57 @@ fn test_modules(lexemes: &[Lexeme<'_>]) -> Vec<Range<usize>> {
         out.push(start..end);
     }
     out
+}
+
+/// Every tracked path that a string literal of the TypeScript file `source`
+/// names. `join(ROOT, 'a', 'b', name)` names `a/b`: literals next to each
+/// other are joined for as long as the path exists. A literal counts from
+/// the directory of its file, from `e2e/` and from the repository root.
+pub(crate) fn spec_reads(text: &str, source: &str, tracked: &BTreeSet<String>) -> BTreeSet<String> {
+    let parent = source.rsplit_once('/').map_or("", |(d, _)| d);
+    let known = |word: &str| -> Option<String> {
+        [parent, SPECS, ""].iter().find_map(|base| {
+            let path = resolve(base, word).filter(|p| !p.is_empty())?;
+            exists(tracked, &path).then_some(path)
+        })
+    };
+    let toks = lex_ts(text).toks;
+    let mut out = BTreeSet::new();
+    let mut i = 0usize;
+    while let Some(t) = toks.get(i) {
+        i = i.saturating_add(1);
+        if t.kind != TsKind::Str {
+            continue;
+        }
+        // Each word of a text, such as one chunk of a template.
+        out.extend(path_words(t.s).filter_map(|(w, _)| known(w)));
+        let mut path = t.s.to_owned();
+        while let Some([comma, next]) = toks.get(i..i.saturating_add(2))
+            && comma.s == ","
+            && next.kind == TsKind::Str
+            && let Some(longer) = known(&format!("{path}/{}", next.s))
+        {
+            // The longer path replaces its own directory.
+            if let Some(shorter) = known(&path) {
+                out.remove(&shorter);
+            }
+            out.insert(longer);
+            path = format!("{path}/{}", next.s);
+            i = i.saturating_add(2);
+        }
+    }
+    out.retain(|p| !p.split('/').all(|s| s == SPECS));
+    out
+}
+
+/// Whether `path` is a tracked file or a directory that holds one.
+fn exists(tracked: &BTreeSet<String>, path: &str) -> bool {
+    let below = format!("{path}/");
+    tracked.contains(path)
+        || tracked
+            .range(below.clone()..)
+            .next()
+            .is_some_and(|p| p.starts_with(&below))
 }
 
 /// The words of a string literal that may be paths. A literal that is one
@@ -881,6 +952,7 @@ jobs:
                 .collect(),
             parts: parse_parts(WORKFLOW).unwrap(),
             demo: set(&["app"]),
+            ..Repo::default()
         }
     }
 
@@ -1075,6 +1147,41 @@ jobs:
             runs(&repo(&[target]), &["corpus/v1/x.json"]),
             ["rest", "fuzz:lone"]
         );
+    }
+
+    /// The browser specs read files that cargo knows nothing about.
+    #[test]
+    fn a_file_that_a_browser_spec_reads_selects_the_browser_tests() {
+        let mut r = repo(&[]);
+        r.specs.insert(
+            "e2e/site/screens.spec.ts".to_owned(),
+            "// see docs/a.md\nread(join(REPO, 'design', 'prototypes', `${name}.html`));\n\
+             read(join(WEB, '..', '..', 'crates', 'lone', 'src', 'lib.rs'));"
+                .to_owned(),
+        );
+        r.tracked = set(&[
+            "design/prototypes/a.html",
+            "design/tokens.css",
+            "crates/lone/src/lib.rs",
+            "crates/lone/src/b.rs",
+        ]);
+        assert_eq!(runs(&r, &["design/prototypes/a.html"]), ["e2e"]);
+        assert!(runs(&r, &["design/tokens.css"]).is_empty());
+        assert!(
+            runs(&r, &["docs/a.md"]).is_empty(),
+            "a comment reads nothing"
+        );
+        assert!(runs(&r, &["crates/lone/src/lib.rs"]).contains(&"e2e".to_owned()));
+        assert!(!runs(&r, &["crates/lone/src/b.rs"]).contains(&"e2e".to_owned()));
+    }
+
+    /// A list of directory names reads nothing by itself.
+    #[test]
+    fn a_directory_declaration_is_no_read() {
+        let list = r#"const A: [&str; 2] = ["SPEC", "docs"]; s.contains("CARGO_MANIFEST_DIR")"#;
+        assert!(read_in(list, Code::Shipped).is_empty());
+        let read = r#"const A: [&str; 3] = [env!("CARGO_MANIFEST_DIR"), "../..", "SPEC"];"#;
+        assert!(read_in(read, Code::Shipped).contains(&"SPEC".to_owned()));
     }
 
     #[test]
