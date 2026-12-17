@@ -20,7 +20,7 @@ use std::num::{NonZeroU8, NonZeroU16};
 use fstp_domain::id::{ContentDigest, TextId, TextRef};
 use fstp_domain::policy::{EffectiveScoreRule, McpBindingActions, ReadAccess, ReviewerAnonymity};
 use fstp_domain::roles::CoolingOff;
-use fstp_domain::time::Days;
+use fstp_domain::time::{Days, Months};
 use fstp_json::typed::{expect_object, reject_unknown};
 use fstp_json::{FromJson, FromJsonError, FromJsonErrorKind, Number, Object, Value};
 use fstp_money::{
@@ -243,6 +243,25 @@ impl Codec for Days {
     }
     fn placeholder(_: Currency) -> Option<Days> {
         Some(Days::new(0))
+    }
+}
+
+impl Codec for Months {
+    /// `{"months": n}`, calendar months (P-81).
+    fn decode(v: &Value, _: Currency) -> Result<Months, FromJsonError> {
+        let o = object(v, &["months"])?;
+        match o.get("months") {
+            Some(n) => integer::<u8>(n)
+                .map(Months::new)
+                .map_err(|e| e.at_field("months")),
+            None => Err(FromJsonError::new(FromJsonErrorKind::MissingField).at_field("months")),
+        }
+    }
+    fn encode(&self) -> Value {
+        obj(vec![("months", Value::Number(Number::from(self.get())))])
+    }
+    fn placeholder(_: Currency) -> Option<Months> {
+        Some(Months::new(0))
     }
 }
 

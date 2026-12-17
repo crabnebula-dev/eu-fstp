@@ -88,3 +88,122 @@ impl ZoneName {
         &self.0
     }
 }
+
+/// A whole number of calendar months.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Months(u8);
+
+impl Months {
+    /// `n` months.
+    pub const fn new(n: u8) -> Months {
+        Months(n)
+    }
+
+    /// The number of months.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+/// The days in month `m` of year `y`, or `None` for a month outside 1 to 12.
+fn days_in_month(y: i64, m: i64) -> Option<i64> {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => Some(31),
+        4 | 6 | 9 | 11 => Some(30),
+        2 if crate::retention::leap(y) => Some(29),
+        2 => Some(28),
+        _ => None,
+    }
+}
+
+/// `t` plus `months` calendar months in UTC, at the same time of day. A
+/// day the target month lacks, such as 31 April, moves to the first day
+/// of the month after, as [`crate::retention::add_years`] moves 29
+/// February. `None` outside the supported range of years 0 to 9999.
+///
+/// P-81 measures the minimum open period with it.
+/// TODO(legal): confirm that the source rule counts calendar months this
+/// way, including the move of a missing day to the next month.
+pub fn add_months(t: Timestamp, months: Months) -> Option<Timestamp> {
+    let days = t.micros().div_euclid(MICROS_PER_DAY);
+    let time = t.micros().rem_euclid(MICROS_PER_DAY);
+    let (y, m, d) = crate::retention::civil_from_days(days)?;
+    // Months since year 0, so the year and month follow from one division.
+    let index = y
+        .checked_mul(12)?
+        .checked_add(m.checked_sub(1)?)?
+        .checked_add(i64::from(months.get()))?;
+    let (y2, m2) = (index.div_euclid(12), index.rem_euclid(12).checked_add(1)?);
+    let (y2, m2, d2) = if d > days_in_month(y2, m2)? {
+        if m2 == 12 {
+            (y2.checked_add(1)?, 1, 1)
+        } else {
+            (y2, m2.checked_add(1)?, 1)
+        }
+    } else {
+        (y2, m2, d)
+    };
+    let days2 = crate::retention::days_from_civil(y2, m2, d2)?;
+    days2
+        .checked_mul(MICROS_PER_DAY)?
+        .checked_add(time)
+        .map(Timestamp::from_micros)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The instant of `y-m-d` at `micros` after midnight UTC.
+    fn at(y: i64, m: i64, d: i64, micros: i64) -> Timestamp {
+        let days = crate::retention::days_from_civil(y, m, d).unwrap_or(i64::MIN);
+        Timestamp::from_micros(days.saturating_mul(MICROS_PER_DAY).saturating_add(micros))
+    }
+
+    #[test]
+    fn p81_add_months_keeps_the_day_and_time() {
+        assert_eq!(
+            add_months(at(2026, 3, 15, 7), Months::new(2)),
+            Some(at(2026, 5, 15, 7))
+        );
+        assert_eq!(
+            add_months(at(2026, 11, 30, 0), Months::new(2)),
+            Some(at(2027, 1, 30, 0))
+        );
+    }
+
+    #[test]
+    fn p81_add_months_zero_is_the_same_instant() {
+        let t = at(2026, 12, 31, 5);
+        assert_eq!(add_months(t, Months::new(0)), Some(t));
+    }
+
+    #[test]
+    fn p81_add_months_moves_a_missing_day_to_the_next_month() {
+        assert_eq!(
+            add_months(at(2026, 12, 31, 1), Months::new(2)),
+            Some(at(2027, 3, 1, 1))
+        );
+        assert_eq!(
+            add_months(at(2027, 12, 31, 0), Months::new(2)),
+            Some(at(2028, 3, 1, 0))
+        );
+        assert_eq!(
+            add_months(at(2027, 12, 29, 0), Months::new(2)),
+            Some(at(2028, 2, 29, 0))
+        );
+        assert_eq!(
+            add_months(at(2026, 10, 31, 0), Months::new(1)),
+            Some(at(2026, 12, 1, 0))
+        );
+    }
+
+    #[test]
+    fn p81_add_months_refuses_out_of_range() {
+        assert_eq!(add_months(at(9999, 12, 1, 0), Months::new(1)), None);
+        assert_eq!(
+            add_months(Timestamp::from_micros(i64::MAX), Months::new(1)),
+            None
+        );
+    }
+}

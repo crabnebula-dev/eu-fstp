@@ -2193,6 +2193,12 @@ fn policy_fields(p: &Policy) -> Value {
         field("evaluation.p28_rubric_bands", Value::Bool(p.p28_on)),
         field("evaluation.p75_agent_content_reads", Value::Bool(p.p75_on)),
         field("evaluation.p77_mcp_binding_actions", s(p77)),
+        // The world's call is open for three days, so its programme sets no
+        // minimum open period.
+        field(
+            "evaluation.p81_min_open_period",
+            obj(vec![("months", int(0))]),
+        ),
     ]))
 }
 

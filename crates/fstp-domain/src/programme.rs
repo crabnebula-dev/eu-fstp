@@ -24,6 +24,10 @@
 //!   sequence number of the programme and pins the LLM configuration. Its
 //!   model must equal the frozen P-21 primary (R-LA-05, P-21 NOTE 10). The
 //!   call budget is fixed from then on and is display-only (Q14 A).
+//! - `PublishCall` is refused under P-81 when the call would stay open
+//!   for less than P-81 calendar months, from the later of publication
+//!   and `opens` to `deadline` (issue #102). P-81 is live and opaque, so
+//!   stored policy versions without it stay readable and set no minimum.
 //! - Each published call keeps an effective-limits record of P-05 and
 //!   P-13: the publication snapshot plus one numbered tightening per later
 //!   policy edit that lowers the effective P-05 or adds an effective P-13
@@ -50,13 +54,14 @@ use crate::id::{
 };
 use crate::oracle::{Answers, Query};
 use crate::policy::{
-    ExclusionClasses, FrozenPolicy, LiveSnapshot, PolicyVersion, actor_account, require_holder,
+    ExclusionClasses, FrozenPolicy, LiveSnapshot, ParamId, PolicyVersion, actor_account,
+    require_holder,
 };
 use crate::record::Record;
 use crate::refusal::{Refusal, RefusalReason, RuleRef};
 use crate::roles::Role;
 use crate::state::{State, UsedId};
-use crate::time::{Timestamp, ZoneName};
+use crate::time::{Months, Timestamp, ZoneName, add_months};
 
 /// The programme states (M4 change D1, interim, pending Daniel).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -616,6 +621,58 @@ fn check_call_fields(
     Ok(())
 }
 
+/// The refusal of a publication under P-81.
+const fn p81_refused() -> Refusal {
+    Refusal::new(RuleRef::Param(ParamId::P81), RefusalReason::GuardFailed)
+}
+
+/// The P-81 minimum open period of the policy version `head`, from its
+/// live value `{"months":N}` as `fstp-programme` records it. `None` when
+/// P-81 is unset, so no minimum applies. A value that does not read fails
+/// closed (issue #102).
+fn p81(head: &PolicyVersion) -> Result<Option<Months>, Refusal> {
+    let Some(value) = head.live.opaque.get(&ParamId::P81) else {
+        return Ok(None);
+    };
+    let parsed = fstp_json::parse(value.as_str().as_bytes()).map_err(|_| p81_refused())?;
+    let fstp_json::Value::Object(o) = &parsed else {
+        return Err(p81_refused());
+    };
+    let months = match o.get("months") {
+        Some(fstp_json::Value::Number(n)) if o.len() == 1 => n.as_u64(),
+        _ => None,
+    };
+    months
+        .and_then(|m| u8::try_from(m).ok())
+        .map(|m| Some(Months::new(m)))
+        .ok_or_else(p81_refused)
+}
+
+/// Checks P-81 for a publication at `now` of a call with `opens` and
+/// `deadline`: the open period runs from the later of `now` and `opens`
+/// to `deadline`, and lasts at least P-81 calendar months. The exact
+/// boundary passes. P-81 unset or zero checks nothing (issue #102).
+/// TODO(legal): cite the source rule of the minimum open period. Daniel
+/// to confirm the rule, its unit and its value for Horizon Europe.
+fn check_open_period(
+    head: &PolicyVersion,
+    now: Timestamp,
+    opens: Timestamp,
+    deadline: Timestamp,
+) -> Result<(), Refusal> {
+    // Unset or zero: no minimum, and no check at all, so a call may still
+    // publish after its deadline as before P-81.
+    let Some(months) = p81(head)?.filter(|m| m.get() > 0) else {
+        return Ok(());
+    };
+    let start = now.max(opens);
+    let end = add_months(start, months).ok_or_else(p81_refused)?;
+    if deadline < end {
+        return Err(p81_refused());
+    }
+    Ok(())
+}
+
 /// The unpublished call `id` and its programme, or the refusal.
 fn unpublished(state: &State, id: CallId) -> Result<&CallView, Refusal> {
     let view = state.calls.get(id).ok_or_else(unknown)?;
@@ -727,6 +784,7 @@ fn check(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, Refusal
             if *config_model != head.frozen.p21.primary {
                 return Err(Refusal::new(RuleRef::Rla05, RefusalReason::GuardFailed));
             }
+            check_open_period(head, ctx.now, view.opens, view.deadline)?;
             let seq = match state.calls.latest_published_seq(view.programme) {
                 None => CallSeq::FIRST,
                 Some(s) => s

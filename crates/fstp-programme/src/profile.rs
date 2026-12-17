@@ -14,6 +14,7 @@
 use std::num::NonZeroU16;
 
 use fstp_domain::policy::{FunderProfileRef, OpaqueValue};
+use fstp_domain::time::Months;
 use fstp_money::Currency;
 
 use crate::kinds::{FlowDownObligation, ProfileRef};
@@ -23,6 +24,12 @@ use crate::value::{Codec, Token};
 /// The obligations every contract passes on under the Horizon Europe
 /// profile (`02-domain/contracts.md`, I-49).
 const HORIZON_EUROPE_FLOW_DOWN: &[FlowDownObligation] = FlowDownObligation::ALL;
+
+/// The minimum call open period under the Horizon Europe profile (P-81):
+/// the SuperSAFE FSTP process keeps each call open for at least two
+/// months (issue #102).
+/// TODO(legal): cite the source rule and confirm the value and its unit.
+const HORIZON_EUROPE_MIN_OPEN_PERIOD: Months = Months::new(2);
 
 /// Version 1, which version 2 replaces (ADR-036 section 8).
 const VERSION_1: NonZeroU16 = NonZeroU16::MIN;
@@ -41,6 +48,7 @@ pub struct FunderProfile {
     version: NonZeroU16,
     currency: Currency,
     flow_down: &'static [FlowDownObligation],
+    min_open_period: Months,
 }
 
 impl FunderProfile {
@@ -52,6 +60,7 @@ impl FunderProfile {
             version: VERSION_2,
             currency: Currency::Eur,
             flow_down: HORIZON_EUROPE_FLOW_DOWN,
+            min_open_period: HORIZON_EUROPE_MIN_OPEN_PERIOD,
         }
     }
 
@@ -63,6 +72,7 @@ impl FunderProfile {
             version: VERSION_1,
             currency: Currency::Eur,
             flow_down: HORIZON_EUROPE_FLOW_DOWN,
+            min_open_period: HORIZON_EUROPE_MIN_OPEN_PERIOD,
         }
     }
 
@@ -115,12 +125,20 @@ impl FunderProfile {
         self.flow_down
     }
 
+    /// The minimum call open period a new programme starts with (P-81).
+    pub const fn min_open_period(&self) -> Months {
+        self.min_open_period
+    }
+
     /// The policy value a gap in `field` compiles to. P-53 compiles to this
-    /// profile's reference. Every other gap gets a neutral placeholder that
-    /// nobody chose, and the gap stays a validation failure (`FieldUnset`).
+    /// profile's reference, and P-81 to its minimum call open period, so a
+    /// gap never lowers the minimum (issue #102). Every other gap gets a
+    /// neutral placeholder that nobody chose. Every gap stays a validation
+    /// failure (`FieldUnset`).
     pub fn placeholder(&self, field: FieldId, currency: Currency) -> Option<FieldValue> {
         match field {
             FieldId::P53 => Some(FieldValue::P53(self.reference())),
+            FieldId::P81 => Some(FieldValue::P81(self.min_open_period)),
             other => FieldValue::placeholder(other, currency),
         }
     }

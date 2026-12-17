@@ -1229,6 +1229,11 @@ pub fn guide_world() -> Result<GuideWorld, String> {
             let p21 = policy.frozen.p21.clone();
             let mut v = compiled.policy.clone();
             v.frozen.p21 = p21;
+            // The setup's calls are open for about 46 days from the epoch,
+            // so the setup's P-81, which sets no minimum, stays too.
+            if let Some(p81) = policy.live.opaque.get(&ParamId::P81) {
+                let _ = v.live.opaque.insert(ParamId::P81, p81.clone());
+            }
             **policy = v;
         }
     }

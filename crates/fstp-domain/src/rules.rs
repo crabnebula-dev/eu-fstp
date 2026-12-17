@@ -181,11 +181,13 @@ pub enum ParamId {
     P78,
     /// P-79 (decided by Daniel on 2026-11-15): public milestone status.
     P79,
+    /// P-81: minimum call open period, checked at publication.
+    P81,
 }
 
 impl ParamId {
     /// Every parameter, in id order.
-    pub const ALL: [ParamId; 79] = [
+    pub const ALL: [ParamId; 80] = [
         ParamId::P01,
         ParamId::P02,
         ParamId::P03,
@@ -265,6 +267,7 @@ impl ParamId {
         ParamId::P77,
         ParamId::P78,
         ParamId::P79,
+        ParamId::P81,
     ];
 
     /// The spec identifier, such as `"P-12"`.
@@ -349,6 +352,7 @@ impl ParamId {
             ParamId::P77 => "P-77",
             ParamId::P78 => "P-78",
             ParamId::P79 => "P-79",
+            ParamId::P81 => "P-81",
         }
     }
 
@@ -396,7 +400,7 @@ const fn spec(id: ParamId, freeze: Freeze, level: Level) -> ParamSpec {
 /// Every parameter of `SPEC/02-domain/policy-parameters.md`, in id order.
 /// Transcribed from both tables there and checked against them by
 /// `spec_catalogue_matches_policy_parameters`.
-pub const CATALOGUE: [ParamSpec; 79] = [
+pub const CATALOGUE: [ParamSpec; 80] = [
     spec(ParamId::P01, Freeze::Frozen, Level::Programme),
     spec(ParamId::P02, Freeze::Frozen, Level::Programme),
     spec(ParamId::P03, Freeze::Frozen, Level::Programme),
@@ -476,6 +480,7 @@ pub const CATALOGUE: [ParamSpec; 79] = [
     spec(ParamId::P77, Freeze::Frozen, Level::Programme),
     spec(ParamId::P78, Freeze::Live, Level::Tenant),
     spec(ParamId::P79, Freeze::Live, Level::Programme),
+    spec(ParamId::P81, Freeze::Live, Level::Programme),
 ];
 
 // ---------------------------------------------------------------------------

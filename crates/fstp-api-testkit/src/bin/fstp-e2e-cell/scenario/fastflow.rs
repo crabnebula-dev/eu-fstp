@@ -33,8 +33,9 @@ const DRAFTER: (&str, AccountId, &str) = ("d1", STAFF_DRAFTER, "Call drafter D1"
 /// once published.
 const OPENS: i64 = T_SETUP + DAY;
 
-/// The deadline of call 1, 30 days after the demo's clock.
-const CLOSES: i64 = T_NOW + 30 * DAY;
+/// The deadline of call 1, 90 days after the demo's clock, so M1 can
+/// publish it live under the two months of P-81.
+const CLOSES: i64 = T_NOW + 90 * DAY;
 
 /// The proposals the submit control sends: x, z and w.
 const SUBMITTED: [&str; 3] = ["x", "z", "w"];

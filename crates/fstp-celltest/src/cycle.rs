@@ -246,6 +246,9 @@ const CALL_APPROVAL: DecisionId = DecisionId::from_raw(101);
 const PRIMARY_MODEL: &str = "placeholder-model";
 /// One day, in microseconds.
 const DAY: i64 = 86_400_000_000;
+/// The days from the drafting of a call to its deadline: enough for the two
+/// months of P-81 in the SuperSAFE fixture.
+const OPEN_DAYS: i64 = 90;
 
 /// One proposal the cycle drives: its applicant, its plan and the
 /// assignments of its evaluation.
@@ -1101,7 +1104,7 @@ impl<'w> Cycle<'w> {
             DecisionId::from_raw(self.fresh())
         };
         let now = self.now();
-        self.window = Some((now.saturating_add(DAY), now.saturating_add(30 * DAY)));
+        self.window = Some((now.saturating_add(DAY), now.saturating_add(OPEN_DAYS * DAY)));
         let budget = fstp_money::Amount::from_minor(40_000_000, fstp_money::Currency::Eur)
             .ok()
             .and_then(|a| fstp_money::NonNegAmount::new(a).ok())
@@ -1118,7 +1121,7 @@ impl<'w> Cycle<'w> {
                 call,
                 programme: P1,
                 opens: Timestamp::from_micros(now.saturating_add(DAY)),
-                deadline: Timestamp::from_micros(now.saturating_add(30 * DAY)),
+                deadline: Timestamp::from_micros(now.saturating_add(OPEN_DAYS * DAY)),
                 deadline_zone: zone,
                 budget,
                 text,

@@ -43,7 +43,7 @@ pub(crate) const DESIGN_PLACEMENT: &[(u8, &[ParamId])] = &[
         5,
         &[
             P01, P02, P03, P06, P07, P08, P09, P10, P11, P14, P15, P16, P21, P23, P24, P28, P39,
-            P42, P75, P77,
+            P42, P75, P77, P81,
         ],
     ),
     (6, &[P04, P05, P27, P34, P36, P59, P65, P66, P67]),
@@ -501,6 +501,11 @@ pub(crate) fn readings() -> Vec<SuperSafeReading> {
         ),
         r(P78, "None", NotProgramme),
         r(P79, "Off; programme opts in", Opaque("false")),
+        r(
+            P81,
+            "2 calendar months, set by the Horizon Europe profile",
+            Opaque(r#"{"months":2}"#),
+        ),
     ]
 }
 
