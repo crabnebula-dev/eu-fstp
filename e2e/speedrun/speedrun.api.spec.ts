@@ -76,8 +76,10 @@ test.describe('speedrun at the wire', () => {
     // Row 7: the lead signs, the signatory countersigns, GRANTED (I-30).
     await pm.refused('POST', `/contracts/${contract}/signature`, { route: 'wallet_qes' });
     // `contracts.md` Declaration at signature: the lead confirms it for the sent version.
+    const offered = sent.declaration as { version: number; text: string };
+    expect(offered?.text, 'the lead reads the declaration text').toBeTruthy();
     const versions = sent.versions as ReadonlyArray<{ version: number }>;
-    const declared = { version: versions[versions.length - 1]?.version, wording: 1 };
+    const declared = { version: versions[versions.length - 1]?.version, wording: offered.version };
     await lead.ok('POST', `/contracts/${contract}/signature`, { route: 'wallet_qes', declaration: declared });
     await signatory.ok('POST', `/contracts/${contract}/signature`, { route: 'qtsp_remote_qes' });
     expect((await lead.ok('GET', `/grants/${X}/contract`)).status).toBe('effective');
