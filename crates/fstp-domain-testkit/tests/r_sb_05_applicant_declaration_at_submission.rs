@@ -8,12 +8,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use fstp_domain::command::Command;
+use fstp_domain::command::{Actor, Command};
 use fstp_domain::id::{CallId, ProposalId};
 use fstp_domain::proposal::{ApplicantDeclaration, DeclarationWording};
-use fstp_domain::record::{Record, RulesVersion};
+use fstp_domain::record::{Record, RulesVersion, Transitioned};
 use fstp_domain::refusal::RuleRef;
-use fstp_domain::rules::StateTag;
+use fstp_domain::rules::{Row, StateTag};
 use fstp_domain::state::State;
 use fstp_domain_testkit::r#gen::review::{
     DECLARATION, PR1, PR2, PR3, PR4, ReviewSetup, machine_accounts, machine_setup, plan_of,
@@ -182,6 +182,29 @@ fn r_sb_05_fold_refuses_a_submission_without_the_declaration() {
     let honest = submitted(Some(DECLARATION));
     let r = fstp_domain::apply(&mut state, Seq::from_raw(u64::MAX), T0, &honest);
     assert_eq!(r, Ok(()));
+}
+
+/// R-SB-05: the transition to SUBMITTED folds only after a submission that
+/// holds the declaration, so a ledger that omits the `Submitted` record
+/// leaves the proposal in DRAFT.
+#[test]
+fn r_sb_05_fold_refuses_the_transition_without_the_submission() {
+    let s = scenario_from(&all_drafts(), review_truth(machine_accounts())).unwrap();
+    let transition = Record::Transitioned(Transitioned {
+        proposal: PR4,
+        from: StateTag::Draft,
+        to: StateTag::Submitted,
+        row: Row::DraftToSubmitted,
+        actor: Actor::Account(lead_of(&all_drafts(), PR4)),
+        decision: None,
+    });
+    let mut state = s.state().core.clone();
+    let r = fstp_domain::apply(&mut state, Seq::from_raw(u64::MAX), T0, &transition);
+    assert_eq!(r, Err(fstp_domain::engine::FoldError::Inconsistent));
+    assert_eq!(
+        fstp_domain::view::proposal_state(&state, PR4),
+        Some(StateTag::Draft)
+    );
 }
 
 /// The stored form of `record` as a ledger written before issue 103 holds

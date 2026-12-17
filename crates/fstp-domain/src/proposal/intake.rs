@@ -676,6 +676,15 @@ pub(crate) fn fold_transition(state: &mut State, t: &Transitioned) -> Result<(),
     if !known || current != t.from {
         return Err(FoldError::Inconsistent);
     }
+    // R-SB-05: the submission folds before its transition, so a ledger that
+    // omits it cannot reach SUBMITTED on a call that froze the declaration.
+    if t.row == Row::DraftToSubmitted
+        && crate::proposal::draft::proposal_call(state, t.proposal)
+            .is_some_and(|c| requires_declaration(state, c))
+        && submission(state, t.proposal).is_none_or(|s| s.declaration.is_none())
+    {
+        return Err(FoldError::Inconsistent);
+    }
     // An admission records its decision id on the transition alone, so the
     // fold marks it as taken here, and `decide` refuses any later decision
     // under it (R-AU-01). The knock-out and cut-off records mark their own
