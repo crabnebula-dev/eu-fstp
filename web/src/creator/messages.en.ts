@@ -19,7 +19,7 @@ const LABELS: Readonly<Record<string, string>> = {
   "outcome.open_period_below_profile":
     "The minimum time each call stays open is shorter than the funder profile allows. The Horizon Europe profile requires at least 2 months. Enter 2 or more.",
   "outcome.open_period_unreadable":
-    "The minimum open period of this programme could not be read, so nothing was published. A later deadline would not help.",
+    "The minimum open period of this programme is missing or could not be read, so nothing was changed or published. A later deadline would not help.",
   "outcome.refused_rule": "This was refused under rule {rule}.",
   "outcome.refused_values": "This was refused under rule {rule}. The values are {values}.",
   "outcome.refused_who": "{refusal} {who}. This page or action may need another role.",
