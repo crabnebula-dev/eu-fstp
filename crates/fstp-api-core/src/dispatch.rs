@@ -3955,6 +3955,17 @@ async fn proposal_rows<P: Seams>(
         if !keep(tag) {
             continue;
         }
+        // NOTE 10: a draft may be withdrawn before it is submitted. It was
+        // never in review and has no submitted title, so it gets no row
+        // rather than failing the whole read.
+        if tag == fstp_domain::StateTag::Withdrawn
+            && journal(call)
+                .submitted_plan(p)
+                .map_err(|Unknown| call.refuse(history_unknown()))?
+                .is_none()
+        {
+            continue;
+        }
         let title = submitted_content(call, p, clearance).await?.title;
         out.push(crate::views::ProposalRow {
             proposal: p.raw(),
