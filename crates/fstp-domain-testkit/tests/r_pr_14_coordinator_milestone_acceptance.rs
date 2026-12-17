@@ -13,13 +13,17 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use fstp_domain::id::{LineId, RequestId};
-use fstp_domain::payment::milestones_waiting;
+use fstp_domain::id::{CommandId, LineId, PolicyVersionId, RequestId};
+use fstp_domain::payment::{
+    DeliverableStatus, deliverables_of, deliverables_ready, deliverables_waiting,
+    milestones_waiting,
+};
 use fstp_domain::roles::Role;
+use fstp_domain::{Answers, RuleRef};
 use fstp_domain_testkit::r#gen::money::{
     FIN, FINREL, LC, MoneyDraft, MoneySetup, MoneyStory, PC, REL, Verdict, accept_line,
-    accept_milestones, approve_payment, decide_deliverables, milestone_n, release_payment,
-    request_payment, terminate,
+    accept_milestones, approve_payment, decide_deliverables, edit_p80, milestone_n,
+    release_payment, request_payment, terminate,
 };
 use fstp_domain_testkit::r#gen::review::{COORDINATOR, R1, R2, R3};
 use fstp_domain_testkit::r#gen::roster::{Backend, STAFF_PM, Step, T0};
@@ -179,6 +183,147 @@ fn closed_grant_asks_for_no_acceptance(b: Backend) {
     s.refused(&accept_milestones(COORDINATOR, REQ))
         .unwrap_or_else(|e| panic!("I-64: the grant is closed: {e}"));
     s.invariants().unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// The programme manager sets P-80 to `value` as policy version `id`.
+fn set_p80(s: &mut MoneyStory, id: u128, value: &str) {
+    let head = s.world.head.clone().unwrap();
+    s.run(&edit_p80(&head, PolicyVersionId::from_raw(id), value).unwrap())
+        .unwrap_or_else(|e| panic!("P-80 set to {value}: {e}"));
+}
+
+/// I-98, P-80, R-PR-14: the quorum is judged when the coordinator accepts
+/// the milestones. A P-80 raised later, or one that no longer reads, does
+/// not strand the request.
+fn later_p80_does_not_strand_the_request(b: Backend, later: &str) {
+    let mut s = accepted(b);
+    s.run(&deliver(R1))
+        .unwrap_or_else(|e| panic!("R-PR-13: R1 accepts the deliverables: {e}"));
+    s.run(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("R-PR-14: the coordinator accepts under P-80 = 1: {e}"));
+    set_p80(&mut s, 938, later);
+    if b == Backend::Production {
+        let core = &s.world.life.rev.sod.state;
+        assert!(deliverables_ready(core, REQ), "I-98: judged already");
+        assert!(!deliverables_waiting(core, REQ), "the committee is done");
+        assert_eq!(
+            deliverables_of(core, REQ),
+            Some(vec![(
+                milestone_n(PC, 0),
+                DeliverableStatus::Accepted {
+                    acceptances: 1,
+                    needed: 1
+                }
+            )]),
+            "R-PR-13: the outcome the coordinator judged stays shown"
+        );
+    }
+    s.refused(&deliver(R2))
+        .unwrap_or_else(|e| panic!("R-PR-14: the committee is done: {e}"));
+    s.run(&approve_payment(FINREL, REQ))
+        .unwrap_or_else(|e| panic!("I-98, I-99: finance approves under P-80 = {later}: {e}"));
+    s.invariants().unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// I-98, P-80: a P-80 raised before the coordinator accepts still counts.
+/// The request goes back to the committee for the missing acceptance.
+fn earlier_p80_asks_for_the_missing_acceptance(b: Backend) {
+    let mut s = accepted(b);
+    s.run(&deliver(R1))
+        .unwrap_or_else(|e| panic!("R-PR-13: R1 accepts the deliverables: {e}"));
+    set_p80(&mut s, 938, "2");
+    s.refused(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("I-98: one acceptance of two: {e}"));
+    s.refused(&approve_payment(FINREL, REQ))
+        .unwrap_or_else(|e| panic!("I-98, I-99: nothing is judged yet: {e}"));
+    s.run(&deliver(R2))
+        .unwrap_or_else(|e| panic!("R-PR-13: R2 gives the second acceptance: {e}"));
+    s.run(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("R-PR-14: the coordinator accepts: {e}"));
+    s.run(&approve_payment(FINREL, REQ))
+        .unwrap_or_else(|e| panic!("I-99: the milestones are accepted: {e}"));
+    s.invariants().unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// I-98, I-99: a request with a rejected milestone reaches neither the
+/// coordinator nor finance, whatever P-80 says.
+fn rejected_milestone_stays_refused(b: Backend) {
+    let mut s = accepted(b);
+    s.run(&decide_deliverables(
+        R1,
+        REQ,
+        milestone_n(PC, 0),
+        Verdict::Reject,
+    ))
+    .unwrap_or_else(|e| panic!("R-PR-13: R1 rejects the deliverables: {e}"));
+    set_p80(&mut s, 938, "2");
+    s.refused(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("I-98: the deliverables are rejected: {e}"));
+    s.refused(&approve_payment(FINREL, REQ))
+        .unwrap_or_else(|e| panic!("I-98, I-99: the deliverables are rejected: {e}"));
+    s.invariants().unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// SoD-20: a coordinator who decided only a line of the request, here R1
+/// as its assigned reviewer, does not accept its milestones.
+fn line_decider_does_not_accept_milestones(b: Backend) {
+    let mut s = MoneyStory::new(&setup(), b).unwrap_or_else(|e| panic!("setup: {e}"));
+    s.execute(PC)
+        .unwrap_or_else(|e| panic!("c granted and in execution: {e}"));
+    s.run(&request_payment(LC, REQ, PC, &[(LINE, milestone_n(PC, 0), 200)]).unwrap())
+        .unwrap_or_else(|e| panic!("{e}"));
+    s.run(&accept_line(R1, REQ, LINE, 200, false).unwrap())
+        .unwrap_or_else(|e| panic!("R-PR-08: R1 decides the line: {e}"));
+    s.run(&deliver(R2))
+        .unwrap_or_else(|e| panic!("R-PR-13: R2 accepts the deliverables: {e}"));
+    let step = accept_milestones(R1, REQ);
+    if b == Backend::Production {
+        let ctx = step.ctx(s.world.now(), CommandId::from_bytes([0x38; 16]));
+        let refusal = fstp_domain::decide(
+            &s.world.life.rev.sod.state,
+            &step.cmd,
+            &ctx,
+            &Answers::new(),
+        )
+        .expect_err("SoD-20: R1 decided a line");
+        assert_eq!(refusal.rule, RuleRef::Sod20, "{refusal}");
+    }
+    s.refused(&step)
+        .unwrap_or_else(|e| panic!("SoD-20: R1 decided a line: {e}"));
+    s.run(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("R-PR-14: the coordinator accepts: {e}"));
+    s.invariants().unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// I-98, P-80, R-PR-14: a P-80 raised, or made unreadable, after the
+/// coordinator's acceptance does not strand the request.
+#[test]
+fn i98_p80_raised_after_milestone_acceptance_does_not_strand_the_request() {
+    for later in ["2", "\"two\""] {
+        later_p80_does_not_strand_the_request(Backend::Production, later);
+        later_p80_does_not_strand_the_request(Backend::Reference, later);
+    }
+}
+
+/// I-98, P-80: a P-80 raised before the acceptance asks for more acceptances.
+#[test]
+fn i98_p80_raised_before_milestone_acceptance_still_counts() {
+    earlier_p80_asks_for_the_missing_acceptance(Backend::Production);
+    earlier_p80_asks_for_the_missing_acceptance(Backend::Reference);
+}
+
+/// I-98, I-99: a rejected milestone stays refused to the coordinator and finance.
+#[test]
+fn i98_i99_rejected_milestone_reaches_neither_coordinator_nor_finance() {
+    rejected_milestone_stays_refused(Backend::Production);
+    rejected_milestone_stays_refused(Backend::Reference);
+}
+
+/// SoD-20: a coordinator who decided a line does not accept the milestones.
+#[test]
+fn sod20_line_decider_does_not_accept_the_milestones() {
+    line_decider_does_not_accept_milestones(Backend::Production);
+    line_decider_does_not_accept_milestones(Backend::Reference);
 }
 
 /// I-99, R-PR-14: finance approval waits for the coordinator's acceptance.

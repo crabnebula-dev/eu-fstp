@@ -245,8 +245,14 @@ pub(super) fn request_row(core: &fstp_domain::State, s: &RequestSummary) -> Requ
                     acceptances,
                     needed,
                 } => ("open", acceptances, needed),
-                DeliverableStatus::Accepted => ("accepted", 0, 0),
-                DeliverableStatus::Rejected => ("rejected", 0, 0),
+                DeliverableStatus::Accepted {
+                    acceptances,
+                    needed,
+                } => ("accepted", acceptances, needed),
+                DeliverableStatus::Rejected {
+                    acceptances,
+                    needed,
+                } => ("rejected", acceptances, needed),
             };
             crate::grant::DeliverableRow {
                 milestone,

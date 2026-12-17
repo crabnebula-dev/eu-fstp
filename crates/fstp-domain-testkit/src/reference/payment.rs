@@ -294,6 +294,8 @@ pub struct RefRequest {
     pub deliverables: BTreeMap<MilestoneId, RefDeliverables>,
     /// The FSTP coordinator who accepted the milestones (R-PR-14, I-99).
     pub milestone_acceptor: Option<AccountId>,
+    /// The P-80 in force when they did, which judges I-98 from then on.
+    pub judged_quorum: Option<usize>,
 }
 
 /// The committee outcomes on the deliverables of one milestone of a request.
@@ -489,6 +491,7 @@ impl PayView {
                         releaser: None,
                         deliverables: BTreeMap::new(),
                         milestone_acceptor: None,
+                        judged_quorum: None,
                     },
                 );
             }
@@ -582,6 +585,14 @@ impl PayView {
                         "SoD-20: {by:?} accepted the milestones of {request:?}, whose lines or deliverables they decided"
                     ));
                 }
+                // I-98: the quorum is judged now, under the P-80 of now.
+                let needed = money.p80(r.grant);
+                if !needed.is_some_and(|n| r.ready_for_approval(n)) {
+                    breaches.insert(format!(
+                        "I-98: the milestones of {request:?} were accepted without accepted deliverables on every approved line"
+                    ));
+                }
+                r.judged_quorum = needed;
                 r.milestone_acceptor = Some(*by);
             }
             Record::PaymentApproved { request, by } => {
@@ -596,8 +607,7 @@ impl PayView {
                         "SoD-20: {by:?} approved {request:?}, whose milestones they accepted"
                     ));
                 }
-                let needed = money.p80(r.grant).unwrap_or(usize::MAX);
-                if !r.ready_for_approval(needed) {
+                if !r.judged_quorum.is_some_and(|n| r.ready_for_approval(n)) {
                     breaches.insert(format!(
                         "I-98: {request:?} was approved without accepted deliverables on every approved line"
                     ));
@@ -1120,14 +1130,11 @@ fn approve(cx: &MoneyCx<'_>, actor: Actor, request: RequestId) -> MoneyVerdict {
     if grant_closed(cx, r.grant) {
         return refuse("I-64: no approval once the grant is COMPLETED or TERMINATED");
     }
-    let Some(needed) = cx.money.p80(r.grant) else {
-        return refuse("P-80 does not read, so approval fails closed");
+    let Some(needed) = r.judged_quorum else {
+        return refuse("I-99: the coordinator has not accepted the milestones");
     };
     if !r.ready_for_approval(needed) {
         return refuse("I-98: a milestone with an approved line lacks accepted deliverables");
-    }
-    if r.milestone_acceptor.is_none() {
-        return refuse("I-99: the coordinator has not accepted the milestones");
     }
     if r.milestone_acceptor == Some(a) {
         return refuse("SoD-20: the approver accepted the milestones");
