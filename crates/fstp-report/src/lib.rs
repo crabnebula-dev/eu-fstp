@@ -31,6 +31,7 @@
 mod books;
 pub mod guide;
 mod output;
+pub mod pending_wording;
 pub mod profile;
 mod record;
 mod snapshot;
