@@ -22,7 +22,7 @@ Prototype: `coordinator-conflicts-list.html` (`m4-demo.md` J5 step 6, `spec-ques
 
 ## Stage 1 close
 
-- Shows the computed outcome: "Proposals selected for Stage 2: 4. Proposals not selected: 3." with a breakdown table and plain stage badges.
+- Shows the computed outcome: "Proposals selected for Stage 2: 4. Not selected at Stage 1: 3. Not selected below the cut-off: 0." with a breakdown table and plain stage badges.
 - Threshold P-02 is stated, "strictly above 75.00%". A proposal at exactly 75.00% goes to NOT_SELECTED (I-08).
 - "This outcome is computed from reviewer scores. You cannot change it. (R-LA-03)"
 - One action: "Confirm this outcome". No alternative is offered (R-JV-10, NOTE 3).
