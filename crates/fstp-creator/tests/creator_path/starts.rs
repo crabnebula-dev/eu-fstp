@@ -24,7 +24,7 @@ const Q: ProgrammeId = ProgrammeId::from_raw(8);
 fn supersafe_start() -> StartingPoint {
     StartingPoint::Template {
         template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
-        version: 1,
+        version: 2,
     }
 }
 
@@ -292,7 +292,7 @@ fn r_pg_02_adr007_p09_template_wording_is_accepted_as_stored_texts() {
         accepted.provenance,
         Provenance::Template {
             template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
-            version: 1,
+            version: 2,
         }
     );
 
@@ -505,27 +505,21 @@ fn r_pg_02_restart_keeps_accepted_narrative_where_it_still_exists() {
     assert!(unset(&cell, FieldId::P01), "the template's P-01 goes");
 }
 
-/// R-PG-02, P-81 (issue #102): a stored start from template version 1
-/// folds to the fields it set before P-81 existed, and version 2 adds
-/// P-81 alone.
+/// R-PG-02, P-81: version 1 of the SuperSAFE template, which set no P-81,
+/// no longer ships, so no draft starts from it.
 #[test]
-fn r_pg_02_p81_a_version_1_start_replays_without_the_minimum() {
-    let fields = |version: u32| {
-        let mut cell = forged();
-        let cmd = CreatorCommand::ApplyStart {
-            programme: P,
-            base: cell.head(),
-            start: StartingPoint::Template {
-                template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
-                version,
-            },
-        };
-        cell.run(&cmd, M1).unwrap_or_else(|f| panic!("{f:?}"));
-        cell.creator.draft(P).unwrap().set_fields()
+fn r_pg_02_p81_template_version_1_is_refused() {
+    let mut cell = forged();
+    let entries = cell.entries.len();
+    let cmd = CreatorCommand::ApplyStart {
+        programme: P,
+        base: cell.head(),
+        start: StartingPoint::Template {
+            template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
+            version: 1,
+        },
     };
-    let (before, now) = (fields(1), fields(2));
-    assert!(!before.contains(&FieldId::P81));
-    let added: Vec<FieldId> = now.difference(&before).copied().collect();
-    assert_eq!(added, vec![FieldId::P81]);
-    assert!(before.is_subset(&now));
+    let got = cell.run(&cmd, M1);
+    assert_eq!(got, Err(Fail::Creator(CreatorRefusal::UnknownSource)));
+    assert_eq!(cell.entries.len(), entries);
 }

@@ -614,7 +614,7 @@ fn r_pg_02_the_draft_is_listed_with_the_tenant_programmes() {
 }
 
 /// R-PG-02, design section 3.1: the template catalogue lists exactly the
-/// shipped templates of `fstp_programme::offered_templates`, by id,
+/// shipped templates of `fstp_programme::shipped_templates`, by id,
 /// version and name. The API core keeps a copy, since it has no edge to
 /// `fstp-programme`, and this test keeps the copy equal to the source.
 #[test]
@@ -634,7 +634,7 @@ fn r_pg_02_template_catalogue_equals_the_shipped_templates() {
             )
         })
         .collect();
-    let shipped: Vec<(String, u64, String)> = fstp_programme::offered_templates()
+    let shipped: Vec<(String, u64, String)> = fstp_programme::shipped_templates()
         .unwrap()
         .iter()
         .map(|t| {

@@ -77,7 +77,7 @@ fn revision(seed: &Seeder<'_>, p: ProgrammeId) -> Result<String, String> {
 /// accepted yet. A policy field such as P-09 is saved with its value.
 fn pending_narratives(seed: &Seeder<'_>, p: ProgrammeId) -> Result<Vec<String>, String> {
     use fstp_programme::FieldValue as V;
-    let template = fstp_programme::offered_templates()
+    let template = fstp_programme::shipped_templates()
         .map_err(|e| format!("templates: {e:?}"))?
         .into_iter()
         .find(|t| t.id == fstp_programme::SUPERSAFE_TEMPLATE)
