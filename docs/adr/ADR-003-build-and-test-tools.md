@@ -171,10 +171,10 @@ The jobs fmt-clippy, deps-check, sbom and web run every time.
 - The change is the difference between the merge base with the base branch and the merge commit that GitHub builds for the pull request.
 - A changed library selects its own tests and those of every package that builds it. The graph is the resolved graph of `cargo metadata`, with development and build dependencies. No list of packages is kept by hand.
 - A changed file under the `tests/` of a package selects only the parts that run that package's tests. If the file is a test binary, only the part that runs the binary counts.
-- A test may read a file that cargo does not know, such as a SPEC table. A string literal in a Rust source that names the file, or a directory above it, makes the package a reader of it. `#[path]` and `include!` are followed.
+- A test may read a file that cargo does not know, such as a SPEC table. A string literal in a Rust source that names the file, or a directory above it, makes the package a reader of it. `#[path]` and `include!` are followed. A bare directory name in shipped code that handles no files declares a name and reads nothing.
 - A file that no rule covers selects everything. This holds for `Cargo.lock`, the root `Cargo.toml`, the toolchain, the workflow, `ci/`, `deps/` and the scripts in `tools/`. A change to `deps-check` or `test-gate` also selects everything.
 - If git or cargo cannot answer, or the workflow cannot be read, the deps-check job fails and no other job runs.
-- The browser tests run when `web/`, `e2e/` or a package that the demo cell builds changes.
+- The browser tests run when `web/`, `e2e/` or a package that the demo cell builds changes. They also run for each file that a browser spec names, such as the prototypes in `design/`. One spec reads the sources of several crates by a variable name, so every change in `crates/` runs them.
 - Each part is a job of its own. GitHub shows a job that does not run as skipped, never as a green check. The summary of the run lists each job with the reason that it ran or did not.
 
 ### What a pull request no longer proves
@@ -222,13 +222,15 @@ The selection ran on the changed files of each pull request, against `main` at `
 | #120 | 12 of 12 | yes | 32 of 72 | 183 |
 | #121 | 12 of 12 | yes | 32 of 72 | 183 |
 
-Pull requests #117, #120 and #121 change `fstp-domain`, which nearly every package builds. They gain from the split parts and the fuzz selection only. #114 changes wording profiles that the testkits compile.
+Pull requests #117, #120 and #121 change `fstp-domain`, which nearly every package builds. For a change to such a core package, the waiting time falls from 39 to about 18 minutes. The machine time falls by only about 10 percent. #114 changes wording profiles that the testkits compile.
 
 ### Checks
 
 - `teeth_m3_registry` proves that each test runs in exactly one part, now for the two testkits too. It also checks the condition of each part, and that its shards are complete.
 - The tests of `deps-check` prove the rules above on a small model and on this repository. The fuzz target `ci_selection` covers the two new readers.
 - `test-gate` judges only the parts that ran. A skipped job never calls it, so no test that was left out is reported as passed.
+- A part may run several `cargo test` commands. `test-gate` judges each by its own output and exit status. A failed command passes only when known-red failures explain it, so a command that starts no test fails the part.
+- `ci_each_sharded_part_selects_only_its_matrix_test` checks that no other test repeats in every shard.
 
 ### Open questions for Daniel
 
