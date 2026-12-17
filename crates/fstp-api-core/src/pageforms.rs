@@ -60,6 +60,10 @@ fn submission(request: &mut Object) -> Result<(), ApiError> {
     else {
         return Ok(());
     };
+    // A body in both forms would name two versions, so neither is taken.
+    if request.contains_key("notice") || request.contains_key("declaration") {
+        return Err(bad());
+    }
     let details = request.remove("ethics_details");
     let (issues, text) = match (choice.as_str(), details) {
         ("none", None) => (false, NO_ETHICS_ISSUE.to_owned()),

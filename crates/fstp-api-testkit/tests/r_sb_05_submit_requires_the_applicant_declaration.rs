@@ -220,3 +220,26 @@ fn r_sb_05_the_draft_read_sends_the_text_the_submission_names() {
             .is_some_and(|o| !o.contains_key("declaration"))
     );
 }
+
+/// R-SB-05: a page form that also carries a codec member names two
+/// versions, so it is refused and PX stays in DRAFT.
+#[test]
+fn r_sb_05_submit_with_two_declarations_is_refused() {
+    let c = McpCell::new();
+    let number = |n: u32| Value::Number(Number::from(n));
+    for extra in [
+        ("declaration", obj(vec![("wording", number(2))])),
+        ("notice", number(2)),
+    ] {
+        let name = extra.0;
+        let page = obj(vec![
+            ("ethics", Value::from("none")),
+            ("notice_version", Value::from("1")),
+            ("declaration_version", Value::from("1")),
+            extra,
+        ]);
+        let r = post(&c, &page);
+        assert!(r.is_err(), "page form that also names {name}: {r:?}");
+        assert_eq!(state(&c), "DRAFT");
+    }
+}
