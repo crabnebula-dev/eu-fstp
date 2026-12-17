@@ -147,3 +147,91 @@ A milestone closes, and a release ships, only on a green full run. A green light
 ### Runs before the tiers
 
 CI run 43853477946 on `9acb87d1` ran before the tiers existed. It ran every part at full size, with every teeth test, every default case count and all three matrices. Only the MCP matrix failed, and it is an M4 criterion. So that run counts as a full run for the M3, M5, M6 and M9 closures recorded on 2026-11-16.
+
+## Amendment of 2026-12-17: test selection on pull requests
+
+Status: **Proposed**. Daniel has not agreed to it. It changes two rules of "CI tiers" above: a pull request may leave out test parts and fuzz targets, and a push to `batch/**` runs the full tier.
+
+### Context
+
+Every pull request runs the whole light tier, whatever it changes. Light run 50120572760 (2026-12-17) took 202 machine minutes. Its api-testkit part took 39 minutes and alone set the waiting time. The parts of the full tier showed a green check on that run, although they had stopped at their first step.
+
+### Decision
+
+- **Pull request.** The light tier runs the parts and fuzz projects that the change can reach. `deps-check select` decides.
+- **Push to `batch/**`.** The full tier runs, with nothing left out. This is the run on the merged result before it reaches `main`.
+- **Push to `main`, and a manual run without `full`.** The light tier runs whole, as before.
+- **Manual run with `full`.** The full tier runs whole, as before. A milestone still closes, and a release still ships, only on a green full run.
+
+The jobs fmt-clippy, deps-check, sbom and web run every time.
+
+### Rules of the selection
+
+- The unit is a whole test part, or a whole fuzz project. A selected part runs exactly the tests that it ran before.
+- The change is the difference between the merge base with the base branch and the merge commit that GitHub builds for the pull request.
+- A changed library selects its own tests and those of every package that builds it. The graph is the resolved graph of `cargo metadata`, with development and build dependencies. No list of packages is kept by hand.
+- A changed file under the `tests/` of a package selects only the parts that run that package's tests. If the file is a test binary, only the part that runs the binary counts.
+- A test may read a file that cargo does not know, such as a SPEC table. A string literal in a Rust source that names the file, or a directory above it, makes the package a reader of it. `#[path]` and `include!` are followed.
+- A file that no rule covers selects everything. This holds for `Cargo.lock`, the root `Cargo.toml`, the toolchain, the workflow, `ci/`, `deps/` and the scripts in `tools/`. A change to `deps-check` or `test-gate` also selects everything.
+- If git or cargo cannot answer, or the workflow cannot be read, the deps-check job fails and no other job runs.
+- The browser tests run when `web/`, `e2e/` or a package that the demo cell builds changes.
+- Each part is a job of its own. GitHub shows a job that does not run as skipped, never as a green check. The summary of the run lists each job with the reason that it ran or did not.
+
+### What a pull request no longer proves
+
+| Not proved on the pull request | Proved instead |
+| --- | --- |
+| The tests of a part that the change does not reach | Push to `main` (light), push to `batch/**` (full) |
+| The fuzz targets of a project that the change does not reach (TH-26) | Push to `main` (15 s each), push to `batch/**` (60 s each) |
+| A test that reads a file through a path that no string literal names | The same |
+
+The last row is the known gap. A path that a test takes from the environment, or builds from characters, is invisible to the selection. No such test was found on 2026-12-17.
+
+As before, a light run does not prove the authorisation matrices, I-66 and I-67, the teeth tests, the matrix layout self-checks, or any property beyond 32 cases.
+
+### The batch run
+
+1. Create `batch/<name>` from `main` and merge the approved pull requests into it.
+2. Push it. CI runs the full tier on the merged result.
+3. When it is green, bring that same tree to `main`.
+
+A full run costs about 635 machine minutes (estimate) and takes about an hour. Nothing enforces these steps. The ruleset of `main` requires no status check, so a pull request can still merge without a batch.
+
+### Parts
+
+The long parts are split by the measured time of each test binary, so no part sets the waiting time alone. Times are estimates from run 50120572760.
+
+| Part | Before | After |
+| --- | --- | --- |
+| api-testkit | 39 min | api-canary 17, api-mcp 16, api-testkit 11 |
+| domain-testkit | 27 min | domain-money 18, domain-testkit 12 |
+| celltest | 23 min | celltest 18 |
+| celltest-recovery | 6 min | celltest-recovery 10 |
+
+The longest part falls from 39 to about 18 minutes. Each split builds its package once more, which adds about 7 machine minutes to a run.
+
+### Estimates for five pull requests
+
+The selection ran on the changed files of each pull request, against `main` at `ac2276f8`. The minutes are estimates: the measured seconds of run 50120572760, moved to the new parts, with the fuzz time shared equally among the projects. The run before this change is 202 minutes.
+
+| Pull request | Test parts | Browser tests | Fuzz projects | Machine minutes |
+| --- | --- | --- | --- | --- |
+| #113 | 1 of 12: workspace | no | 0 of 72 | 19 |
+| #114 | 12 of 12 | yes | 17 of 72 | 174 |
+| #117 | 12 of 12 | yes | 32 of 72 | 183 |
+| #120 | 12 of 12 | yes | 32 of 72 | 183 |
+| #121 | 12 of 12 | yes | 32 of 72 | 183 |
+
+Pull requests #117, #120 and #121 change `fstp-domain`, which nearly every package builds. They gain from the split parts and the fuzz selection only. #114 changes wording profiles that the testkits compile.
+
+### Checks
+
+- `teeth_m3_registry` proves that each test runs in exactly one part, now for the two testkits too. It also checks the condition of each part, and that its shards are complete.
+- The tests of `deps-check` prove the rules above on a small model and on this repository. The fuzz target `ci_selection` covers the two new readers.
+- `test-gate` judges only the parts that ran. A skipped job never calls it, so no test that was left out is reported as passed.
+
+### Open questions for Daniel
+
+1. Does he accept that a pull request may leave out fuzz targets (TH-26) and test parts?
+2. Should something enforce the full run before `main`? A GitHub merge queue could run it on the `merge_group` event. That needs a required check in the ruleset.
+3. Should CI cache build output? Building takes an estimated 45 to 55 of the roughly 208 machine minutes of a whole light run. A cache would feed artifacts from one run into the next, which the supply chain rules (TH-15, H-10) do not allow today. This amendment adds no cache.
