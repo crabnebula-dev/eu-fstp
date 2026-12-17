@@ -440,6 +440,7 @@ pub struct Targets {
     self_grants: BTreeMap<AccountId, u128>,
     /// M5 lane L-API: see `Reached`.
     contract: Option<u128>,
+    awaiting: Option<u128>,
     accepted: Option<u128>,
     approved: Option<u128>,
     amendment: Option<u128>,
@@ -1182,10 +1183,12 @@ fn request_of(cell: &Cell, w: &Built, session: Option<u128>) -> Result<Request, 
             Some(name) => {
                 let v = match (name, cell.op) {
                     // M5 lane L-API: the approval names the ACCEPTED request,
+                    // the milestone acceptance (R-PR-14) the one that waits for it,
                     // the release the PAYMENT_APPROVED one.
-                    ("request", "payment.approve" | "payment.accept_milestones") => {
-                        w.targets.accepted.unwrap_or(1).to_string()
+                    ("request", "payment.accept_milestones") => {
+                        w.targets.awaiting.unwrap_or(1).to_string()
                     }
+                    ("request", "payment.approve") => w.targets.accepted.unwrap_or(1).to_string(),
                     ("request", "payment.release") => w.targets.approved.unwrap_or(1).to_string(),
                     ("binding", "roles.reinstate") => w
                         .targets
@@ -2499,7 +2502,10 @@ struct Reached {
     report: Option<u128>,
     request: Option<u128>,
     line: Option<u128>,
-    /// A request whose lines were accepted, and one approved for payment.
+    /// A request whose deliverables are accepted and whose milestones wait
+    /// for the coordinator (R-PR-14), one whose milestones are accepted,
+    /// and one approved for payment.
+    awaiting: Option<u128>,
     accepted: Option<u128>,
     approved: Option<u128>,
 }
@@ -2875,6 +2881,7 @@ pub fn build(key: WorldKey) -> Result<Built, String> {
         report: reached.report,
         request: reached.request,
         line: reached.line,
+        awaiting: reached.awaiting,
         accepted: reached.accepted,
         approved: reached.approved,
         document: erasable_document(&seed.ports.engine.state()),
@@ -3893,9 +3900,10 @@ fn m5_granted(
     Ok(())
 }
 
-/// M5 lane L-API: an IN_EXECUTION world holds three payment requests of
+/// M5 lane L-API: an IN_EXECUTION world holds four payment requests of
 /// the lead: one under review, one whose line and deliverables the
-/// assigned reviewer accepted and whose milestones the coordinator accepted,
+/// assigned reviewer accepted and whose milestones wait for the
+/// coordinator (R-PR-14), one whose milestones the coordinator accepted,
 /// and one the finance approver approved for payment.
 fn m5_executing(
     seed: &mut Seeder,
@@ -3911,7 +3919,7 @@ fn m5_executing(
     let (r, line) = m5_request(seed, x, milestone)?;
     reached.request = Some(r.raw());
     reached.line = Some(line.raw());
-    for stage in 1..=2u8 {
+    for stage in 0..=2u8 {
         let (r, line) = m5_request(seed, x, milestone)?;
         m5_checks(seed, r, line, fstp_domain::payment::CheckPhase::Acceptance)?;
         seed.by(
@@ -3938,6 +3946,10 @@ fn m5_executing(
                 outcome: fstp_domain::payment::DeliverableOutcome::Accepted,
             },
         )?;
+        if stage == 0 {
+            reached.awaiting = Some(r.raw());
+            continue;
+        }
         // R-PR-14, I-99: the FSTP coordinator accepts the milestones, so
         // finance may approve. The coordinator neither approves nor
         // releases (SoD-20).

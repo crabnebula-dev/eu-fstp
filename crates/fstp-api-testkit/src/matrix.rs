@@ -528,6 +528,24 @@ pub fn agrees(expected: Expected, observed: ObservedClass) -> bool {
     }
 }
 
+/// Whether `observed` agrees with `expected` on `cell`. It is [`agrees`],
+/// and an allowed cell whose world holds a target in the right state must
+/// also complete. A guard refusal there would hide an operation that
+/// refuses every eligible caller.
+pub fn cell_agrees(cell: &Cell, expected: Expected, observed: &Observed) -> bool {
+    agrees(expected, class_of(observed))
+        && (expected != Expected::Allow
+            || !completes(cell)
+            || matches!(observed, Observed::Completed))
+}
+
+/// Whether an allowed `cell` must complete. R-PR-14: an IN_EXECUTION world
+/// holds a request that waits for its coordinator's milestone acceptance.
+fn completes(cell: &Cell) -> bool {
+    cell.op == "payment.accept_milestones"
+        && cell.state == StateProfile::Proposal(fstp_domain::StateTag::InExecution)
+}
+
 /// A part of the matrix: cell `i` belongs to shard `index` when
 /// `i % count == index`. CI shards the matrix job this way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -690,7 +708,7 @@ pub fn compare(
         let expected = reference.expected(&cell);
         let observed = channel.observe(&cell);
         let ok = match (&expected, &observed) {
-            (Some(e), Ok(o)) => agrees(*e, class_of(o)),
+            (Some(e), Ok(o)) => cell_agrees(&cell, *e, o),
             _ => false,
         };
         if !ok {
@@ -958,7 +976,7 @@ pub fn compare_grouped_with(
                                 let expected = m.reference.expected(&cell);
                                 let observed = channel.observe(&cell);
                                 let ok = match (&expected, &observed) {
-                                    (Some(e), Ok(o)) => agrees(*e, class_of(o)),
+                                    (Some(e), Ok(o)) => cell_agrees(&cell, *e, o),
                                     _ => false,
                                 };
                                 if !ok {
@@ -1343,6 +1361,37 @@ mod tests {
         };
         let c = compare(&m, None, &mut oracle, Shard::ALL);
         assert_eq!(c.failures, 1, "{}", report(&c));
+    }
+
+    /// T-AUTHZ-MATRIX, R-PR-14: an allowed coordinator acceptance on a
+    /// world whose request waits for it must complete. A guard refusal
+    /// agrees only where the world holds no such request. A denial is
+    /// judged as everywhere else.
+    #[test]
+    fn r_pr_14_t_authz_matrix_an_allowed_acceptance_must_complete() {
+        let guard = Observed::Refused(Some("I-07".to_owned()));
+        assert_eq!(class_of(&guard), ObservedClass::Guard);
+        let cell = |op: &'static str, state| CellKey {
+            op,
+            who: Who::Anonymous,
+            state: StateProfile::Proposal(state),
+            policy: Policy::SUPERSAFE,
+            session: Session {
+                login: None,
+                step_up: StepUp::Absent,
+                channel: Via::Web,
+            },
+        };
+        let accept = cell("payment.accept_milestones", StateTag::InExecution);
+        assert!(cell_agrees(&accept, Expected::Allow, &Observed::Completed));
+        assert!(!cell_agrees(&accept, Expected::Allow, &guard));
+        let granted = cell("payment.accept_milestones", StateTag::Granted);
+        assert!(cell_agrees(&granted, Expected::Allow, &guard));
+        let approve = cell("payment.approve", StateTag::InExecution);
+        assert!(cell_agrees(&approve, Expected::Allow, &guard));
+        let actor = Expected::Deny(AuthClass::Actor);
+        assert!(!cell_agrees(&accept, actor, &Observed::Completed));
+        assert!(!cell_agrees(&accept, actor, &guard));
     }
 
     /// T-AUTHZ-MATRIX, H-01: a `not_found` reply is classed by its rule.

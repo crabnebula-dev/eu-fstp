@@ -205,9 +205,8 @@ fn target_read(m: &Value) -> String {
         "round.vote" => format!("/cut-off-rounds/{}", id("round")),
         "admin.approve_activation" | "admin.override_activation" => "/admin/approvals".to_owned(),
         "contract.sign" => format!("/grants/{}/contract", id("proposal")),
-        "payment.review" | "payment.approve" | "payment.release" | "payment.confirm" => {
-            "/me/payment-queue".to_owned()
-        }
+        "payment.review" | "payment.accept" | "payment.approve" | "payment.release"
+        | "payment.confirm" => "/me/payment-queue".to_owned(),
         "notice.outcome" | "notice.irc_concern" => "/me/notices".to_owned(),
         "invitation.open" | "role.granted" => "/me/roles".to_owned(),
         other => panic!("no read for {other}"),
