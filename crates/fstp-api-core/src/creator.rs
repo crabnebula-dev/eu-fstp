@@ -67,7 +67,7 @@
 //! - A warning key is the canonical JSON text of the creator codec's key
 //!   form, so it names its check and subject exactly.
 //! - The shipped template catalogue is a copy of
-//!   `fstp_programme::shipped_templates`, which this crate cannot name. A
+//!   `fstp_programme::offered_templates`, which this crate cannot name. A
 //!   test of `fstp-api-testkit` checks the copy against the source.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -110,8 +110,8 @@ const PROGRAMME_NAME: &str = "identity.name";
 pub(crate) const PREVIEWS: [&str; 3] = ["guide", "public", "contract"];
 
 /// The shipped template catalogue: id, version and name, as
-/// `fstp_programme::shipped_templates` holds it (module documentation).
-pub(crate) const SHIPPED_TEMPLATES: &[(u128, u32, &str)] = &[(1, 1, "SuperSAFE")];
+/// `fstp_programme::offered_templates` holds it (module documentation).
+pub(crate) const SHIPPED_TEMPLATES: &[(u128, u32, &str)] = &[(1, 2, "SuperSAFE")];
 
 /// One creator, bridge or import operation that a person sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

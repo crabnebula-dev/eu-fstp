@@ -153,13 +153,13 @@ pub fn apply_start(p: ProgrammeId, base: &str, start: Value) -> Result<Op, ApiEr
     )
 }
 
-/// The start of the shipped SuperSAFE template, id 1 version 1
+/// The start of the shipped SuperSAFE template, id 1 version 2
 /// (`fstp_programme::SUPERSAFE_TEMPLATE`).
 pub fn supersafe_start() -> Value {
     Value::Object(object(vec![
         ("kind", s("template")),
         ("template", s("1")),
-        ("version", Value::Number(fstp_json::Number::from(1u32))),
+        ("version", Value::Number(fstp_json::Number::from(2u32))),
     ]))
 }
 

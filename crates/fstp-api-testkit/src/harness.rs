@@ -2020,10 +2020,10 @@ fn draft_revision(seed: &mut Seeder, _reader: AccountId, p: ProgrammeId) -> Resu
 /// field takes an acceptance; a policy field such as P-09 is saved with
 /// its value instead.
 fn pending_narratives(seed: &Seeder, p: ProgrammeId) -> Result<Vec<String>, String> {
-    let template = fstp_programme::shipped_templates()
+    let template = fstp_programme::offered_templates()
         .map_err(|e| format!("templates: {e:?}"))?
         .into_iter()
-        .find(|t| t.id == fstp_programme::SUPERSAFE_TEMPLATE && t.version.get() == 1)
+        .find(|t| t.id == fstp_programme::SUPERSAFE_TEMPLATE)
         .ok_or("no SuperSAFE template")?;
     let state = seed.ports.engine.state();
     let d = state

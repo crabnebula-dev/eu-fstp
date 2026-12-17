@@ -504,3 +504,28 @@ fn r_pg_02_restart_keeps_accepted_narrative_where_it_still_exists() {
     assert!(!unset(&cell, FieldId::ProgrammeScope), "the save is kept");
     assert!(unset(&cell, FieldId::P01), "the template's P-01 goes");
 }
+
+/// R-PG-02, P-81 (issue #102): a stored start from template version 1
+/// folds to the fields it set before P-81 existed, and version 2 adds
+/// P-81 alone.
+#[test]
+fn r_pg_02_p81_a_version_1_start_replays_without_the_minimum() {
+    let fields = |version: u32| {
+        let mut cell = forged();
+        let cmd = CreatorCommand::ApplyStart {
+            programme: P,
+            base: cell.head(),
+            start: StartingPoint::Template {
+                template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
+                version,
+            },
+        };
+        cell.run(&cmd, M1).unwrap_or_else(|f| panic!("{f:?}"));
+        cell.creator.draft(P).unwrap().set_fields()
+    };
+    let (before, now) = (fields(1), fields(2));
+    assert!(!before.contains(&FieldId::P81));
+    let added: Vec<FieldId> = now.difference(&before).copied().collect();
+    assert_eq!(added, vec![FieldId::P81]);
+    assert!(before.is_subset(&now));
+}

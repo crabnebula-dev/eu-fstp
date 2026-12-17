@@ -140,9 +140,12 @@ fn missing(key: &'static str) -> FromJsonError {
 
 /// The step members added after specs were first stored, as
 /// `(step, member)`. A spec or template text written before one existed
-/// lacks it, and it decodes as a gap (ADR-034 section 3). Every other
+/// lacks it, and it decodes as a gap (ADR-034 section 3, issue #102). Every other
 /// member stays required.
-const ADDED_LATER: &[(&str, &str)] = &[("funder", "coordinator_contact")];
+const ADDED_LATER: &[(&str, &str)] = &[
+    ("funder", "coordinator_contact"),
+    ("evaluation", "p81_min_open_period"),
+];
 
 /// Decodes the step member `key` of the step object `o` of step `step`:
 /// `null` is a gap, and so is a missing member of [`ADDED_LATER`].

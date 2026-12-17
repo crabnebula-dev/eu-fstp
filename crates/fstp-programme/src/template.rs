@@ -137,22 +137,46 @@ pub struct Template {
     pub spec: ProgrammeSpec,
 }
 
-/// The templates shipped with the platform.
+/// The version of the SuperSAFE template before P-81 (issue #102).
+const SUPERSAFE_BEFORE_P81: NonZeroU32 = NonZeroU32::MIN;
+/// The current version of the SuperSAFE template, which sets P-81.
+const SUPERSAFE_CURRENT: NonZeroU32 = SUPERSAFE_BEFORE_P81.saturating_add(1);
+
+/// Every template version shipped with the platform, oldest first. A
+/// stored `StartApplied` names its version and is read again on replay, so
+/// a version keeps the fields it had, and a changed fixture is a new one.
 pub fn shipped_templates() -> Result<Vec<Template>, DecodeError> {
     let fixture = supersafe_fixture()?;
     let mut spec = fixture.spec;
     for f in fixture.synthetic.keys() {
         spec.unset(*f);
     }
-    Ok(vec![Template {
+    let mut before_p81 = spec.clone();
+    before_p81.unset(FieldId::P81);
+    let supersafe = |version, spec| Template {
         id: SUPERSAFE_TEMPLATE,
-        version: NonZeroU32::MIN,
+        version,
         name: "SuperSAFE",
         publisher: Publisher::Platform,
         profile: FunderProfile::horizon_europe().reference(),
         licence: None,
         spec,
-    }])
+    };
+    Ok(vec![
+        supersafe(SUPERSAFE_BEFORE_P81, before_p81),
+        supersafe(SUPERSAFE_CURRENT, spec),
+    ])
+}
+
+/// The shipped templates a new draft may start from: the latest version of
+/// each. An older version stays in [`shipped_templates`] for replay only.
+pub fn offered_templates() -> Result<Vec<Template>, DecodeError> {
+    let all = shipped_templates()?;
+    Ok(all
+        .iter()
+        .filter(|t| !all.iter().any(|o| o.id == t.id && o.version > t.version))
+        .cloned()
+        .collect())
 }
 
 /// The canonical text of a template's spec, for its content digest.
@@ -182,12 +206,12 @@ mod tests {
             Ok(f) => f,
             Err(e) => panic!("{e}"),
         };
-        let templates = match shipped_templates() {
+        let templates = match offered_templates() {
             Ok(t) => t,
             Err(e) => panic!("{e}"),
         };
         let [t] = templates.as_slice() else {
-            panic!("expected one shipped template");
+            panic!("expected one offered template");
         };
         let want: BTreeSet<FieldId> = fixture.synthetic.keys().copied().collect();
         assert!(!want.is_empty());
