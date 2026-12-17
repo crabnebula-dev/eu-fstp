@@ -936,6 +936,12 @@ pub(crate) fn apply(
             if view.status != CallStatus::Approved {
                 return Err(FoldError::Inconsistent);
             }
+            // R-SB-05: the first writer of `rules` recorded the declaration
+            // rules, and a record before it has no `rules`.
+            let recorded = RulesVersion::APPLICANT_DECLARATION..=RulesVersion::CURRENT;
+            if rules.is_some_and(|r| !recorded.contains(&r)) {
+                return Err(FoldError::Inconsistent);
+            }
             let programme = view.programme;
             let expected = match state.calls.latest_published_seq(programme) {
                 None => Some(CallSeq::FIRST),

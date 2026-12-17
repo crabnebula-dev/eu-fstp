@@ -16,7 +16,7 @@ use fstp_api_testkit::fake::fixture::{AGENT, LEAD, PX};
 use fstp_api_testkit::matrix::Observed;
 use fstp_json::{Number, ToJson, Value};
 use fstp_mcp::Surface;
-use mcp_support::{McpCell, call, dec, obj, observed};
+use mcp_support::{McpCell, call, dec, list, listed_names, obj, observed};
 
 /// The submission path of PX.
 fn path() -> String {
@@ -241,5 +241,30 @@ fn r_sb_05_submit_with_two_declarations_is_refused() {
         let r = post(&c, &page);
         assert!(r.is_err(), "page form that also names {name}: {r:?}");
         assert_eq!(state(&c), "DRAFT");
+    }
+}
+
+/// R-SB-05: the listed tool names the declaration member and the tool that
+/// gives its version, so an MCP client can find both.
+#[test]
+fn r_sb_05_the_mcp_tool_names_the_declaration_and_its_source() {
+    let c = McpCell::new();
+    let token = c.token(LEAD, AGENT, [Scope::ProposalsRead, Scope::ProposalsBinding]);
+    let listed = list(&c.server(), Surface::Mcp, Credential::Bearer(token)).unwrap();
+    let names = listed_names(&listed);
+    assert!(names.iter().any(|n| n == "fstp_get_my_proposal"));
+    let description = listed
+        .as_object()
+        .and_then(|o| o.get("tools"))
+        .and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_object)
+        .find(|t| t.get("name").and_then(Value::as_str) == Some("fstp_submit_proposal"))
+        .and_then(|t| t.get("description"))
+        .and_then(Value::as_str)
+        .unwrap();
+    for needed in ["declaration", "wording", "fstp_get_my_proposal"] {
+        assert!(description.contains(needed), "{needed}: {description}");
     }
 }

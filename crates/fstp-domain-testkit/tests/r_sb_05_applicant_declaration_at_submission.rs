@@ -223,16 +223,8 @@ fn r_sb_05_fold_refuses_a_submission_without_the_declaration() {
 #[test]
 fn r_sb_05_fold_refuses_the_transition_without_the_submission() {
     let s = scenario_from(&all_drafts(), review_truth(machine_accounts())).unwrap();
-    let transition = Record::Transitioned(Transitioned {
-        proposal: PR4,
-        from: StateTag::Draft,
-        to: StateTag::Submitted,
-        row: Row::DraftToSubmitted,
-        actor: Actor::Account(lead_of(&all_drafts(), PR4)),
-        decision: None,
-    });
     let mut state = s.state().core.clone();
-    let r = fstp_domain::apply(&mut state, Seq::from_raw(u64::MAX), T0, &transition);
+    let r = fstp_domain::apply(&mut state, Seq::from_raw(u64::MAX), T0, &to_submitted());
     assert_eq!(r, Err(fstp_domain::engine::FoldError::Inconsistent));
     assert_eq!(
         fstp_domain::view::proposal_state(&state, PR4),
@@ -240,41 +232,116 @@ fn r_sb_05_fold_refuses_the_transition_without_the_submission() {
     );
 }
 
-/// R-SB-05: a call that is not published has frozen no rules version yet,
-/// so no proposal of it reaches SUBMITTED. Otherwise its publication would
-/// leave a submitted proposal without a declaration.
-#[test]
-fn r_sb_05_fold_refuses_the_transition_before_publication() {
+/// The state before the first call of the setup is published, with that
+/// call's publication and the next sequence number.
+fn before_publication() -> (State, Record, u64) {
     let s = scenario_from(&all_drafts(), review_truth(machine_accounts())).unwrap();
     let mut state = State::genesis();
-    let mut seq = 0u64;
-    let mut unpublished = None;
+    let mut seq = 1u64;
     for record in records_of(&s).unwrap() {
-        if let Record::CallPublished { call, .. } = &record {
-            unpublished = Some(*call);
-            break;
+        if matches!(record, Record::CallPublished { .. }) {
+            return (state, record, seq);
         }
-        seq += 1;
         fstp_domain::apply(&mut state, Seq::from_raw(seq), T0, &record).unwrap();
+        seq += 1;
     }
-    let lead = lead_of(&all_drafts(), PR4);
-    let created = Record::ProposalCreated {
-        proposal: PR4,
-        call: unpublished.unwrap(),
-        lead,
-        minor: false,
-    };
-    fstp_domain::apply(&mut state, Seq::from_raw(seq + 1), T0, &created).unwrap();
-    let transition = Record::Transitioned(Transitioned {
+    panic!("the setup publishes no call");
+}
+
+/// The transition of PR4 to SUBMITTED.
+fn to_submitted() -> Record {
+    Record::Transitioned(Transitioned {
         proposal: PR4,
         from: StateTag::Draft,
         to: StateTag::Submitted,
         row: Row::DraftToSubmitted,
-        actor: Actor::Account(lead),
+        actor: Actor::Account(lead_of(&all_drafts(), PR4)),
         decision: None,
-    });
-    let r = fstp_domain::apply(&mut state, Seq::from_raw(seq + 2), T0, &transition);
+    })
+}
+
+/// R-SB-05: a call that is not published has frozen no rules version yet,
+/// so the fold takes neither a submission nor the transition on it, with
+/// or without a declaration. The refused records leave no submission, so
+/// the proposal can still be submitted after the publication.
+#[test]
+fn r_sb_05_fold_refuses_a_submission_before_publication() {
+    let (mut state, published, seq) = before_publication();
+    let Record::CallPublished { call, .. } = published else {
+        panic!("not a publication");
+    };
+    let setup = all_drafts();
+    let created = Record::ProposalCreated {
+        proposal: PR4,
+        call,
+        lead: lead_of(&setup, PR4),
+        minor: false,
+    };
+    fstp_domain::apply(&mut state, Seq::from_raw(seq), T0, &created).unwrap();
+    let s = scenario_from(&setup, review_truth(machine_accounts())).unwrap();
+    let plan = records_of(&s)
+        .unwrap()
+        .into_iter()
+        .find(|r| matches!(r, Record::PlanVersionRecorded(p) if p.proposal == PR4))
+        .unwrap();
+    fstp_domain::apply(&mut state, Seq::from_raw(seq + 1), T0, &plan).unwrap();
+    for record in [
+        submitted(None),
+        submitted(Some(DECLARATION)),
+        to_submitted(),
+    ] {
+        let r = fstp_domain::apply(&mut state, Seq::from_raw(seq + 2), T0, &record);
+        assert_eq!(r, Err(fstp_domain::engine::FoldError::Inconsistent));
+        assert_eq!(fstp_domain::view::submission(&state, PR4), None);
+    }
+}
+
+/// R-SB-05: on a call published before issue 103 too, a proposal reaches
+/// SUBMITTED only after its `Submitted` record. Only the declaration in
+/// that record depends on the frozen rules.
+#[test]
+fn r_sb_05_a_legacy_call_also_needs_the_submission_record() {
+    let s = scenario_from(&all_drafts(), review_truth(machine_accounts())).unwrap();
+    let mut state = State::genesis();
+    let mut seq = 1u64;
+    for record in records_of(&s).unwrap() {
+        let legacy = Record::from_json(&legacy_json(&record)).unwrap();
+        fstp_domain::apply(&mut state, Seq::from_raw(seq), T0, &legacy).unwrap();
+        seq += 1;
+    }
+    let r = fstp_domain::apply(&mut state, Seq::from_raw(seq), T0, &to_submitted());
     assert_eq!(r, Err(fstp_domain::engine::FoldError::Inconsistent));
+    for record in [submitted(None), to_submitted()] {
+        fstp_domain::apply(&mut state, Seq::from_raw(seq), T0, &record).unwrap();
+        seq += 1;
+    }
+    let view = fstp_domain::view::submission(&state, PR4).unwrap();
+    assert_eq!(view.declaration, None);
+}
+
+/// R-SB-05: a publication names no rules version, as before issue 103, or
+/// one that a writer recorded: the first writer of the member recorded the
+/// declaration rules. Any other version is refused, so none can exempt a
+/// call from the declaration.
+#[test]
+fn r_sb_05_fold_refuses_a_rules_version_no_writer_recorded() {
+    let (state, published, seq) = before_publication();
+    let with = |version: Option<u16>| {
+        let mut record = published.clone();
+        if let Record::CallPublished { rules, .. } = &mut record {
+            *rules = version.map(RulesVersion);
+        }
+        fstp_domain::apply(&mut state.clone(), Seq::from_raw(seq), T0, &record)
+    };
+    assert_eq!(with(None), Ok(()));
+    assert_eq!(with(Some(RulesVersion::CURRENT.0)), Ok(()));
+    for version in [0, 1, 2, 3, RulesVersion::CURRENT.0 + 1, u16::MAX] {
+        assert_eq!(
+            with(Some(version)),
+            Err(fstp_domain::engine::FoldError::Inconsistent),
+            "rules version {version}"
+        );
+    }
 }
 
 /// R-SB-05: production and the independent reference judge every

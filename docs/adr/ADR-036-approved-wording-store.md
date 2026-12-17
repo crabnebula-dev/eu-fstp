@@ -131,7 +131,7 @@ R-SB-05 asks each applicant to declare on exclusion, EU sanctions, double fundin
 | Status of the texts | `TODO(legal)`. Each text says that its wording is pending legal review. Nothing in this table counts as approved |
 | Versions | Whole numbers from 1. A version's text never changes, and a test pins its SHA-256. A new text gets a new version, and older versions stay readable |
 | Known versions | `fstp_domain::proposal::DeclarationWording` lists the known versions and the current one, and the text table uses them. A test checks that every known version has a text. A new submission takes the current version only. Replay takes any known version and refuses others |
-| Replay | A proposal reaches SUBMITTED only on a published call. Where that call froze the declaration, its submission must hold one |
+| Replay | A submission folds only on a published call, and a proposal reaches SUBMITTED only after its submission, on every call. Where the call froze the declaration, the submission must hold one. A publication names no rules version, as before this change, or one that a writer recorded |
 | Programmes | One text for every programme for now |
 | How the page gets it | `proposal.view` sends `declaration: {version, text}` for a proposal in DRAFT. The submit page and an MCP client read the same member. The web catalogue holds no copy |
 | What a submission may name | The current version only, on the web, codec and MCP forms. Any other version is a bad request, so a record always names the text the server showed |
