@@ -348,7 +348,8 @@ test('r_sb_05_submit_stays_disabled_until_the_declaration_is_ticked', async ({ p
 
 /**
  * R-SB-05: while a submission waits for its answer, unticking and ticking
- * the declaration again does not enable a second one.
+ * the declaration again does not enable a second one. The receipt names
+ * the ethics answer that was sent, not one changed meanwhile.
  */
 test('r_sb_05_a_pending_submission_is_sent_once', async ({ page }) => {
   let answer = (): void => undefined;
@@ -370,7 +371,10 @@ test('r_sb_05_a_pending_submission_is_sent_once', async ({ page }) => {
   await declaration.check();
   await expect(confirm).toBeDisabled();
   await page.locator('form:has(#submit-confirm)').evaluate((f) => f.dispatchEvent(new Event('submit', { cancelable: true })));
+  await page.locator('#ethics-declared').check();
   answer();
   await expect(confirm).toHaveCount(0);
+  expect(JSON.parse(posts()[0]?.body ?? '{}')).toMatchObject({ ethics: 'none' });
+  await expect(page.locator('dl.facts')).toContainText('Recorded: no ethics issue.');
   expect(posts(), 'one submission is sent').toHaveLength(1);
 });

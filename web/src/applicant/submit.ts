@@ -202,9 +202,10 @@ function form(f: Frame, id: string, wording: DeclarationWording, done: (ethics: 
     summary.hidden = true;
     summaryList.replaceChildren();
     const versions = { notice_version: NOTICE_VERSIONS.submission, declaration_version: String(wording.version) };
-    const body: Body = declared.input.checked
-      ? { ethics: "declared", ethics_details: issue, ...versions }
-      : { ethics: "none", ...versions };
+    // The receipt names the answer sent, even if the form changes meanwhile.
+    const ethicsSent = declared.input.checked ? "declared" : "none";
+    const body: Body =
+      ethicsSent === "declared" ? { ethics: ethicsSent, ethics_details: issue, ...versions } : { ethics: ethicsSent, ...versions };
     pending = true;
     syncConfirm();
     run(f, async () => {
@@ -215,7 +216,7 @@ function form(f: Frame, id: string, wording: DeclarationWording, done: (ethics: 
         showFailure(f, r.failure);
         return;
       }
-      done(declared.input.checked ? "declared" : "none");
+      done(ethicsSent);
     });
   });
   return el;
