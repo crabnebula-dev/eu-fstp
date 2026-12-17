@@ -485,5 +485,8 @@ test("r_pc_03_p81_refused_publication_says_why_in_words", () => {
   const unreadable = refusedText("P-81", { "P-81": "unreadable" });
   assert(unreadable.includes("could not be read"), "an unreadable minimum says so");
   assert(!unreadable.includes("less time"), "a later deadline would not help");
+  const below = refusedText("P-81", { "P-81": "below_profile" });
+  assert(below.includes("funder profile") && below.includes("2 months"), "a save says what the profile allows");
+  assert(!below.includes("P-81"), "no spec id in the message");
   assert(refusedText("R-PC-03", undefined).includes("R-PC-03"), "any other rule keeps its name");
 });
