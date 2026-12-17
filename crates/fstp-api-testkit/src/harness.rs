@@ -5384,6 +5384,35 @@ mod m5_api_tests {
         );
     }
 
+    /// The fake wallet and QTSP, with the name of each call in order.
+    struct CountingPort {
+        inner: fstp_contract::fake::FakeTrustServices,
+        calls: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    }
+
+    impl fstp_contract::SignaturePort for CountingPort {
+        fn certificate_chain(
+            &self,
+            route: fstp_contract::Route,
+            signer: &fstp_contract::SignerRef,
+            at: i64,
+        ) -> Result<Vec<Vec<u8>>, fstp_contract::SignatureError> {
+            self.calls.lock().unwrap().push("certificate_chain");
+            self.inner.certificate_chain(route, signer, at)
+        }
+
+        fn sign(
+            &self,
+            route: fstp_contract::Route,
+            signer: &fstp_contract::SignerRef,
+            signed_attributes: &[u8],
+            at: i64,
+        ) -> Result<Vec<u8>, fstp_contract::SignatureError> {
+            self.calls.lock().unwrap().push("sign");
+            self.inner.sign(route, signer, signed_attributes, at)
+        }
+    }
+
     /// I-30, R-CT-01, R-CT-04, R-NG-03, R-RP-03, R-RP-04, I-44: from
     /// NEGOTIATION, the amount is determined, accepted and approved; the
     /// contract is drafted, a clause change agreed, sent and signed by
@@ -5401,10 +5430,14 @@ mod m5_api_tests {
         // X.509 validity needs a calendar instant: 2027-01-01T00:00:00Z.
         seed.at(1_798_761_600 * SECOND);
         let fake = fstp_contract::fake::FakeTrustServices::new(seed.now / SECOND).unwrap();
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
         let trust = fake.trusted_list();
         seed.core = Arc::new(fstp_api_core::port::api_core_with_signing(
             seed.ports.clone(),
-            Box::new(fake),
+            Box::new(CountingPort {
+                inner: fake,
+                calls: calls.clone(),
+            }),
             Box::new(trust),
         ));
         seed.api(
@@ -5514,6 +5547,9 @@ mod m5_api_tests {
             let r = seed.api(LEAD, POST, &format!("/contracts/{k}/signature"), &body);
             assert!(r.is_err(), "a declaration without a known wording: {r:?}");
         }
+        // Each refusal came before the signature port was asked.
+        let port = || calls.lock().unwrap().clone();
+        assert_eq!(port(), Vec::<&str>::new());
         let view = read(&mut seed, LEAD, &format!("/grants/{}/contract", x.raw()));
         assert!(
             !view.to_compact().contains("\"signed\":true"),
@@ -5531,6 +5567,7 @@ mod m5_api_tests {
         let path = format!("/grants/{}/contract", x.raw());
         assert_eq!(declaration(&read(&mut seed, PM, &path)), None);
         sign_lead(&mut seed, Some(1)).unwrap();
+        assert_eq!(port(), ["certificate_chain", "sign"]);
         let pending = read(&mut seed, LEAD, &path);
         assert_eq!(declaration(&pending), None, "signed, so nothing to declare");
         if pending.to_compact().contains("\"guardian\"") {
