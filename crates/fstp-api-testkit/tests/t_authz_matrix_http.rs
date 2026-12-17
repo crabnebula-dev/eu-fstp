@@ -177,7 +177,7 @@ fn t_authz_matrix_http() {
 /// sections 3.7 and 3.9 as this file's [`observe`] does, so the HTTP
 /// channel's reading is the one its self-tests pin.
 #[test]
-fn t_authz_matrix_http_harness_reads_replies_as_observe() {
+fn t_authz_http_matrix_harness_reads_replies_as_observe() {
     use matrix::Observed;
     let cases: [(u16, &[u8]); 5] = [
         (200, b"{\"items\":[]}"),
@@ -206,7 +206,7 @@ fn t_authz_matrix_http_harness_reads_replies_as_observe() {
 /// T-AUTHZ-MATRIX: [`observe`] reads every reply shape of design sections
 /// 3.7 and 3.9.
 #[test]
-fn t_authz_matrix_http_observe_reads_every_reply_shape() {
+fn t_authz_http_matrix_observe_reads_every_reply_shape() {
     let cases: [(u16, &[u8], HttpOutcome); 10] = [
         (200, b"{\"items\":[]}", HttpOutcome::Done),
         (201, b"", HttpOutcome::Done),
@@ -257,7 +257,7 @@ fn class_of(key: &str) -> Option<Class> {
 /// T-AUTHZ-MATRIX: [`agrees`] holds exactly for the pairs design section
 /// 8.3 allows, in both directions.
 #[test]
-fn t_authz_matrix_http_agreement_is_two_way() {
+fn t_authz_http_matrix_agreement_is_two_way() {
     let refused = |r: &str| HttpOutcome::Refused(r.to_owned());
     let csrf = HttpOutcome::Adapter("ADR-014".to_owned());
     let cases: Vec<(Want<Class>, HttpOutcome, bool)> = vec![

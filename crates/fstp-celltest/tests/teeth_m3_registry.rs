@@ -1939,6 +1939,34 @@ fn ci_test_step_judges_each_cargo_invocation_on_its_own() {
     assert!(run_test_step("step-passed", [passed, passed], [0, 0]).0);
 }
 
+/// Each shard runs every test that its part's filter selects, so a part
+/// with shards selects the one test that reads its shard.
+#[test]
+fn ci_each_sharded_part_selects_only_its_matrix_test() {
+    let parts = ci_parts();
+    let placed = placements(&parts);
+    let mut seen = Vec::new();
+    for p in parts.iter().filter(|p| !p.shards.is_empty()) {
+        let tests: Vec<&str> = placed
+            .iter()
+            .filter(|(_, _, runs)| runs.contains(&p.name))
+            .map(|(_, name, _)| name.as_str())
+            .collect();
+        seen.push((p.name.as_str(), tests));
+    }
+    assert_eq!(
+        seen,
+        [
+            (
+                "matrix-mcp",
+                vec!["i84_t_authz_matrix_mcp_equals_channel_policy_of_web"]
+            ),
+            ("matrix-http", vec!["t_authz_matrix_http"]),
+            ("matrix-direct", vec!["t_authz_matrix_direct"]),
+        ]
+    );
+}
+
 /// TH-26, CI tiers (Daniel, 2026-11-16): the fuzz smoke runs every fuzz
 /// target on both tiers, and the tiers differ only in the time per
 /// target. The full tier keeps 60 s, and the light tier can only shorten
