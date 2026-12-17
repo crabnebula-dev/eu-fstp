@@ -1225,15 +1225,15 @@ pub fn guide_world() -> Result<GuideWorld, String> {
     };
     let mut steps = setup.steps()?;
     for s in &mut steps {
+        // The setup's calls are open for about 46 days. The Horizon Europe
+        // policy asks for two months (P-81), so these last 90 days.
+        if let fstp_domain::Command::DraftCall { deadline, .. } = &mut s.cmd {
+            *deadline = Timestamp::from_micros(90 * 86_400 * 1_000_000);
+        }
         if let fstp_domain::Command::CreateProgramme { policy } = &mut s.cmd {
             let p21 = policy.frozen.p21.clone();
             let mut v = compiled.policy.clone();
             v.frozen.p21 = p21;
-            // The setup's calls are open for about 46 days from the epoch,
-            // so the setup's P-81, which sets no minimum, stays too.
-            if let Some(p81) = policy.live.opaque.get(&ParamId::P81) {
-                let _ = v.live.opaque.insert(ParamId::P81, p81.clone());
-            }
             **policy = v;
         }
     }
