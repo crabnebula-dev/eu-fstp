@@ -103,8 +103,11 @@ fn run_signed(
     run(store, &cmd, actor)
 }
 
-fn bound(revision0: Digest) -> Option<SignatureDeclaration> {
+/// The declaration made for `version` of the contract.
+fn bound(version: u32, revision0: Digest) -> Option<SignatureDeclaration> {
     Some(SignatureDeclaration {
+        contract: C,
+        version,
         revision0,
         wording: WORDING,
     })
@@ -132,12 +135,12 @@ fn r_ct_02_declaration_for_another_version_is_refused() {
     let mut store = ContractStore::default();
     sent(&mut store, 1, d(2));
     sent(&mut store, 2, d(3));
-    let stale = sign(&store, 2, "lead", 20, bound(d(2)));
+    let stale = sign(&store, 2, "lead", 20, bound(2, d(2)));
     assert_eq!(
         decide(&store, &stale, Some(LEAD)),
         Err(ContractRefusal::DeclarationNotBound)
     );
-    let records = run_signed(&mut store, 2, "lead", 20, bound(d(3)), LEAD);
+    let records = run_signed(&mut store, 2, "lead", 20, bound(2, d(3)), LEAD);
     assert_eq!(
         records.first(),
         Some(&ContractRecord::DeclarationConfirmed {
@@ -155,6 +158,31 @@ fn r_ct_02_declaration_for_another_version_is_refused() {
     assert_eq!(records.len(), 2);
     let v2 = store.contract(C).unwrap().version(2).unwrap();
     assert!(v2.declared("lead") && v2.signed("lead"));
+}
+
+/// Two versions may have the same revision 0. A declaration made for the
+/// first one still does not serve the second.
+#[test]
+fn r_ct_02_declaration_for_a_version_with_equal_bytes_is_refused() {
+    let mut store = ContractStore::default();
+    sent(&mut store, 1, d(2));
+    let first = bound(1, d(2));
+    sent(&mut store, 2, d(2));
+    let stale = sign(&store, 2, "lead", 20, first);
+    assert_eq!(
+        decide(&store, &stale, Some(LEAD)),
+        Err(ContractRefusal::DeclarationNotBound)
+    );
+    let other = first.map(|x| SignatureDeclaration {
+        contract: ContractId::from_raw(2),
+        version: 2,
+        ..x
+    });
+    let elsewhere = sign(&store, 2, "lead", 20, other);
+    assert_eq!(
+        decide(&store, &elsewhere, Some(LEAD)),
+        Err(ContractRefusal::DeclarationNotBound)
+    );
 }
 
 /// R-SB-05, ADR-036 section 10: a new declaration names the current
@@ -175,6 +203,8 @@ fn r_ct_02_declaration_names_a_known_wording_version() {
         let wording = DeclarationWording(n);
         assert!(!wording.is_known(), "non-vacuity: {n} has no text");
         let declaration = SignatureDeclaration {
+            contract: C,
+            version: 1,
             revision0: d(2),
             wording,
         };
@@ -201,7 +231,7 @@ fn r_ct_02_declaration_names_a_known_wording_version() {
 fn r_ct_02_other_parties_do_not_declare() {
     let mut store = ContractStore::default();
     sent(&mut store, 1, d(2));
-    let guardian = sign(&store, 1, "guardian", 20, bound(d(2)));
+    let guardian = sign(&store, 1, "guardian", 20, bound(1, d(2)));
     assert_eq!(
         decide(&store, &guardian, Some(GUARDIAN)),
         Err(ContractRefusal::DeclarationUnexpected)
@@ -216,8 +246,8 @@ fn r_ct_02_other_parties_do_not_declare() {
             .unwrap()
             .declared("guardian")
     );
-    run_signed(&mut store, 1, "lead", 21, bound(d(2)), LEAD);
-    let signatory = sign(&store, 1, "signatory", 22, bound(d(2)));
+    run_signed(&mut store, 1, "lead", 21, bound(1, d(2)), LEAD);
+    let signatory = sign(&store, 1, "signatory", 22, bound(1, d(2)));
     assert_eq!(
         decide(&store, &signatory, Some(SIGNATORY)),
         Err(ContractRefusal::DeclarationUnexpected)
@@ -280,7 +310,7 @@ fn r_ct_02_fold_refuses_unbound_declaration_records() {
         apply(&mut repeat, &rec("lead", d(2))),
         refused(ContractRefusal::DeclarationUnexpected)
     );
-    run_signed(&mut store, 1, "lead", 20, bound(d(2)), LEAD);
+    run_signed(&mut store, 1, "lead", 20, bound(1, d(2)), LEAD);
     assert_eq!(
         apply(&mut store, &rec("lead", d(2))),
         refused(ContractRefusal::DeclarationUnexpected)
@@ -335,8 +365,11 @@ fn r_ct_02_every_lead_signature_has_a_bound_declaration() {
                 };
                 let declaration = match g.usize_in(0..=3) {
                     0 => None,
-                    1 => bound(d(g.u8_in(0..=3))),
-                    _ => bound(r0),
+                    1 => bound(
+                        u32::from(g.u8_in(1..=u8::try_from(version).unwrap())),
+                        d(g.u8_in(0..=3)),
+                    ),
+                    _ => bound(version, r0),
                 };
                 let cmd = sign(&store, version, party, g.u8_in(10..=250), declaration);
                 let Ok(records) = decide(&store, &cmd, Some(actor)) else {

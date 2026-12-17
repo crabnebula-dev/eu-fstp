@@ -954,6 +954,7 @@ fn lead_must_declare(v: &fstp_contract::Version, account: AccountId) -> bool {
 /// must not send it.
 fn signature_declaration(
     op: &Op,
+    contract: ContractId,
     v: &fstp_contract::Version,
     role: PartyRole,
 ) -> Result<Option<SignatureDeclaration>, ApiError> {
@@ -980,7 +981,9 @@ fn signature_declaration(
         (true, Some((n, w))) if n != v.number || w != DeclarationWording::CURRENT => {
             Err(ApiError::refused(ErrorCode::Refused, "declaration"))
         }
-        (true, Some((_, wording))) => Ok(Some(SignatureDeclaration {
+        (true, Some((version, wording))) => Ok(Some(SignatureDeclaration {
+            contract,
+            version,
             revision0: *v.revisions().first().ok_or_else(wrong_state)?,
             wording,
         })),
@@ -1016,7 +1019,7 @@ async fn sign<P: Seams>(
     let version = v.number;
     // The declaration is checked before the signature port runs, so no
     // signature is created for a lead who did not confirm it.
-    let declaration = signature_declaration(op, v, me.role)?;
+    let declaration = signature_declaration(op, contract, v, me.role)?;
     let Some(signing) = call.st.signing.clone() else {
         // 12.1 Q2: no production adapter yet, and nothing falls back.
         return Err(ApiError::refused(ErrorCode::Unavailable, "signature_port"));

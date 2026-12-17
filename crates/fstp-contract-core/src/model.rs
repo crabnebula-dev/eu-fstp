@@ -143,10 +143,15 @@ pub enum ChangeStatus {
 
 /// The applicant declaration a lead repeats when signing
 /// (`contracts.md` Declaration at signature). It binds the declaration
-/// to one sent version: `revision0` is that version's revision 0, which
-/// `Send` froze (I-30).
+/// to one sent version: the contract and version it was made for, and
+/// that version's revision 0, which `Send` froze (I-30). Two versions
+/// may have the same revision 0, so the digest alone does not name one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SignatureDeclaration {
+    /// The contract the lead confirmed for.
+    pub contract: ContractId,
+    /// The version the lead confirmed for.
+    pub version: u32,
     /// SHA-256 of revision 0 of the version being signed.
     pub revision0: Digest,
     /// The version of the approved wording the lead confirmed, as a

@@ -666,6 +666,8 @@ impl ToJson for crate::decide::ContractCommand {
                     "declaration",
                     declaration.map_or(Value::Null, |d| {
                         let mut dj = Object::new();
+                        dj.insert("contract", id(d.contract.raw()));
+                        dj.insert("version", d.version.to_json());
                         dj.insert("revision0", d.revision0.to_json());
                         dj.insert("wording", d.wording.0.to_json());
                         Value::Object(dj)

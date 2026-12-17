@@ -183,8 +183,8 @@ pub enum ContractRefusal {
     /// The lead signs without repeating the applicant declaration
     /// (`contracts.md` Declaration at signature).
     DeclarationMissing,
-    /// The declaration names another revision 0 than the version being
-    /// signed, so it was confirmed for other terms.
+    /// The declaration names another contract, version or revision 0 than
+    /// the version being signed, so it was confirmed for other terms.
     DeclarationNotBound,
     /// The declaration names a wording version a new one may not name, or
     /// a recorded one names a version without a text (R-SB-05).
@@ -270,7 +270,8 @@ fn declaration_record(
         };
     }
     let d = declaration.ok_or(ContractRefusal::DeclarationMissing)?;
-    if v.revisions.first() != Some(&d.revision0) {
+    if d.contract != contract || d.version != v.number || v.revisions.first() != Some(&d.revision0)
+    {
         return Err(ContractRefusal::DeclarationNotBound);
     }
     if d.wording != DeclarationWording::CURRENT {

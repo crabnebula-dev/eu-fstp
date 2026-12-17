@@ -47,10 +47,12 @@ fn digest(g: &mut Gen) -> Digest {
     Digest::from_bytes(fstp_crypto::sha256(&g.bytes(1..=8)))
 }
 
-/// The lead's declaration bound to `revision0` (`contracts.md` Declaration
-/// at signature).
-fn declared(revision0: Digest) -> SignatureDeclaration {
+/// The lead's declaration for `version` of `contract`, bound to
+/// `revision0` (`contracts.md` Declaration at signature).
+fn declared(contract: ContractId, version: u32, revision0: Digest) -> SignatureDeclaration {
     SignatureDeclaration {
+        contract,
+        version,
         revision0,
         wording: fstp_domain::proposal::DeclarationWording(1),
     }
@@ -85,9 +87,13 @@ fn command(g: &mut Gen, store: &ContractStore) -> (ContractCommand, AccountId) {
         .and_then(|v| v.revisions().first().copied());
     let declaration = match (field.as_str(), g.usize_in(0..=7)) {
         ("lead", 0) => None,
-        ("lead", 1) => Some(declared(digest(g))),
-        ("lead", _) => Some(declared(revision0.unwrap_or_else(|| digest(g)))),
-        (_, 0) => Some(declared(digest(g))),
+        ("lead", 1) => Some(declared(contract, version, digest(g))),
+        ("lead", _) => Some(declared(
+            contract,
+            version,
+            revision0.unwrap_or_else(|| digest(g)),
+        )),
+        (_, 0) => Some(declared(contract, version, digest(g))),
         _ => None,
     };
     match g.usize_in(0..=7) {
@@ -300,7 +306,8 @@ fn sign(
 ) {
     let v = store.contract(c).unwrap().version(version).unwrap();
     let base = *v.revisions().last().unwrap();
-    let declaration = (party == "lead").then(|| declared(*v.revisions().first().unwrap()));
+    let declaration =
+        (party == "lead").then(|| declared(c, version, *v.revisions().first().unwrap()));
     run(
         store,
         ContractCommand::ApplySignature {
@@ -523,7 +530,7 @@ fn i30_termination_and_party_checks() {
         revision: Digest::from_bytes([20; 32]),
         signer_certificate: Digest::from_bytes([9; 32]),
         report: Digest::from_bytes([8; 32]),
-        declaration: Some(declared(Digest::from_bytes([2; 32]))),
+        declaration: Some(declared(c, 1, Digest::from_bytes([2; 32]))),
     };
     assert_eq!(
         decide(&store, &forged, Some(PM)),

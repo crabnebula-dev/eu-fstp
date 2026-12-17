@@ -60,7 +60,7 @@ Signature validation covers the certificate chain against the EU trusted lists a
 The applicant lead makes the applicant declaration of R-SB-05 again before signing: not excluded, not under EU sanctions, not double funded, and the information given is correct. The SuperSAFE MoU repeats the same declaration.
 
 - The lead confirms the declaration on the contract page, for the version shown.
-- The confirmation is bound to that version through the digest of its revision 0, which `Send` froze (I-30). It records the wording version confirmed.
+- The confirmation names that contract and version, and the digest of its revision 0, which `Send` froze (I-30). It records the wording version confirmed.
 - The server sends the text and version of the submission declaration to a lead who still has to sign, and takes no other version (ADR-036 section 10). Replay takes any known version and refuses others.
 - A lead signature without a confirmation bound to the version being signed is refused. Confirming for one version does not carry over to a later one.
 - Other parties do not declare. The guardian of a minor signs without a declaration of their own.
