@@ -919,7 +919,7 @@ fn r_pg_02_list_programmes_lists_the_tenant_programmes() {
 }
 
 /// R-PG-02, design sections 3.1 and 3.2: the template catalogue offers
-/// the shipped SuperSAFE template, id 1 at version 1, as
+/// the shipped SuperSAFE template, id 1 at version 2, as
 /// `{templates: [{id, version, name}]}`.
 #[test]
 fn r_pg_02_list_templates_offers_the_shipped_supersafe_template() {
@@ -934,7 +934,7 @@ fn r_pg_02_list_templates_offers_the_shipped_supersafe_template() {
         .iter()
         .find(|r| r.get("id").and_then(Value::as_str) == Some("1"))
         .unwrap_or_else(|| panic!("no template 1 in {}", body.to_compact()));
-    assert_eq!(supersafe.get("version").and_then(Value::as_u64), Some(1));
+    assert_eq!(supersafe.get("version").and_then(Value::as_u64), Some(2));
     assert!(supersafe.get("name").and_then(Value::as_str).is_some());
 }
 
@@ -976,7 +976,7 @@ fn r_pg_02_apply_start_template_builds_apply_start() {
             base: before,
             start: StartingPoint::Template {
                 template: fstp_creator::TemplateId::from_raw(1),
-                version: 1,
+                version: 2,
             },
         }
     );
