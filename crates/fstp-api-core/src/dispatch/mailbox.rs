@@ -498,11 +498,11 @@ fn payments<P: Seams>(call: &Call<'_, P>, account: AccountId, out: &mut Vec<Mail
         let holds = |set: &BTreeSet<ProgrammeId>| programme.is_some_and(|p| set.contains(&p));
         // R-PR-13, I-98, SoD-19: finance sees an accepted request once its
         // deliverables are accepted, unless it accepted some of them. While a
-        // milestone waits for outcomes the request stays with its reviewers,
-        // as the line review view and the queue have it. A rejection sends
+        // milestone waits for outcomes the request stays with the reviewers
+        // who can still act, as the line review view and the queue have it. A rejection sends
         // it to neither.
         let ready = fstp_domain::payment::deliverables_ready(core, s.request);
-        let open = super::grant_lists::deliverables_open(core, s.request);
+        let open = fstp_domain::payment::deliverables_wait_for(core, s.request, account);
         let delivered_by_me = payments.deliverable_acceptors(s.request).contains(&account);
         // R-PR-14, I-99, SoD-20: then the coordinator accepts the milestones,
         // unless they decided a line or deliverable of the request. Finance

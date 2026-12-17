@@ -316,12 +316,16 @@ impl ToJson for LineRow {
 pub struct DeliverableRow {
     /// The milestone.
     pub milestone: MilestoneId,
-    /// `open`, `accepted` or `rejected`.
+    /// `open`, `accepted`, `changes_requested` or `rejected`.
     pub status: &'static str,
     /// The distinct reviewers who accepted them so far.
     pub acceptances: u64,
     /// The acceptances P-80 asks for.
     pub needed: u64,
+    /// Whether the caller accepted them, so they decide nothing more here.
+    pub accepted_by_me: bool,
+    /// Why they were returned or rejected, for the grantee's own team.
+    pub reason: Option<String>,
 }
 
 impl ToJson for DeliverableRow {
@@ -337,6 +341,8 @@ impl ToJson for DeliverableRow {
             "needed",
             Value::Number(fstp_json::Number::from(self.needed)),
         );
+        let _ = o.insert("accepted_by_me", Value::Bool(self.accepted_by_me));
+        let _ = o.insert("reason", nullable(self.reason.as_deref(), Value::from));
         Value::Object(o)
     }
 }
@@ -455,6 +461,8 @@ pub(crate) fn samples() -> Vec<GrantModel> {
             status: "open",
             acceptances: 1,
             needed: 2,
+            accepted_by_me: true,
+            reason: None,
         }],
         milestones_accepted: false,
     };

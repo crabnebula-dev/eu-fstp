@@ -230,10 +230,15 @@ pub(super) fn party_role(r: PartyRole) -> &'static str {
     }
 }
 
-/// The row of `s`, with the committee outcome on each milestone's
-/// deliverables read from `core` (R-PR-13). It is empty when P-80 cannot be
-/// read, which also holds the approval back (I-98).
-pub(super) fn request_row(core: &fstp_domain::State, s: &RequestSummary) -> RequestRow {
+/// The row of `s` as `account` reads it, with the committee outcome on each
+/// milestone's deliverables read from `core` (R-PR-13). It is empty when
+/// P-80 cannot be read, which also holds the approval back (I-98). It
+/// gives no reason of an outcome: `payment.status` adds that.
+pub(super) fn request_row(
+    core: &fstp_domain::State,
+    s: &RequestSummary,
+    account: AccountId,
+) -> RequestRow {
     use fstp_domain::payment::DeliverableStatus;
     let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
     let deliverables = fstp_domain::payment::deliverables_of(core, s.request)
@@ -259,6 +264,10 @@ pub(super) fn request_row(core: &fstp_domain::State, s: &RequestSummary) -> Requ
                 status,
                 acceptances: count(acceptances),
                 needed: count(needed),
+                accepted_by_me: core
+                    .payments()
+                    .accepted_deliverables(s.request, milestone, account),
+                reason: None,
             }
         })
         .collect();
@@ -398,17 +407,52 @@ pub(super) fn read<P: Seams>(
                     .unwrap_or_default(),
             })
         }
-        ReadKind::GetPaymentStatus => GrantModel::Payments(
-            state
-                .core
-                .payments()
-                .summaries()
-                .filter(|s| s.grant == p)
-                .map(|s| request_row(&state.core, &s))
-                .collect(),
-        ),
+        ReadKind::GetPaymentStatus => GrantModel::Payments(payment_status(call, p, account)),
         _ => return Err(bad()),
     })
+}
+
+/// `payment.status` of grant `p`. A milestone whose deliverables were
+/// returned or rejected shows that outcome. The grantee's own team, whom
+/// the outcome addresses, also reads its reason (R-PR-13). The other
+/// readers of the view get no reason, and neither does anyone when the
+/// text was erased.
+fn payment_status<P: Seams>(
+    call: &Call<'_, P>,
+    p: ProposalId,
+    account: AccountId,
+) -> Vec<RequestRow> {
+    use crate::journal::DeliverableReturn;
+    use fstp_access::ReadRule;
+    let state = &call.state;
+    let mut rows: Vec<RequestRow> = state
+        .core
+        .payments()
+        .summaries()
+        .filter(|s| s.grant == p)
+        .map(|s| request_row(&state.core, &s, account))
+        .collect();
+    let team = matches!(
+        super::grant_lists::cleared(call, ReadKind::GetPaymentStatus, p),
+        Some(ReadRule::Team | ReadRule::FormerTeam)
+    );
+    let content = super::lock(&call.st.content);
+    let journal = super::journal(call);
+    for row in &mut rows {
+        for d in &mut row.deliverables {
+            let Some(back) = journal.deliverable_return(row.request, d.milestone) else {
+                continue;
+            };
+            d.status = match back {
+                DeliverableReturn::ChangesRequested(_) => "changes_requested",
+                DeliverableReturn::Rejected(_) => "rejected",
+            };
+            if team {
+                d.reason = content.text(back.reason()).map(str::to_owned);
+            }
+        }
+    }
+    rows
 }
 
 /// The caller's own payment work: line review on grants with an active
@@ -434,12 +478,16 @@ fn queue(state: &EngineState, account: AccountId, now: Timestamp) -> Vec<QueueRo
         let task = match s.status {
             RequestStatus::UnderReview if reviews.contains(&s.grant) => Some("review"),
             // R-PR-13: an accepted request stays with its reviewers while the
-            // deliverables of a milestone wait for them. I-98, SoD-19: it
+            // deliverables of a milestone wait for their own outcome (P-80). I-98, SoD-19: it
             // reaches finance once they are accepted, but not a finance
             // approver who accepted some of them.
             RequestStatus::Accepted
                 if reviews.contains(&s.grant)
-                    && super::grant_lists::deliverables_open(&state.core, s.request) =>
+                    && fstp_domain::payment::deliverables_wait_for(
+                        &state.core,
+                        s.request,
+                        account,
+                    ) =>
             {
                 Some("review")
             }
@@ -479,7 +527,7 @@ fn queue(state: &EngineState, account: AccountId, now: Timestamp) -> Vec<QueueRo
         if let Some(task) = task {
             out.push(QueueRow {
                 task,
-                request: request_row(&state.core, &s),
+                request: request_row(&state.core, &s, account),
             });
         }
     }

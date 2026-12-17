@@ -934,6 +934,14 @@ fn check_command(f: &CmdForm, request: &Object, members: Vec<&str>) -> Result<()
             _ => return Err(bad()),
         }
     }
+    // R-PR-13: a returned or rejected deliverable names its reason. The
+    // grantee reads it, so a blank one is refused before it is stored.
+    if f.kind == CommandKind::DecideDeliverables
+        && let Some(Value::String(reason)) = at(request, "outcome.reason")
+        && reason.trim().is_empty()
+    {
+        return Err(bad());
+    }
     if let Some(v) = request.get("approval")
         && !v.is_null()
         && !param_ok("approval", v)

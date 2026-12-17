@@ -5703,6 +5703,10 @@ mod m5_api_tests {
     }
 }
 
+/// R-PR-13, I-98: the committee outcome on deliverables on the matrix
+/// worlds (`payment-requests.md` Deliverable acceptance).
+#[cfg(test)]
+mod deliverables_tests;
 /// The M5 reads follow-up through the API (`docs/handoff/m5-ui.md`).
 #[cfg(test)]
 #[path = "harness_m5_reads.rs"]

@@ -45,10 +45,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use fstp_domain::command::{Command as Core, DeclarationSubject};
 use fstp_domain::decision::Vote;
 use fstp_domain::id::{
-    AccountId, AssignmentId, CallId, DecisionId, LineId, PlanVersionId, ProposalId, RequestId,
-    TextRef,
+    AccountId, AssignmentId, CallId, DecisionId, LineId, MilestoneId, PlanVersionId, ProposalId,
+    RequestId, TextRef,
 };
-use fstp_domain::payment::LineEvidence;
+use fstp_domain::payment::{DeliverableOutcome, LineEvidence};
 use fstp_domain::record::{Declared, Record as CoreRecord};
 use fstp_domain::scoring::ScoreKey;
 use fstp_domain::time::Timestamp;
@@ -57,6 +57,25 @@ use fstp_ledger::{Entry, Seq};
 
 /// The most proposals the projection tracks.
 const MAX_PROPOSALS: usize = 100_000;
+
+/// A committee outcome that does not accept the deliverables of a
+/// milestone, with its recorded reason (R-PR-13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeliverableReturn {
+    /// Changes requested: the request went back to the grantee.
+    ChangesRequested(TextRef),
+    /// Rejected: the request can no longer be paid.
+    Rejected(TextRef),
+}
+
+impl DeliverableReturn {
+    /// The reason the reviewer gave.
+    pub(crate) const fn reason(self) -> TextRef {
+        match self {
+            DeliverableReturn::ChangesRequested(r) | DeliverableReturn::Rejected(r) => r,
+        }
+    }
+}
 
 /// The most plan versions or revisions of one proposal it tracks.
 const MAX_PLANS: usize = 1_000;
@@ -203,6 +222,9 @@ pub(crate) struct Journal {
     /// Lane m5/polish-access: the evidence of each line of each payment
     /// request this core recorded, for the line review view (R-PR-08).
     evidence: BTreeMap<RequestId, Vec<(LineId, LineEvidence)>>,
+    /// The outcome that returned or rejected the deliverables of each
+    /// milestone of a payment request, with its reason (R-PR-13).
+    returns: BTreeMap<RequestId, BTreeMap<MilestoneId, DeliverableReturn>>,
     /// Lane m5/retention (P-41): when each payment request was confirmed
     /// as paid. Retention of a grant starts at its last confirmation.
     confirmed: BTreeMap<RequestId, Timestamp>,
@@ -387,6 +409,12 @@ impl Journal {
             CoreRecord::PaymentRequested { request, lines, .. } => {
                 self.keep_evidence(*request, lines.iter().map(|l| (l.line, &l.evidence)));
             }
+            CoreRecord::DeliverablesDecided {
+                request,
+                milestone,
+                outcome,
+                ..
+            } => self.keep_return(*request, *milestone, *outcome),
             CoreRecord::PaymentConfirmed { request, .. } => self.confirm(*request, now),
             _ => {}
         }
@@ -450,6 +478,30 @@ impl Journal {
         }
     }
 
+    /// Keeps the outcome that returned or rejected the deliverables of
+    /// `milestone` in payment request `request` (R-PR-13). Past the bounds
+    /// nothing is kept, and the view shows no reason rather than a wrong one.
+    fn keep_return(
+        &mut self,
+        request: RequestId,
+        milestone: MilestoneId,
+        outcome: DeliverableOutcome,
+    ) {
+        let kept = match outcome {
+            DeliverableOutcome::Accepted => return,
+            DeliverableOutcome::ChangesRequested(reason) => {
+                DeliverableReturn::ChangesRequested(reason)
+            }
+            DeliverableOutcome::Rejected(reason) => DeliverableReturn::Rejected(reason),
+        };
+        if self.returns.len() < MAX_REQUESTS || self.returns.contains_key(&request) {
+            let of = self.returns.entry(request).or_default();
+            if of.len() < MAX_LINES || of.contains_key(&milestone) {
+                of.insert(milestone, kept);
+            }
+        }
+    }
+
     /// Keeps when payment request `request` was confirmed as paid (P-41,
     /// lane m5/retention). Past the bound nothing is kept, so a grant of
     /// that request derives no retention end rather than a wrong one.
@@ -474,6 +526,14 @@ impl Journal {
         }
         if let Command::Core(Core::RequestPayment { request, lines, .. }) = cmd {
             self.keep_evidence(*request, lines.iter().map(|l| (l.line, &l.evidence)));
+        }
+        if let Command::Core(Core::DecideDeliverables {
+            request,
+            milestone,
+            outcome,
+        }) = cmd
+        {
+            self.keep_return(*request, *milestone, *outcome);
         }
         if let Command::Core(Core::ConfirmPaid { request }) = cmd {
             self.confirm(*request, now);
@@ -807,6 +867,17 @@ impl Journal {
     /// gave it, or `None` when this core did not record the request.
     pub(crate) fn line_evidence(&self, request: RequestId) -> Option<&[(LineId, LineEvidence)]> {
         self.evidence.get(&request).map(Vec::as_slice)
+    }
+
+    /// The outcome that returned or rejected the deliverables of
+    /// `milestone` in payment request `request`, if this core recorded one
+    /// (R-PR-13).
+    pub(crate) fn deliverable_return(
+        &self,
+        request: RequestId,
+        milestone: MilestoneId,
+    ) -> Option<DeliverableReturn> {
+        self.returns.get(&request)?.get(&milestone).copied()
     }
 
     /// Whether a declaration raised a notifiable conflict on `proposal`.

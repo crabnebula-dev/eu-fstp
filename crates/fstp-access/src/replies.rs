@@ -846,9 +846,15 @@ const REQUEST_STATES: &[&str] = &[
 /// request (R-PR-13). It names no reviewer.
 const DELIVERABLES: Shape = Shape::Array(&Shape::Object(&[
     m("milestone", Shape::Id),
-    m("status", Shape::Enum(&["open", "accepted", "rejected"])),
+    m(
+        "status",
+        Shape::Enum(&["open", "accepted", "changes_requested", "rejected"]),
+    ),
     m("acceptances", Shape::Int),
     m("needed", Shape::Int),
+    m("accepted_by_me", Shape::Bool),
+    // The reason of a return or a rejection, for the grantee's team only.
+    m("reason", Shape::Nullable(&Shape::String)),
 ]));
 
 /// One payment request with its lines (M5 lane L-API).
