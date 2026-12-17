@@ -2059,7 +2059,7 @@ pub const OPS: &[OpSpec] = &[
     .acting(LEAD)
     .tool(
         "fstp_submit_proposal",
-        "Submit a proposal. This is a binding action.",
+        "Submit a proposal. This is a binding action. It needs the applicant declaration as `declaration: {\"wording\": <version>}`. fstp_get_my_proposal returns the declaration text and its version for a draft. Show the text to the applicant before submitting.",
         &IN_PROPOSAL_BODY,
         Scope::ProposalsBinding,
     ),
