@@ -278,3 +278,25 @@ test("r_pr_13_a_missing_outcome_is_named", async () => {
   const said = text("pay-deliverables-table");
   assert(said.includes("cannot show the outcome") && !said.includes("Waiting"), said);
 });
+
+/** R-PR-13: a reason that did not load keeps the outcome on the page, says so, and loads on a second try. An erased one is silent. */
+test("r_pr_13_a_reason_that_did_not_load_can_be_tried_again", async () => {
+  const d = (more: Readonly<Record<string, unknown>>): unknown => ({ ...open1("7", 0, 1), status: "changes_requested", ...more });
+  const row = (more: Readonly<Record<string, unknown>>): unknown => [request("41", "60.00", { status: "CHANGES_REQUESTED", deliverables: [d(more)] })];
+  const path = "GET /grants/3/payment-requests";
+  const replies: Record<string, unknown> = { [path]: row({ reason_failed: true }) };
+  await open("/app/grants/3/payments/41", replies);
+  assert(text("pay-deliverables-table").includes("Changes requested"), "the outcome stays");
+  assert(text("pay-deliverables-table").includes("The reason could not be loaded. You can try again."), text("pay-deliverables-table"));
+  replies[path] = row({ reason: "SYNTHETIC: the tag is missing", reason_failed: false });
+  const again = fakeDocument.getElementById("pay-reason-retry");
+  assert(again !== null, "the button");
+  again.click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert(text("pay-deliverables-table").includes("Reason: SYNTHETIC: the tag is missing"), text("pay-deliverables-table"));
+  assert(!text("pay-deliverables-table").includes("could not be loaded"), text("pay-deliverables-table"));
+  assert(fakeDocument.getElementById("pay-reason-retry") === null, "nothing left to load");
+  await open("/app/grants/3/payments/41", { [path]: row({ reason_failed: false }) });
+  assert(!text().includes("could not be loaded") && fakeDocument.getElementById("pay-reason-retry") === null, "an erased reason is silent");
+  eq(decodePayments([request("41", null, { deliverables: [d({ reason_failed: 1 })] })]), null, "not a boolean");
+});

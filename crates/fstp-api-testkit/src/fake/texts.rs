@@ -33,6 +33,8 @@ struct Texts {
     next: u128,
     /// The erasure log (ADR-007, lane m5/retention), oldest first.
     erased: Vec<ErasureRow>,
+    /// Whether the store opens no text for now, as a key outage does.
+    closed: bool,
     /// Whether the store keeps no erasure log, as the production cell's
     /// text store does today: `erasures` then answers unavailable.
     no_log: bool,
@@ -84,6 +86,12 @@ impl FakeTexts {
     /// later read of `r` is refused.
     pub fn forget(&self, r: TextRef) {
         let _ = lock(&self.state).rows.remove(&r.0);
+    }
+
+    /// Makes every later read of a text unavailable, or ends that, as a
+    /// key outage of the cell does. No text is lost.
+    pub fn set_closed(&self, closed: bool) {
+        lock(&self.state).closed = closed;
     }
 
     /// Replaces the bytes behind `r`, as a damaged store does. Its class
@@ -299,7 +307,11 @@ impl TextStore for FakeTexts {
     }
 
     async fn get(&self, r: TextRef, clearance: &ReadClearance) -> Result<Vec<u8>, PortError> {
-        match lock(&self.state).rows.get(&r.0) {
+        let s = lock(&self.state);
+        if s.closed {
+            return Err(PortError::Unavailable);
+        }
+        match s.rows.get(&r.0) {
             Some((class, owner, b)) if clears(*class, *owner, clearance) => Ok(b.clone()),
             Some(_) | None => Err(PortError::Refused),
         }

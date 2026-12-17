@@ -446,6 +446,7 @@ function deliverablesTable(t: I18n, r: RequestRow): HTMLElement {
               : t.label(`pay.deliverables.${d.status}`),
             // R-PR-13: the cell sends the reason to the grantee's team.
             ...(d.reason === null ? [] : [h("p", { "data-reason": "" }, [t.label("pay.deliverables.because", { reason: d.reason })])]),
+            ...(d.reason_failed ? [h("p", { "data-reason-failed": "" }, [t.label("pay.deliverables.reason_failed")])] : []),
           ]),
         ]),
       ),
@@ -607,6 +608,7 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
         ),
       ]),
       ...(r.deliverables.length > 0 ? [deliverablesTable(t, r)] : []),
+      ...(r.deliverables.some((d) => d.reason_failed) ? [actionButton("pay-reason-retry", t.label("pay.deliverables.retry"), f, render)] : []),
       h("p", { class: "text-sm" }, [t.label("pay.sod")]),
     ];
     if (r.status === "CHECKS_FAILED") {

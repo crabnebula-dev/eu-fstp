@@ -329,6 +329,10 @@ pub struct DeliverableRow {
     /// Why they were returned or rejected, for the grantee's own team on
     /// the web. No agent reads it (I-86).
     pub reason: Option<String>,
+    /// Whether a reason is recorded that the caller may read and the text
+    /// store could not give now. Trying again may load it. An erased
+    /// reason is no failure.
+    pub reason_failed: bool,
 }
 
 impl ToJson for DeliverableRow {
@@ -346,6 +350,7 @@ impl ToJson for DeliverableRow {
         );
         let _ = o.insert("accepted_by_me", Value::Bool(self.accepted_by_me));
         let _ = o.insert("reason", nullable(self.reason.as_deref(), Value::from));
+        let _ = o.insert("reason_failed", Value::Bool(self.reason_failed));
         Value::Object(o)
     }
 }
@@ -466,6 +471,7 @@ pub(crate) fn samples() -> Vec<GrantModel> {
             needed: 2,
             accepted_by_me: true,
             reason: None,
+            reason_failed: false,
         }],
         milestones_accepted: false,
     };

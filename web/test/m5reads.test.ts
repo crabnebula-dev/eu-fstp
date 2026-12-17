@@ -188,7 +188,7 @@ const LINE_REVIEW = {
   kind: "milestone",
   submission_checks: true,
   acceptance_checks: false,
-  deliverables: [{ milestone: "7", status: "open", acceptances: 0, needed: 1, accepted_by_me: false, reason: null }],
+  deliverables: [{ milestone: "7", status: "open", acceptances: 0, needed: 1, accepted_by_me: false, reason: null, reason_failed: false }],
   lines: [
     {
       line: "11",

@@ -158,6 +158,8 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
   "pay.deliverables.unknown": "The platform cannot show the outcome of this review. Ask the programme team.",
   "pay.deliverables.changes_requested": "Changes requested. Correct the evidence and resubmit the request.",
   "pay.deliverables.because": "Reason: {reason}",
+  "pay.deliverables.reason_failed": "The reason could not be loaded. You can try again.",
+  "pay.deliverables.retry": "Load the reason again",
   "pay.deliverables.rejected": "Rejected. This request cannot be paid. Withdraw it and submit a new one.",
   "pay.deliverables.heading": "Review the deliverables",
   "pay.deliverables.intro":

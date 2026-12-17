@@ -58,6 +58,7 @@ use crate::grant::{
     ContractView, GrantModel, GrantOverview, LineRow, PartyRow, QueueRow, ReportRow, RequestRow,
     VersionRow,
 };
+use crate::port::PortError;
 use crate::port::{
     AsyncEngine, ExecMeta, OpName, Outcome, Vault, VerificationPurpose, VerificationRedirect,
 };
@@ -280,6 +281,7 @@ pub(super) fn request_row(
                     .payments()
                     .accepted_deliverables(s.request, milestone, account),
                 reason: None,
+                reason_failed: false,
             }
         })
         .collect();
@@ -467,7 +469,8 @@ async fn payment_status<P: Seams>(
                 .get_mut(i)
                 .and_then(|(_, row)| row.deliverables.get_mut(j))
             {
-                d.reason = reason;
+                d.reason_failed = reason.is_err();
+                d.reason = reason.unwrap_or_default();
             }
         }
     }
@@ -505,23 +508,31 @@ fn shown_outcome(
 
 /// The reason behind `r`, read from the text store under the team's own
 /// `clearance`, so it survives a restart and ends with its erasure
-/// (ADR-007). The process's copy is never asked. A text whose digest is
-/// not the recorded one is not shown.
+/// (ADR-007). The process's copy is never asked. An erased text is
+/// `None`. A store that cannot open the text now is an error the reader
+/// can retry, and so is a text whose digest is not the recorded one,
+/// which is never shown.
 async fn outcome_reason<P: Seams>(
     call: &Call<'_, P>,
     r: fstp_domain::id::TextRef,
     clearance: &fstp_access::ReadClearance,
-) -> Option<String> {
+) -> Result<Option<String>, PortError> {
     use crate::port::TextStore as _;
-    let bytes = call
+    let bytes = match call
         .ports
         .texts()
         .get(crate::port::TextRef(r.id().raw()), clearance)
         .await
-        .ok()?;
+    {
+        Ok(bytes) => bytes,
+        Err(PortError::Refused) => return Ok(None),
+        Err(PortError::Unavailable) => return Err(PortError::Unavailable),
+    };
     String::from_utf8(bytes)
         .ok()
         .filter(|t| forms::text_digest(t) == r.digest())
+        .map(Some)
+        .ok_or(PortError::Unavailable)
 }
 
 /// The caller's own payment work: line review on grants with an active

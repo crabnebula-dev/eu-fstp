@@ -4454,6 +4454,7 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
           "needed": { schema: { kind: "int" }, optional: false },
           "accepted_by_me": { schema: { kind: "bool" }, optional: false },
           "reason": { schema: { kind: "nullable", inner: { kind: "string" } }, optional: false },
+          "reason_failed": { schema: { kind: "bool" }, optional: false },
         },
       } }, optional: false },
       "milestones_accepted": { schema: { kind: "bool" }, optional: false },
@@ -4486,6 +4487,7 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
           "needed": { schema: { kind: "int" }, optional: false },
           "accepted_by_me": { schema: { kind: "bool" }, optional: false },
           "reason": { schema: { kind: "nullable", inner: { kind: "string" } }, optional: false },
+          "reason_failed": { schema: { kind: "bool" }, optional: false },
         },
       } }, optional: false },
       "lines": { schema: { kind: "array", items: {
@@ -4525,6 +4527,7 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
               "needed": { schema: { kind: "int" }, optional: false },
               "accepted_by_me": { schema: { kind: "bool" }, optional: false },
               "reason": { schema: { kind: "nullable", inner: { kind: "string" } }, optional: false },
+              "reason_failed": { schema: { kind: "bool" }, optional: false },
             },
           } }, optional: false },
           "milestones_accepted": { schema: { kind: "bool" }, optional: false },

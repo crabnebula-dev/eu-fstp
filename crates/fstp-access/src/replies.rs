@@ -863,6 +863,8 @@ const DELIVERABLES: Shape = Shape::Array(&Shape::Object(&[
     // The reason of a return or a rejection, for the grantee's team on
     // the web only (I-86).
     m("reason", Shape::Nullable(&Shape::String)),
+    // Whether the text store could not give that reason now.
+    m("reason_failed", Shape::Bool),
 ]));
 
 /// One payment request with its lines (M5 lane L-API).

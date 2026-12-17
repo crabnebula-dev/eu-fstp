@@ -378,6 +378,8 @@ export interface DeliverableRow {
   readonly accepted_by_me: boolean;
   /** Why they were returned or rejected. The cell sends it to the grantee's team only. */
   readonly reason: string | null;
+  /** Whether a recorded reason could not be loaded now, so trying again may show it. False when the cell sent nothing. */
+  readonly reason_failed: boolean;
 }
 
 /** One payment request of a grant. */
@@ -416,9 +418,10 @@ function deliverableRow(v: unknown): DeliverableRow | null {
     : null;
   const mine = o["accepted_by_me"] === undefined ? false : o["accepted_by_me"];
   const reason = o["reason"] === undefined ? null : nullOr(o["reason"], text);
-  return status === null || typeof mine !== "boolean" || reason === undefined
+  const failed = o["reason_failed"] === undefined ? false : o["reason_failed"];
+  return status === null || typeof mine !== "boolean" || typeof failed !== "boolean" || reason === undefined
     ? null
-    : Object.freeze({ milestone: o["milestone"], status, acceptances: o["acceptances"], needed: o["needed"], accepted_by_me: mine, reason });
+    : Object.freeze({ milestone: o["milestone"], status, acceptances: o["acceptances"], needed: o["needed"], accepted_by_me: mine, reason, reason_failed: failed });
 }
 
 function requestRow(v: unknown): RequestRow | null {

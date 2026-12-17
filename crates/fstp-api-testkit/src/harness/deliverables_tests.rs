@@ -372,6 +372,14 @@ impl Case {
         self.seed.core = Arc::new(api_core(self.seed.ports.clone()));
     }
 
+    /// Whether the row of the milestone says that its reason did not load.
+    fn reason_failed(&mut self, who: AccountId) -> bool {
+        self.deliverables(who)
+            .get("reason_failed")
+            .and_then(Value::as_bool)
+            .expect("reason_failed")
+    }
+
     /// `(status, reason)` of the milestone, as the lead reads them.
     fn told(&mut self) -> (String, Option<String>) {
         let d = self.deliverables(LEAD);
@@ -408,7 +416,7 @@ fn r_pr_13_reason_survives_a_restart_and_ends_with_its_erasure() {
 }
 
 /// R-PR-13: a stored text whose digest is not the one the ledger records
-/// is not shown as the reason.
+/// is not shown as the reason. The row says that the reason did not load.
 #[test]
 fn r_pr_13_reason_of_another_digest_is_not_shown() {
     let mut c = Case::new();
@@ -416,9 +424,45 @@ fn r_pr_13_reason_of_another_digest_is_not_shown() {
         .unwrap();
     let r = c.reason_ref();
     c.seed.ports.texts.overwrite(r, b"SYNTHETIC OTHER TEXT");
-    assert_eq!(c.told(), ("rejected".to_owned(), None));
-    c.restart();
-    assert_eq!(c.told(), ("rejected".to_owned(), None));
+    for fresh in [false, true] {
+        if fresh {
+            c.restart();
+        }
+        assert_eq!(c.told(), ("rejected".to_owned(), None));
+        assert!(c.reason_failed(LEAD), "a fresh core: {fresh}");
+    }
+}
+
+/// R-PR-13, ADR-007: a store that cannot open the text for now keeps the
+/// outcome, and the row says that its reason did not load, so the grantee
+/// can try again. A reader who gets no reason is told nothing of it. The
+/// reason is back once the store opens. An erased text stays silent.
+#[test]
+fn r_pr_13_a_store_failure_is_told_apart_from_an_erasure() {
+    const REASON: &str = "SYNTHETIC REASON: the release tag is missing";
+    for (kind, status) in [
+        ("ChangesRequested", "changes_requested"),
+        ("Rejected", "rejected"),
+    ] {
+        let mut c = Case::new();
+        c.decide(REVIEWER, kind, Some(REASON)).unwrap();
+        assert!(!c.reason_failed(LEAD), "{kind}: the reason loaded");
+
+        c.seed.ports.texts.set_closed(true);
+        assert_eq!(c.told(), (status.to_owned(), None), "{kind}: the outage");
+        assert!(c.reason_failed(LEAD) && c.reason_failed(TEAM), "{kind}");
+        for who in [FINANCE, PM, AUDITOR] {
+            assert!(!c.reason_failed(who), "R-AC-01: {who:?}");
+        }
+
+        c.seed.ports.texts.set_closed(false);
+        assert_eq!(c.told(), (status.to_owned(), Some(REASON.to_owned())));
+        assert!(!c.reason_failed(LEAD), "{kind}: the outage ended");
+
+        c.seed.ports.texts.forget(c.reason_ref());
+        assert_eq!(c.told(), (status.to_owned(), None), "{kind}: erased");
+        assert!(!c.reason_failed(LEAD), "{kind}: an erasure is no failure");
+    }
 }
 
 /// I-86, R-PR-13: the lead's agent reads the milestone and its outcome,
