@@ -154,9 +154,10 @@ test.describe('payment path by clicking', () => {
     const m = await deliver.count();
     for (let i = m - 1; i >= 0; i -= 1) {
       const id = await deliver.nth(i).getAttribute('id');
-      await press(r1.page, `#${id ?? ''} button[type="submit"]`, i === 0 ? '#pay-review-complete' : '#page-status:not(:empty)');
+      await press(r1.page, `#${id ?? ''} button[type="submit"]`, i === 0 ? '#pay-review-next' : '#page-status:not(:empty)');
     }
-    await expect(r1.page.locator('#pay-review-complete')).toBeVisible();
+    // The page names the next one to act: the FSTP coordinator, not finance (R-PR-14).
+    await expect(r1.page.locator('#pay-review-next')).toContainText('The FSTP coordinator accepts its milestones next.');
     await r1.close();
 
     // R-PR-14, I-99: C1, the FSTP coordinator, reaches the request from the Home card and

@@ -135,7 +135,14 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
   "pay.reviewer.back": "Back to Operations",
   "pay.reviewer.grant": "Grant overview of proposal {id}",
   "pay.reviewer.intro": "You are an assigned reviewer of this grant. Check the evidence of each line, then record a decision per line.",
-  "pay.reviewer.complete": "The line review of this request is complete. It now waits for the finance approver.",
+  "pay.reviewer.next.coordinator":
+    "Your decision is recorded. The committee review of this request is complete. The FSTP coordinator accepts its milestones next.",
+  "pay.reviewer.next.reviewer":
+    "Your decision is recorded. The deliverables of this request still need the acceptance of another assigned reviewer, who acts next.",
+  "pay.reviewer.next.grantee": "Your decision is recorded. The request went back to the grantee with your reason. The grantee acts next.",
+  "pay.reviewer.next.rejected":
+    "Your decision is recorded. The deliverables of a milestone were rejected, so this request cannot be paid. The grantee can withdraw it and submit a new one.",
+  "pay.reviewer.next.zero": "Your decision is recorded. No line was approved, so nothing is paid on this request. The grantee can submit a new one.",
   "pay.reviewer.left":
     "This request is no longer waiting for your review. The automated checks may have failed, or the request went back to the grantee. The grantee acts next.",
   "pay.reviewer.location": "Deliverable location",

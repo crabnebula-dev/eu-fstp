@@ -704,13 +704,53 @@ export function deliverablesBody(choice: DeliverableChoice, reason: string): Rec
   return { outcome: { type, reason: reason.trim() } };
 }
 
+/** The milestones of `lines` with a line approved above zero. Only these need accepted deliverables (I-98). */
+function paidMilestones(lines: readonly Line[]): ReadonlySet<string> {
+  return new Set(lines.filter((l) => l.approved !== null && !/^0+(\.0+)?$/.test(l.approved)).map((l) => l.milestone));
+}
+
 /** I-98: whether every milestone with a line approved above zero has accepted deliverables, and none has rejected ones. */
 export function deliverablesReady(r: RequestRow): boolean {
   if (r.deliverables.some((d) => d.status === "rejected")) {
     return false;
   }
-  const approved = new Set(r.lines.filter((l) => l.approved !== null && !/^0+(\.0+)?$/.test(l.approved)).map((l) => l.milestone));
-  return [...approved].every((m) => r.deliverables.some((d) => d.milestone === m && d.status === "accepted"));
+  return [...paidMilestones(r.lines)].every((m) => r.deliverables.some((d) => d.milestone === m && d.status === "accepted"));
+}
+
+/** A decision the assigned reviewer recorded on a request. */
+export type ReviewerStep =
+  | { readonly type: "line"; readonly line: string; readonly approved: string }
+  | { readonly type: "changes" }
+  | { readonly type: "deliverables"; readonly milestone: string; readonly choice: DeliverableChoice };
+
+/** Who acts on a request after the reviewer's decision closed its review, or `zero` when nothing is left to pay. */
+export type ReviewerNext = "grantee" | "rejected" | "zero" | "reviewer" | "coordinator";
+
+/**
+ * Who acts next once `step` closed the review of `r`, the request as the reviewer last read it
+ * (R-PR-08, R-PR-13, R-PR-14). `null` when the step does not explain the closing, such as a
+ * line left open because the acceptance checks failed (I-32).
+ */
+export function reviewerNext(r: RequestRow, step: ReviewerStep): ReviewerNext | null {
+  if (step.type === "changes" || (step.type === "deliverables" && step.choice === "changes")) {
+    return "grantee";
+  }
+  if ((step.type === "deliverables" && step.choice === "reject") || r.deliverables.some((d) => d.status === "rejected")) {
+    return "rejected";
+  }
+  const lines = r.lines.map((l) => (step.type === "line" && l.line === step.line ? { ...l, approved: step.approved } : l));
+  if (!r.acceptance_checks || lines.some((l) => l.approved === null)) {
+    return null;
+  }
+  const paid = paidMilestones(lines);
+  if (paid.size === 0) {
+    return "zero";
+  }
+  const short = r.deliverables.some((d) => {
+    const mine = step.type === "deliverables" && step.milestone === d.milestone ? 1 : 0;
+    return paid.has(d.milestone) && d.status !== "accepted" && d.acceptances + mine < d.needed;
+  });
+  return short ? "reviewer" : "coordinator";
 }
 
 /** Whether `s` is an ADR-006 EUR amount. */

@@ -47,6 +47,7 @@ import {
   lineBody,
   paymentBody,
   reviewBody,
+  reviewerNext,
   type DeliverableRow,
   type LineBody,
   type LineEvidence,
@@ -54,6 +55,7 @@ import {
   type MilestoneInfo,
   type Overview,
   type RequestRow,
+  type ReviewerStep,
 } from "../grant/models.js";
 
 /** The state badge of a request: the plain label with the formal state beside it (I-96). */
@@ -359,7 +361,10 @@ function simple(
   return section(`pay-${key}`, t.label(`pay.${key}.heading`), [h("p", {}, [t.label(`pay.${key}.intro`)]), b]);
 }
 
-function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: () => Promise<void>): HTMLElement {
+/** Shows the request again, after the reviewer's decision `step` if one was recorded. */
+type Recorded = (step?: ReviewerStep) => Promise<void>;
+
+function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: Recorded): HTMLElement {
   const forms = r.lines.map((l, i) => {
     const n = { line: String(i + 1), m: l.milestone };
     const approved = textField(`pay-review-amount-${l.line}`, t.label("pay.review.approved", n), { inputmode: "decimal", value: l.requested });
@@ -386,7 +391,7 @@ function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: (
         f.problem(a.problem);
         return;
       }
-      await reload();
+      await reload({ type: "line", line: l.line, approved: v });
       f.status(t.label("pay.review.done"));
     });
     return form;
@@ -406,7 +411,7 @@ function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: (
       f.problem(a.problem);
       return;
     }
-    await reload();
+    await reload({ type: "changes" });
     f.status(t.label("pay.changes.done"));
   });
   // I-32: while the acceptance run is not recorded, say so in plain words, and offer to look again.
@@ -453,7 +458,7 @@ function deliverablesTable(t: I18n, r: RequestRow): HTMLElement {
  * still open: accept them, ask for changes, or reject them, with a reason for the last two.
  * A milestone the caller accepted already offers nothing more (P-80).
  */
-function deliverablesSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: () => Promise<void>): HTMLElement {
+function deliverablesSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: Recorded): HTMLElement {
   const forms = decidable(r).map((d) => {
     const m = { m: d.milestone };
     const id = `pay-deliverables-choice-${d.milestone}`;
@@ -479,7 +484,7 @@ function deliverablesSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, rel
         f.problem(a.problem);
         return;
       }
-      await reload();
+      await reload({ type: "deliverables", milestone: d.milestone, choice: c });
       f.status(t.label("pay.deliverables.done"));
     });
     return form;
@@ -541,13 +546,19 @@ export function withdrawable(status: RequestRow["status"]): boolean {
   return ["SUBMITTED", "CHECKS_FAILED", "UNDER_REVIEW", "CHANGES_REQUESTED", "ACCEPTED", "PAYMENT_APPROVED"].includes(status);
 }
 
+/** What the assigned reviewer last read of the request on this page, and what they recorded since. */
+interface Seen {
+  request: RequestRow | null;
+  step: ReviewerStep | null;
+}
+
 async function mountRequest(env: PageEnv, params: Readonly<Record<string, string>>): Promise<void> {
   const t = labels(env);
   const proposal = params["proposal"] ?? "";
   const id = params["request"] ?? "";
   const f = frame(env, t, t.label("pay.detail.title"));
-  // R-PR-08: whether this page showed the assigned reviewer's line review view.
-  const seen = { review: false, lastOpen: 0, acceptance: false };
+  // R-PR-08: the assigned reviewer's line review view, if this page showed it.
+  const seen: Seen = { request: null, step: null };
   const render = async (): Promise<void> => {
     const res = await readOp(env, "payment.status", { proposal }, (v): v is readonly RequestRow[] => decodePayments(v) !== null);
     if (!res.ok) {
@@ -656,7 +667,7 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
  * or ACCEPTED while a milestone's deliverables wait for the committee (R-PR-13). It shows the
  * request with the same labels and chips as the full page, each line with its evidence, the
  * line review forms and the deliverables forms. Once the last decision is recorded the view
- * closes, and the page says the review is complete. `true` when it rendered the page.
+ * closes, and the page names who acts next. `true` when it rendered the page.
  */
 async function reviewerFallback(
   env: PageEnv,
@@ -664,7 +675,7 @@ async function reviewerFallback(
   f: Frame,
   proposal: string,
   id: string,
-  seen: { review: boolean; lastOpen: number; acceptance: boolean },
+  seen: Seen,
   reload: () => Promise<void>,
 ): Promise<boolean> {
   const roles = await rolesOrNull();
@@ -680,22 +691,28 @@ async function reviewerFallback(
   const v = await readOp(env, "payment.line_review_view", { proposal, request: id }, (x): x is LineReviewView => decodeLineReview(x) !== null);
   const view = v.ok ? decodeLineReview(v.data) : null;
   if (view === null) {
-    if (!seen.review) {
+    if (seen.request === null) {
       return false;
     }
-    // I-32: the view closes when the review completes, and also when the acceptance checks
-    // failed or the request went back to the grantee. Only the first follows a ready last line.
-    const done = seen.lastOpen <= 1 && seen.acceptance;
+    // R-PR-13, R-PR-14: the view closed after the caller's own decision, so name who acts next.
+    // I-32: it also closes without one, when the acceptance checks failed or another reviewer
+    // returned the request.
+    const next = seen.step === null ? null : reviewerNext(seen.request, seen.step);
     f.show([
-      done ? h("p", { id: "pay-review-complete" }, [t.label("pay.reviewer.complete")]) : h("p", { id: "pay-review-left" }, [t.label("pay.reviewer.left")]),
+      next === null
+        ? h("p", { id: "pay-review-left" }, [t.label("pay.reviewer.left")])
+        : h("p", { id: "pay-review-next", "data-next": next }, [t.label(`pay.reviewer.next.${next}`)]),
       back,
     ]);
     return true;
   }
-  seen.review = true;
   const r = view.request;
-  seen.lastOpen = r.lines.filter((l) => l.approved === null).length;
-  seen.acceptance = r.acceptance_checks;
+  seen.request = r;
+  seen.step = null;
+  const recorded: Recorded = (step) => {
+    seen.step = step ?? null;
+    return reload();
+  };
   f.retitle(requestLabel(t, r, null));
   const ev = (line: string): LineEvidence | undefined => view.evidence.find((e) => e.line === line);
   const cell = (s: string | null | undefined): string => (s === null || s === undefined || s === "" ? "-" : s);
@@ -740,8 +757,8 @@ async function reviewerFallback(
     ]),
     h("p", { class: "text-sm" }, [t.label("pay.sod")]),
     ...(r.deliverables.length > 0 ? [deliverablesTable(t, r)] : []),
-    ...(r.status === "UNDER_REVIEW" ? [reviewSection(env, t, f, r, reload)] : []),
-    ...(decidable(r).length > 0 ? [deliverablesSection(env, t, f, r, reload)] : []),
+    ...(r.status === "UNDER_REVIEW" ? [reviewSection(env, t, f, r, recorded)] : []),
+    ...(decidable(r).length > 0 ? [deliverablesSection(env, t, f, r, recorded)] : []),
   ]);
   return true;
 }

@@ -160,6 +160,7 @@ test("r_pr_13_r_pr_14_withdraw_is_offered_until_the_release", async () => {
 });
 
 const REVIEW = "GET /grants/3/payment-requests/41/line-review";
+const DECIDE = "POST /payment-requests/41/milestones/7/deliverables";
 
 /** The row of milestone `m`, as one of `needed` reviewers reads it. */
 const open1 = (m: string, acceptances: number, needed: number, mine = false): Record<string, unknown> => ({
@@ -187,6 +188,73 @@ function lineReview(lines: Readonly<Record<string, string | null>>, more: Readon
     })),
   });
 }
+
+/** Opens `view`, submits `form`, and gives the page text once the cell closed the view. */
+async function decideLast(view: Record<string, unknown>, post: string, form: string, fill: Readonly<Record<string, string>> = {}): Promise<string> {
+  const replies: Record<string, unknown> = { [REVIEW]: view, [post]: {} };
+  await open("/app/grants/3/payments/41", replies);
+  for (const [id, value] of Object.entries(fill)) {
+    const e = fakeDocument.getElementById(id) as unknown as { value: string } | null;
+    assert(e !== null, `the field ${id}`);
+    e.value = value;
+  }
+  delete replies[REVIEW];
+  const f = fakeDocument.getElementById(form);
+  assert(f !== null, `the form ${form}`);
+  f.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }) as never);
+  await new Promise((r) => setTimeout(r, 20));
+  return text("pay-review-next");
+}
+
+/** R-PR-13, P-80: after a partial quorum the next one to act is another assigned reviewer. */
+test("r_pr_13_after_a_partial_quorum_another_reviewer_acts_next", async () => {
+  const said = await decideLast(lineReview({ 7: "60.00" }, { deliverables: [open1("7", 0, 2)] }), DECIDE, "pay-deliverables-form-7");
+  assert(said.startsWith("Your decision is recorded."), said);
+  assert(said.includes("another assigned reviewer"), said);
+  assert(!/finance|coordinator/i.test(said), said);
+});
+
+/** R-PR-13, R-PR-14: after the last acceptance the FSTP coordinator acts next, not finance. */
+test("r_pr_14_after_the_full_quorum_the_coordinator_acts_next", async () => {
+  for (const [have, needed] of [
+    [0, 1],
+    [1, 2],
+  ] as const) {
+    // Milestone 8 ended at zero, so its missing acceptance holds nothing back.
+    const deliverables = [open1("7", have, needed), { ...open1("8", 0, needed), status: "not_required" }];
+    const said = await decideLast(lineReview({ 7: "60.00", 8: "0.00" }, { deliverables }), DECIDE, "pay-deliverables-form-7");
+    assert(said.startsWith("Your decision is recorded."), said);
+    assert(said.includes("The FSTP coordinator"), said);
+    assert(!/finance/i.test(said), said);
+  }
+});
+
+/** R-PR-13: a return sends the request to the grantee, and a rejection ends it. */
+test("r_pr_13_after_a_return_or_a_rejection_the_grantee_is_named", async () => {
+  const view = (): Record<string, unknown> => lineReview({ 7: "60.00" }, { deliverables: [open1("7", 0, 1)] });
+  const why = { "pay-deliverables-reason-7": "SYNTHETIC: the tag is missing" };
+  const back = await decideLast(view(), DECIDE, "pay-deliverables-form-7", { ...why, "pay-deliverables-choice-7": "changes" });
+  assert(back.startsWith("Your decision is recorded."), back);
+  assert(back.includes("The grantee acts next"), back);
+  const no = await decideLast(view(), DECIDE, "pay-deliverables-form-7", { ...why, "pay-deliverables-choice-7": "reject" });
+  assert(no.includes("cannot be paid"), no);
+  assert(![back, no].some((x) => /finance|coordinator/i.test(x)), `${back} ${no}`);
+});
+
+/** R-PR-08: the last line decision names who acts next too, also when every line ended at zero. */
+test("r_pr_08_after_the_last_line_the_next_one_is_named", async () => {
+  const post = "POST /payment-requests/41/lines/417/decision";
+  const view = (d: Record<string, unknown>): Record<string, unknown> => lineReview({ 7: null }, { status: "UNDER_REVIEW", deliverables: [d] });
+  const partial = await decideLast(view(open1("7", 1, 2, true)), post, "pay-review-form-417");
+  assert(partial.includes("another assigned reviewer"), partial);
+  const full = await decideLast(view({ ...open1("7", 1, 1, true), status: "accepted" }), post, "pay-review-form-417");
+  assert(full.includes("The FSTP coordinator"), full);
+  const zero = await decideLast(view(open1("7", 0, 1)), post, "pay-review-form-417", {
+    "pay-review-amount-417": "0.00",
+    "pay-review-reason-417": "SYNTHETIC: not delivered",
+  });
+  assert(zero.includes("nothing is paid"), zero);
+});
 
 /** R-PR-13, I-99: a milestone at zero asks for no review, and no committee form shows after the coordinator accepted. */
 test("r_pr_13_zero_milestone_and_accepted_request_offer_no_committee_form", async () => {
