@@ -503,11 +503,26 @@ fn i86_mcp_payment_status_gives_the_outcome_without_the_free_text() {
             "fstp_get_payment_status",
             args.as_bytes(),
         ));
-        let all = r.unwrap_or_else(|e| panic!("{e:?}")).to_compact();
-        assert!(
-            all.contains(status) && all.contains(&c.milestone.to_string()),
-            "{kind}: the outcome and its milestone reach the agent: {all}"
-        );
+        let r = r.unwrap_or_else(|e| panic!("{e:?}"));
+        let data = r
+            .get("structuredContent")
+            .and_then(|v| v.get("data"))
+            .and_then(Value::as_array)
+            .expect("the requests");
+        let request = c.request.to_string();
+        let mut of = data
+            .iter()
+            .filter(|v| str_member(v, "request").as_deref() == Some(request.as_str()));
+        let row = of.next().expect("the request");
+        assert!(of.next().is_none(), "one row of the request");
+        let rows = row.get("deliverables").and_then(Value::as_array).unwrap();
+        assert_eq!(rows.len(), 1, "one milestone");
+        let d = rows.iter().next().unwrap();
+        assert_eq!(str_member(d, "milestone"), Some(c.milestone.to_string()));
+        assert_eq!(str_member(d, "status").as_deref(), Some(status));
+        assert_eq!(d.get("reason"), Some(&Value::Null), "I-86: {kind}");
+        assert_eq!(d.get("reason_failed"), Some(&Value::Bool(false)));
+        let all = r.to_compact();
         assert!(!all.contains(MARKER), "I-86: {kind}: {all}");
         assert!(!all.contains("SYNTHETIC REASON"), "I-86: {kind}: {all}");
     }
