@@ -16,10 +16,11 @@ use fstp_domain::refusal::RuleRef;
 use fstp_domain::rules::{Row, StateTag};
 use fstp_domain::state::State;
 use fstp_domain_testkit::r#gen::review::{
-    DECLARATION, PR1, PR2, PR3, PR4, ReviewSetup, machine_accounts, machine_setup, plan_of,
-    records_of, review_truth, run_records, scenario_from, submit,
+    DECLARATION, PR1, PR2, PR3, PR4, ReviewSetup, ReviewWorld, judged, machine_accounts,
+    machine_setup, plan_of, records_of, review_truth, run_records, scenario_from, submit,
 };
-use fstp_domain_testkit::r#gen::roster::{Step, T0};
+use fstp_domain_testkit::r#gen::roster::{Backend, Step, T0};
+use fstp_domain_testkit::reference::review::RevView;
 use fstp_json::{FromJson, ToJson, Value};
 use fstp_ledger::Seq;
 use fstp_prop::{check, prop_assert};
@@ -274,6 +275,66 @@ fn r_sb_05_fold_refuses_the_transition_before_publication() {
     });
     let r = fstp_domain::apply(&mut state, Seq::from_raw(seq + 2), T0, &transition);
     assert_eq!(r, Err(fstp_domain::engine::FoldError::Inconsistent));
+}
+
+/// R-SB-05: production and the independent reference judge every
+/// submission alike, with no declaration, the current version or an
+/// unknown one, and the reference always gives a verdict.
+#[test]
+fn r_sb_05_production_and_reference_agree_on_the_declaration() {
+    let setup = all_drafts();
+    let start = ReviewWorld::from_setup(
+        Backend::Production,
+        review_truth(machine_accounts()),
+        &setup,
+        None,
+    )
+    .unwrap();
+    check(
+        "r_sb_05_production_and_reference_agree_on_the_declaration",
+        |g| {
+            let mut world = start.clone();
+            let mut order = vec![PR1, PR2, PR3, PR4];
+            g.shuffle(&mut order);
+            for p in order {
+                let declaration = g.option(|g| ApplicantDeclaration {
+                    wording: DeclarationWording(g.u32_in(0..=2)),
+                });
+                g.note("submit", &(p, declaration));
+                let step = declaring(
+                    submit(lead_of(&setup, p), p, plan_of(p), g.bool()),
+                    declaration,
+                );
+                let verdict = world.verdict(&step);
+                prop_assert!(
+                    verdict.accepts() == (declaration == Some(DECLARATION)),
+                    "R-SB-05: the reference gave {verdict:?} for {declaration:?}"
+                );
+                if let Some(next) = judged(&world, &step) {
+                    world = next?.0;
+                }
+            }
+            Ok(())
+        },
+    );
+}
+
+/// R-SB-05: the reference requires the declaration only on a call whose
+/// publication froze rules.
+#[test]
+fn r_sb_05_the_reference_asks_a_legacy_call_for_no_declaration() {
+    let s = scenario_from(&machine_setup(), review_truth(machine_accounts())).unwrap();
+    let mut now = RevView::new();
+    let mut legacy = RevView::new();
+    for record in records_of(&s).unwrap() {
+        now.fold(&record).unwrap();
+        legacy
+            .fold(&Record::from_json(&legacy_json(&record)).unwrap())
+            .unwrap();
+    }
+    let call = CallId::from_raw(1);
+    assert!(now.calls.get(&call).unwrap().declares);
+    assert!(!legacy.calls.get(&call).unwrap().declares);
 }
 
 /// The stored form of `record` as a ledger written before issue 103 holds
