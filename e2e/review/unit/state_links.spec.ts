@@ -42,8 +42,8 @@ test.describe('lane m4home state links', () => {
       'GET /api/v1/calls/5/intake': {
         knock_out: [{ id: '1', text: 'Synthetic criterion' }],
         proposals: [
-          { proposal: '11', state: 'INELIGIBLE', title: 'Synthetic ineligible title', stage1_passed: false },
-          { proposal: '12', state: 'SUBMITTED', title: 'Synthetic submitted title', stage1_passed: false },
+          { proposal: '11', state: 'INELIGIBLE', title: 'Synthetic ineligible title' },
+          { proposal: '12', state: 'SUBMITTED', title: 'Synthetic submitted title' },
         ],
       },
     });

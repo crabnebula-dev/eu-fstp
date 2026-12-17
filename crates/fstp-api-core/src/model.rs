@@ -51,7 +51,7 @@ pub enum ReadModel {
     /// `intake.queue`: the P-09 criteria and the submitted proposals.
     IntakeQueue(crate::views::IntakeQueue),
     /// `call.board`: the call's proposals in review.
-    Board(Vec<crate::views::ProposalRow>),
+    Board(Vec<crate::views::BoardRow>),
     /// `review.declaration_view`: title and neutral summary only (Q9).
     DeclarationView(crate::views::DeclarationView),
     /// `review.read_content` and `irc.case`: the submitted proposal.
@@ -1474,6 +1474,12 @@ pub(crate) mod reply_shape_tests {
             proposal: 1001,
             state,
             title: "Synthetic open sensor kit".to_owned(),
+        }
+    }
+
+    fn board_row(state: &'static str) -> crate::views::BoardRow {
+        crate::views::BoardRow {
+            row: row(state),
             stage1_passed: matches!(state, "STAGE2" | "NEGOTIATION"),
         }
     }
@@ -2351,7 +2357,7 @@ pub(crate) mod reply_shape_tests {
                 }],
                 proposals: vec![row("SUBMITTED")],
             }),
-            ReadModel::Board(vec![row("STAGE1")]),
+            ReadModel::Board(vec![board_row("STAGE1")]),
             ReadModel::DeclarationView(crate::views::DeclarationView {
                 title: "Synthetic open sensor kit".to_owned(),
                 neutral_summary: "A synthetic summary.".to_owned(),
@@ -3123,7 +3129,7 @@ pub(crate) mod reply_shape_tests {
             proposals: vec![row("SUBMITTED"), row("INELIGIBLE")],
         });
         assert_fits("intake.queue", &q);
-        let b = ReadModel::Board(vec![row("STAGE1"), row("NEGOTIATION")]);
+        let b = ReadModel::Board(vec![board_row("STAGE1"), board_row("NEGOTIATION")]);
         assert_fits("call.board", &b);
     }
 

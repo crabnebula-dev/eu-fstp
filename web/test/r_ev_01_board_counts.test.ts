@@ -6,7 +6,7 @@
 
 import type { ApiClient, ApiOutcome, OperationRef } from "../src/core/api.js";
 import { COORDINATOR_PAGES } from "../src/coordinator/pages.js";
-import { boardCounts, isBoard, type ProposalRow } from "../src/coordinator/models.js";
+import { boardCounts, isBoard, isIntakeQueue, type BoardRow } from "../src/coordinator/models.js";
 import type { StateTag } from "../src/reviewer/kit.js";
 import type { PageEnv } from "../src/reviewer/kit.js";
 import { assert, eq, test } from "./support/harness.js";
@@ -15,7 +15,7 @@ import { FakeElement, fakeDocument, freshDom } from "./support/fakedom.js";
 const g = globalThis as unknown as Record<string, unknown>;
 
 let next = 100;
-function row(state: StateTag, stage1_passed: boolean): ProposalRow {
+function row(state: StateTag, stage1_passed: boolean): BoardRow {
   next += 1;
   return { proposal: String(next), state, title: "Synthetic title", stage1_passed };
 }
@@ -83,6 +83,16 @@ test("r_ev_01_note_3_board_guard_needs_the_stage1_outcome", () => {
   assert(isBoard([row("STAGE1", false)]), "a full row");
   assert(!isBoard([{ proposal: "11", state: "STAGE1", title: "Synthetic title" }]), "a row without the outcome");
   assert(!isBoard([{ proposal: "11", state: "STAGE1", title: "Synthetic title", stage1_passed: "yes" }]), "a text outcome");
+});
+
+/** R-EV-01: the intake queue keeps its row shape, with no stage 1 outcome. */
+test("r_ev_01_note_3_intake_rows_keep_their_shape", () => {
+  const queue = (row: Record<string, unknown>): unknown => ({ knock_out: [], proposals: [row] });
+  assert(isIntakeQueue(queue({ proposal: "11", state: "SUBMITTED", title: "Synthetic title" })), "the intake row");
+  assert(
+    !isIntakeQueue(queue({ proposal: "11", state: "SUBMITTED", title: "Synthetic title", stage1_passed: false })),
+    "the intake row is closed",
+  );
 });
 
 function env(replies: Readonly<Record<string, unknown>>): PageEnv {

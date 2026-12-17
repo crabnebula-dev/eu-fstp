@@ -17,7 +17,7 @@
 use fstp_domain::decision::Vote;
 use fstp_domain::id::ProposalId;
 use fstp_domain::rules::StateTag;
-use fstp_domain::view::stage1_passed;
+use fstp_domain::view::{stage1_passed, submitted};
 use fstp_domain_testkit::r#gen::review::{L1, L2, PR1, PR2, R1, R2, R3, withdraw};
 use fstp_domain_testkit::r#gen::roster::{Backend, call};
 use fstp_domain_testkit::mc::life_model::{
@@ -45,6 +45,10 @@ fn r_ev_01_note_3_withdrawn_before_stage1_close_has_no_outcome() {
         .unwrap_or_else(|e| panic!("withdraw PR1: {e}"));
     assert_eq!(s.state(PR1), Some(StateTag::Withdrawn));
     assert_eq!(outcome(&s, PR1), None);
+    assert!(
+        submitted(&s.world.rev.sod.state, PR1),
+        "NOTE 10: it was submitted, so the board keeps its row"
+    );
 }
 
 /// R-EV-01, NOTE 3: a proposal withdrawn after it passed stage 1 keeps
@@ -98,4 +102,18 @@ fn r_ev_01_note_3_not_selected_below_cut_off_keeps_its_pass() {
     assert_eq!(s.state(PR2), Some(StateTag::NotSelected));
     assert_eq!(outcome(&s, PR1), Some(true));
     assert_eq!(outcome(&s, PR2), Some(true));
+}
+
+/// R-EV-01, NOTE 3, NOTE 10: a draft withdrawn before submission has no
+/// recorded submission and no stage 1 outcome, so the board gives it no
+/// row.
+#[test]
+fn r_ev_01_note_3_withdrawn_draft_was_never_submitted() {
+    let mut s = story();
+    assert_eq!(s.state(PR1), Some(StateTag::Draft));
+    s.run(&withdraw(L1, PR1))
+        .unwrap_or_else(|e| panic!("withdraw the draft PR1: {e}"));
+    assert_eq!(s.state(PR1), Some(StateTag::Withdrawn));
+    assert!(!submitted(&s.world.rev.sod.state, PR1));
+    assert_eq!(outcome(&s, PR1), None);
 }

@@ -15,25 +15,14 @@ export interface KnockOutCriterion {
   readonly text: string;
 }
 
-/**
- * One proposal of the call, as "Proposal" plus its id, its state and its
- * title, and whether its recorded stage 1 close passed. That flag stays
- * true after the proposal moves on, so it is the selection the board
- * counts (R-EV-01, NOTE 3).
- */
+/** One proposal of the call, as "Proposal" plus its id, its state and its title. */
 export interface ProposalRow {
   readonly proposal: string;
   readonly state: StateTag;
   readonly title: string;
-  readonly stage1_passed: boolean;
 }
 
-const isProposalRow: Guard<ProposalRow> = record<ProposalRow>({
-  proposal: isId,
-  state: isStateTag,
-  title: isText,
-  stage1_passed: isBool,
-});
+const isProposalRow: Guard<ProposalRow> = record<ProposalRow>({ proposal: isId, state: isStateTag, title: isText });
 
 /** `GetIntakeQueue`: the call's P-09 criteria and its submitted proposals. */
 export interface IntakeQueue {
@@ -46,8 +35,19 @@ export const isIntakeQueue: Guard<IntakeQueue> = record<IntakeQueue>({
   proposals: list(isProposalRow),
 });
 
+/**
+ * One proposal of the call board: the proposal row and whether its
+ * recorded stage 1 close passed. That flag stays true after the proposal
+ * moves on, so it is the selection the board counts (R-EV-01, NOTE 3).
+ */
+export interface BoardRow extends ProposalRow {
+  readonly stage1_passed: boolean;
+}
+
 /** `GetCallBoard`: the call's proposals in review. */
-export const isBoard: Guard<readonly ProposalRow[]> = list(isProposalRow);
+export const isBoard: Guard<readonly BoardRow[]> = list(
+  record<BoardRow>({ proposal: isId, state: isStateTag, title: isText, stage1_passed: isBool }),
+);
 
 /** The summary counts of the call board (R-EV-01, NOTE 3, NOTE 6). */
 export interface BoardCounts {
@@ -69,7 +69,7 @@ export interface BoardCounts {
  * the stage 1 close, so the two not-selected counts add up to every
  * NOT_SELECTED row.
  */
-export function boardCounts(rows: readonly ProposalRow[]): BoardCounts {
+export function boardCounts(rows: readonly BoardRow[]): BoardCounts {
   let selected = 0;
   let notSelectedStage1 = 0;
   let notSelectedCutOff = 0;

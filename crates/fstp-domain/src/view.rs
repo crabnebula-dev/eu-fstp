@@ -9,7 +9,8 @@
 //!   NEGOTIATION or later (I-17).
 //! - [`stage1_passed`] gives the recorded stage 1 outcome of a proposal,
 //!   so the call board counts a selection after the proposal moves on
-//!   (R-EV-01, NOTE 3).
+//!   (R-EV-01, NOTE 3), and [`submitted`] whether it was ever submitted,
+//!   so a draft withdrawn before submission gets no board row (NOTE 10).
 //! - [`plan_version`] gives one recorded plan version of a proposal, so
 //!   the team reads back the plan it recorded (R-SB-01, lane
 //!   m4/author-reads).
@@ -45,6 +46,13 @@ pub fn stage1_passed(state: &State, proposal: ProposalId) -> Option<bool> {
         .closed
         .as_ref()
         .map(crate::decision::Stage1Closed::passed)
+}
+
+/// Whether `proposal` was ever submitted (R-SB-03). A draft withdrawn
+/// before submission was never in review (NOTE 10). False for an
+/// unknown proposal.
+pub fn submitted(state: &State, proposal: ProposalId) -> bool {
+    crate::proposal::intake::submission(state, proposal).is_some()
 }
 
 /// The plan an amount determination of `proposal` starts from, with its
@@ -116,6 +124,7 @@ mod tests {
     fn r_ev_01_note_3_unknown_proposal_has_no_stage1_outcome() {
         let state = State::genesis();
         assert_eq!(stage1_passed(&state, ProposalId::from_raw(1)), None);
+        assert!(!submitted(&state, ProposalId::from_raw(1)));
     }
 
     /// R-SB-01 (lane m4/author-reads): a plan the state does not know reads
