@@ -8,8 +8,9 @@
 // error, and sends nothing (WCAG 2.2 SC 3.3.1). The form holds no
 // identity, birth date, payment or file field, and asks for no guardian.
 //
-// R-SB-05 (issue 103): the page shows the applicant declaration with its
-// wording version. The submit button stays disabled until the lead ticks
+// R-SB-05 (issue 103): the page shows the applicant declaration that
+// `proposal.view` sends with its wording version (ADR-036 section 10),
+// and keeps no copy of the text. The submit button stays disabled until the lead ticks
 // it, and the submission names the version shown.
 //
 // Q23 B (design section 15.0, 2026-11-06): beside the submission form,
@@ -22,7 +23,7 @@ import { linkError, clearError } from "../core/a11y.js";
 import { h } from "../core/dom.js";
 import { call } from "./client.js";
 import { loadProposal } from "./load.js";
-import { DECLARATION_VERSIONS, NOTICE_VERSIONS } from "./messages.en.js";
+import { NOTICE_VERSIONS } from "./messages.en.js";
 import { draftEditable, leadActionsOffered } from "./rules.js";
 import {
   APP,
@@ -43,7 +44,7 @@ import {
   proposalHeading,
   proposalSteps,
 } from "./ui.js";
-import { type Body, decodeAccepted, decodeCall } from "./wire.js";
+import { type Body, type DeclarationWording, decodeAccepted, decodeCall } from "./wire.js";
 
 /** One error of the summary: the field to focus and the message. */
 interface SummaryItem {
@@ -67,7 +68,7 @@ function radio(id: string, value: string, label: string): { readonly root: HTMLE
   return { root: h("div", { class: "fstp-choice" }, [input, " ", h("label", { for: id }, [label])]), input };
 }
 
-function form(f: Frame, id: string, done: (ethics: "none" | "declared") => void): HTMLElement {
+function form(f: Frame, id: string, wording: DeclarationWording, done: (ethics: "none" | "declared") => void): HTMLElement {
   const summaryList = h("ul", {});
   const summary = h(
     "div",
@@ -118,12 +119,12 @@ function form(f: Frame, id: string, done: (ethics: "none" | "declared") => void)
     "section",
     {
       id: "submit-declaration-section",
-      "data-declaration-version": DECLARATION_VERSIONS.submission,
+      "data-declaration-version": String(wording.version),
       "aria-labelledby": "submit-declaration-heading",
     },
     [
       h("h3", { id: "submit-declaration-heading" }, [t("submit.declaration.heading")]),
-      h("p", { id: "submit-declaration-text" }, [approved("declaration.submission")]),
+      h("p", { id: "submit-declaration-text" }, [wording.text]),
       h("div", { class: "fstp-choice" }, [declare, " ", h("label", { for: "submit-declaration" }, [t("submit.declaration_confirm")])]),
     ],
   );
@@ -200,7 +201,7 @@ function form(f: Frame, id: string, done: (ethics: "none" | "declared") => void)
     }
     summary.hidden = true;
     summaryList.replaceChildren();
-    const versions = { notice_version: NOTICE_VERSIONS.submission, declaration_version: DECLARATION_VERSIONS.submission };
+    const versions = { notice_version: NOTICE_VERSIONS.submission, declaration_version: String(wording.version) };
     const body: Body = declared.input.checked
       ? { ethics: "declared", ethics_details: issue, ...versions }
       : { ethics: "none", ...versions };
@@ -281,6 +282,8 @@ function birthDateForm(f: Frame, id: string): HTMLElement {
 interface Receipt {
   readonly title: string;
   readonly ethics: "none" | "declared";
+  /** The wording version of the declaration the submission named. */
+  readonly declaration: number;
 }
 
 /**
@@ -308,7 +311,7 @@ function mountReceipt(id: string, r: Receipt): void {
         h("dt", {}, [t("receipt.ethics")]),
         h("dd", {}, [t(r.ethics === "declared" ? "receipt.ethics_declared" : "receipt.ethics_none")]),
         h("dt", {}, [t("receipt.declaration")]),
-        h("dd", {}, [t("receipt.declaration_version", { version: DECLARATION_VERSIONS.submission })]),
+        h("dd", {}, [t("receipt.declaration_version", { version: String(r.declaration) })]),
       ]),
     ]),
     h("section", { class: "card", "aria-labelledby": "receipt-next-heading" }, [
@@ -357,11 +360,16 @@ export function mountSubmit(id: string, done?: Receipt): void {
         return;
       }
     }
+    const wording = p.declaration;
+    if (wording === undefined) {
+      showAlert(f, t("error.invalid"));
+      return;
+    }
     f.main.append(
       notice(),
       birthDateForm(f, id),
-      form(f, id, (ethics) => {
-        mountSubmit(id, { title: p.title, ethics });
+      form(f, id, wording, (ethics) => {
+        mountSubmit(id, { title: p.title, ethics, declaration: wording.version });
       }),
     );
   });

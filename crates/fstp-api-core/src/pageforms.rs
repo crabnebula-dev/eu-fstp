@@ -26,6 +26,7 @@
 
 use fstp_access::OpSpec;
 use fstp_json::{Array, Number, Object, Value};
+use fstp_report::pending_wording::APPLICANT_DECLARATION;
 
 use crate::ApiError;
 use crate::forms::REQUEST_RULE;
@@ -36,12 +37,6 @@ pub(crate) const NO_ETHICS_ISSUE: &str = "No ethics issue is declared.";
 fn bad() -> ApiError {
     ApiError::bad_request(REQUEST_RULE)
 }
-
-/// The wording version of the applicant declaration the submit page shows
-/// (R-SB-05), `DECLARATION_VERSIONS.submission` of the web catalogue.
-/// TODO(legal): the text behind it is a placeholder until Daniel supplies
-/// the wording. No other version names a text, so none other is recorded.
-const DECLARATION_WORDING: u32 = 1;
 
 /// Rewrites the page form of `spec` in `request`, if it is one.
 pub(crate) fn rewrite(spec: &OpSpec, request: &mut Object) -> Result<(), ApiError> {
@@ -92,8 +87,9 @@ fn submission(request: &mut Object) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Refuses an applicant declaration whose wording version names no text
-/// (R-SB-05), on every channel. A missing or malformed declaration is left
+/// Refuses an applicant declaration that names another wording version than
+/// the one `proposal.view` sends (R-SB-05, ADR-036 section 10), on every
+/// channel. A missing or malformed declaration is left
 /// to the strict check that follows.
 fn known_declaration(request: &Object) -> Result<(), ApiError> {
     let wording = request
@@ -102,7 +98,7 @@ fn known_declaration(request: &Object) -> Result<(), ApiError> {
         .and_then(|d| d.get("wording"))
         .and_then(Value::as_i64);
     match wording {
-        Some(v) if v != i64::from(DECLARATION_WORDING) => Err(bad()),
+        Some(v) if v != i64::from(APPLICANT_DECLARATION.version()) => Err(bad()),
         _ => Ok(()),
     }
 }
@@ -303,16 +299,5 @@ mod tests {
             ]);
             assert!(r.is_err(), "declaration version {bad:?} was accepted");
         }
-    }
-
-    /// R-SB-05: the version the server accepts is the one the submit page
-    /// shows, so a recorded declaration always names a known text.
-    #[test]
-    fn r_sb_05_the_page_shows_the_declaration_version_the_server_accepts() {
-        let catalogue = include_str!("../../../web/src/applicant/messages.en.ts");
-        let shown = format!(
-            "DECLARATION_VERSIONS = Object.freeze({{ submission: \"{DECLARATION_WORDING}\" }})"
-        );
-        assert!(catalogue.contains(&shown), "the catalogue lacks {shown}");
     }
 }

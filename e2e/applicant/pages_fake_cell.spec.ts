@@ -77,11 +77,15 @@ async function fakeCell(page: Page, reply: Reply, answerPosts: Promise<void> = P
   return sent;
 }
 
+/** The declaration the fake cell sends for a draft. No page holds it. */
+const DECLARATION = { version: 7, text: 'SYNTHETIC DECLARATION TEXT' } as const;
+
 /** A fake cell whose proposal 1 is in `state` for a caller of `role`. */
 function proposalIn(state: string, role: string | null): Reply {
   return (method, path) => {
     if (method === 'GET' && path === '/api/v1/proposals/1') {
-      return role === null ? { proposal: '1', state, title: 'T' } : { proposal: '1', state, role, title: 'T' };
+      const view = { proposal: '1', state, title: 'T', ...(role === null ? {} : { role }) };
+      return state === 'DRAFT' ? { ...view, declaration: DECLARATION } : view;
     }
     if (method === 'GET' && path === '/api/v1/proposals/1/stage2') {
       return { questions: [], answers: [] };
@@ -308,7 +312,8 @@ test('r_wl_04_footer_holds_every_mandatory_element', async ({ page }) => {
  * with its wording version. The submit button stays disabled until the
  * lead ticks the declaration, even with the notice read and the ethics
  * question answered, and turns disabled again when it is unticked. The
- * submission then names the wording version shown.
+ * submission then names the wording version shown. The text and version
+ * are the ones the cell sent (ADR-036 section 10).
  */
 test('r_sb_05_submit_stays_disabled_until_the_declaration_is_ticked', async ({ page }) => {
   const sent = await fakeCell(page, proposalIn('DRAFT', 'lead'));
@@ -332,7 +337,8 @@ test('r_sb_05_submit_stays_disabled_until_the_declaration_is_ticked', async ({ p
   await expect(confirm).toBeEnabled();
 
   const version = await page.locator('#submit-declaration-section').getAttribute('data-declaration-version');
-  expect(version).toBe('1');
+  expect(version, 'the version the cell sent').toBe(String(DECLARATION.version));
+  await expect(page.locator('#submit-declaration-text')).toHaveText(DECLARATION.text);
   await confirm.click();
   await expect.poll(() => posts().length).toBe(1);
   const post = posts()[0];

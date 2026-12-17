@@ -327,11 +327,6 @@ export const APPLICANT_APPROVED: Readonly<Record<string, string>> = Object.freez
     "Wording pending legal review. This notice covers the transfer of recipient data to the granting authority and refers to the Portal Privacy Statement.",
   "notice.negotiation":
     "Wording pending legal review. This notice covers the transfer of recipient data to the granting authority and refers to the Portal Privacy Statement.",
-  // R-SB-05 (issue 103). TODO(legal): Daniel supplies the approved
-  // wording of the applicant declaration. Until then the text says that
-  // its wording is pending and names what the declaration covers.
-  "declaration.submission":
-    "Wording pending legal review. The lead declares that no applicant is excluded from EU funding, that no applicant is subject to EU sanctions, that the work receives no other funding for the same costs, and that the information given is correct.",
 });
 
 /**
@@ -361,10 +356,3 @@ export const FOOTER_APPROVED: Readonly<Record<string, string>> = Object.freeze({
 
 /** The notice version each approved notice text carries (R-NG-06). */
 export const NOTICE_VERSIONS = Object.freeze({ submission: "1", negotiation: "1" });
-
-/**
- * The wording version each approved applicant declaration text carries
- * (R-SB-05). A version names exactly one text, so a changed text needs a
- * new version.
- */
-export const DECLARATION_VERSIONS = Object.freeze({ submission: "1" });

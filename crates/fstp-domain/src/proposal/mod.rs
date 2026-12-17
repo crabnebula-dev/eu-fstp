@@ -85,8 +85,9 @@ pub struct EthicsDeclaration {
 }
 
 /// The version of the applicant declaration wording shown at submission
-/// (R-SB-05). A version names exactly one approved text, so a changed
-/// text needs a new version. TODO(legal): the declaration text.
+/// (R-SB-05). A version names exactly one text, pending or approved, so a
+/// changed text needs a new version (ADR-036 section 10). TODO(legal): the
+/// declaration text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DeclarationWording(pub u32);
 

@@ -16,7 +16,7 @@ import {
 } from "../src/applicant/application.js";
 import { APPLICANT_LABELS } from "../src/applicant/messages.en.js";
 import { PROPOSAL_STATES, type ProposalRole, type ProposalState, isTerminal } from "../src/applicant/rules.js";
-import { type ProposalInfo, decodePlan, decodeStage2Thread } from "../src/applicant/wire.js";
+import { type ProposalInfo, decodePlan, decodeProposal, decodeStage2Thread } from "../src/applicant/wire.js";
 import { FakeElement, asFake, freshDom, sinkUses } from "./support/fakedom.js";
 import { assert, eq, test } from "./support/harness.js";
 
@@ -104,7 +104,7 @@ const PLAN_BODY = Object.freeze({
 });
 
 function info(state: ProposalState, role: ProposalRole | undefined): ProposalInfo {
-  return Object.freeze({ proposal: "1003", call: "7", state, role, title: "Synthetic soil sensors", knockOutReason: "" });
+  return Object.freeze({ proposal: "1003", call: "7", state, role, title: "Synthetic soil sensors", knockOutReason: "", declaration: undefined });
 }
 
 /** A fake applicant call that records each read and answers it as the cell would. */
@@ -458,4 +458,24 @@ test("r_sb_01_adr007_plan_part_names_an_erased_text_as_erased", async () => {
   assert(wording !== "" && (line.textContent ?? "").startsWith(wording), "the erased wording");
   eq(byId(root, "application-plan-text-missing"), undefined, "not read as missing");
   eq(byId(root, "application-plan-text"), undefined, "no text element");
+});
+
+// R-SB-05, ADR-036 section 10: the declaration text and its version come
+// from the server. A malformed one refuses the whole answer, so the page
+// never shows a text without the version that names it.
+test("r_sb_05_the_declaration_decodes_whole_or_not_at_all", () => {
+  const view = (declaration?: unknown): unknown => ({
+    proposal: "1003",
+    call: "7",
+    state: "DRAFT",
+    role: "lead",
+    ...(declaration === undefined ? {} : { declaration }),
+  });
+  const text = "SYNTHETIC DECLARATION TEXT";
+  eq(decodeProposal(view({ version: 2, text }))?.declaration, { version: 2, text }, "the text and its version");
+  const absent = decodeProposal(view());
+  assert(absent !== null && absent.declaration === undefined, "a view without a declaration");
+  for (const bad of [null, "x", {}, { version: 1 }, { text }, { version: "1", text }, { version: 0, text }, { version: 1.5, text }, { version: 1, text: "" }]) {
+    eq(decodeProposal(view(bad)), null, `refused: ${JSON.stringify(bad)}`);
+  }
 });

@@ -635,6 +635,22 @@ const OWN_PROPOSAL: Shape = Shape::Object(&[
     opt("knock_out_reason", Shape::String),
 ]);
 
+/// One of the caller's proposals read on its own: [`OWN_PROPOSAL`] with,
+/// for a DRAFT, the applicant declaration its submission must name
+/// (R-SB-05, ADR-036 section 10).
+const OWN_PROPOSAL_VIEW: Shape = Shape::Object(&[
+    m("proposal", Shape::Id),
+    m("call", Shape::Id),
+    m("state", Shape::Enum(OWN_STATE_NAMES)),
+    m("role", Shape::Enum(&["lead", "member", "guardian"])),
+    opt("title", Shape::String),
+    opt("knock_out_reason", Shape::String),
+    opt(
+        "declaration",
+        Shape::Object(&[m("version", Shape::Int), m("text", Shape::String)]),
+    ),
+]);
+
 /// One of the caller's assignments, with no applicant identity (I-17).
 const OWN_ASSIGNMENTS: Shape = Shape::Array(&Shape::Object(&[
     m("assignment", Shape::Id),
@@ -1300,7 +1316,7 @@ pub const REPLIES: &[(&str, Shape)] = &[
     ),
     // I-17: "Proposal" plus its id, never a name.
     ("proposal.list_own", Shape::Array(&OWN_PROPOSAL)),
-    ("proposal.view", OWN_PROPOSAL),
+    ("proposal.view", OWN_PROPOSAL_VIEW),
     // I-17: no applicant identity.
     ("me.assignments", OWN_ASSIGNMENTS),
     // R-IR-01: the caller's IRC assignments, the same rows.

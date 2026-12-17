@@ -50,8 +50,8 @@ fn codec_form(declaration: Option<Value>) -> Value {
     obj(members)
 }
 
-/// The proposal state PX reports to its lead.
-fn state(c: &McpCell) -> String {
+/// The read of PX by its lead.
+fn view(c: &McpCell) -> Value {
     let lead = c.login(LEAD);
     let r = c.web(
         &lead,
@@ -61,6 +61,11 @@ fn state(c: &McpCell) -> String {
         panic!("the proposal read: {r:?}");
     };
     body.to_json()
+}
+
+/// The proposal state PX reports to its lead.
+fn state(c: &McpCell) -> String {
+    view(c)
         .as_object()
         .and_then(|o| o.get("state"))
         .and_then(Value::as_str)
@@ -188,4 +193,30 @@ fn r_sb_05_submit_with_an_unknown_wording_version_is_refused() {
         "MCP submission with version 2: {r:?}"
     );
     assert_eq!(state(&c), "DRAFT");
+}
+
+/// R-SB-05, ADR-036 section 10: the read of a DRAFT sends the declaration
+/// text with its version, and a submission naming that version is taken.
+/// The read of the submitted proposal sends none.
+#[test]
+fn r_sb_05_the_draft_read_sends_the_text_the_submission_names() {
+    let c = McpCell::new();
+    let sent = view(&c);
+    let declaration = sent
+        .as_object()
+        .and_then(|o| o.get("declaration"))
+        .and_then(Value::as_object)
+        .unwrap();
+    let text = declaration.get("text").and_then(Value::as_str).unwrap();
+    assert!(text.starts_with("Wording pending legal review."), "{text}");
+    let version = declaration.get("version").cloned().unwrap();
+    let r = post(&c, &codec_form(Some(obj(vec![("wording", version)]))));
+    assert!(r.is_ok(), "the version the cell sent: {r:?}");
+    assert_eq!(state(&c), "SUBMITTED");
+    let after = view(&c);
+    assert!(
+        after
+            .as_object()
+            .is_some_and(|o| !o.contains_key("declaration"))
+    );
 }

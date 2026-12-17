@@ -84,6 +84,7 @@ The repository holds about 450 occurrences of `TODO(legal)` in about 210 files (
 | `crates/fstp-guide/src/render.rs` line 57 | AI interaction disclosure placeholder | 03, section B | Replace constant |
 | `web/src/findings/messages.en.ts` `ai.disclosure` | Placeholder | 03, sections C and D | Replace entry, or split into an applicant and a staff entry |
 | `web/src/auth/messages.en.ts` `footer.*`; `web/src/applicant/messages.en.ts` `FOOTER_APPROVED`; `web/src/creator/messages.en.ts` `footer.*`; `web/src/creator/frame.ts`; `web/src/shell/brand.ts` | Placeholder footer texts | 15 | Replace entries in all four catalogues together |
+| `crates/fstp-report/pending-wording/applicant-declaration.v1.txt` | Placeholder applicant declaration (R-SB-05) | none | Move the approved text to the wording store as a new version (ADR-036 section 10) |
 | `web/src/applicant/messages.en.ts` `notice.submission`, `notice.negotiation` | Placeholder notices (R-NG-06) | 02, sections C and D | Replace entries; raise `NOTICE_VERSIONS`; the cell accepts the version |
 | `web/src/applicant/messages.en.ts` `submit.dob.*`; `web/src/applicant/submit.ts`; `web/src/vault/write.ts` | L-02 | 10, section A | Replace entries |
 | `web/src/vault/messages.en.ts` | Interim consent and attestation statements | 10, sections B to F | Replace and add entries |

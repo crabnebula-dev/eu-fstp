@@ -589,6 +589,31 @@ export interface ProposalInfo {
    * INELIGIBLE proposal (O-54), or `""` when the cell sends none.
    */
   readonly knockOutReason: string;
+  /**
+   * The applicant declaration a submission must name (R-SB-05), for a
+   * DRAFT read by `proposal.view`, or `undefined` when none is sent.
+   */
+  readonly declaration: DeclarationWording | undefined;
+}
+
+/** The text of the applicant declaration and its wording version. */
+export interface DeclarationWording {
+  readonly version: number;
+  readonly text: string;
+}
+
+/** `{version, text}`: `undefined` when absent, null when malformed. */
+function declarationWording(v: unknown): DeclarationWording | undefined | null {
+  if (v === undefined) {
+    return undefined;
+  }
+  const o = rec(v);
+  const version = o === null ? undefined : member(o, "version");
+  const words = o === null ? null : text(o, "text");
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1 || words === null || words === "") {
+    return null;
+  }
+  return Object.freeze({ version, text: words });
 }
 
 function proposalInfo(v: unknown): ProposalInfo | null {
@@ -602,10 +627,11 @@ function proposalInfo(v: unknown): ProposalInfo | null {
   const r = role(member(o, "role"));
   const title = optText(o, "title");
   const reason = optText(o, "knock_out_reason");
-  if (proposal === null || call === null || state === null || r === null || title === null || reason === null) {
+  const declaration = declarationWording(member(o, "declaration"));
+  if (proposal === null || call === null || state === null || r === null || title === null || reason === null || declaration === null) {
     return null;
   }
-  return Object.freeze({ proposal, call, state, role: r, title, knockOutReason: reason });
+  return Object.freeze({ proposal, call, state, role: r, title, knockOutReason: reason, declaration });
 }
 
 /** `proposal.list_own`: an array of `{proposal, call?, state, role?, title?}`. */
@@ -613,7 +639,7 @@ export function decodeOwnProposals(v: unknown): readonly ProposalInfo[] | null {
   return list(v, proposalInfo);
 }
 
-/** `proposal.view`: `{proposal, call?, state, role?, title?}`. */
+/** `proposal.view`: `{proposal, call?, state, role?, title?, declaration?}`. */
 export function decodeProposal(v: unknown): ProposalInfo | null {
   return proposalInfo(v);
 }
