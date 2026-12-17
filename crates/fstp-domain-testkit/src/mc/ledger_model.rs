@@ -1697,19 +1697,6 @@ pub fn act_step(ghost: &LedgerGhost, proposal: ProposalId, act: Act) -> Result<V
         Act::Confirm => money::confirm_paid(payment_request(proposal)),
         Act::Terminate => money::terminate(STAFF_PM, proposal),
     };
-    if act == Act::AcceptLine {
-        // R-PR-13, I-98: R1 accepts the deliverables of the milestone with
-        // the line, so the approval meets accepted deliverables.
-        return Ok(vec![
-            one,
-            money::decide_deliverables(
-                R1,
-                payment_request(proposal),
-                amended_milestone(proposal),
-                money::Verdict::Accept,
-            ),
-        ]);
-    }
     if act == Act::Request {
         // The synthetic checks runner passes the request at submission and
         // at acceptance, so line review may accept it (I-32).

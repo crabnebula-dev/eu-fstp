@@ -536,17 +536,6 @@ pub(crate) fn command_form(kind: CommandKind) -> Option<CmdForm> {
             texts: &["reason"],
             ..form(kind)
         },
-        // R-PR-13: a return or a rejection carries its reason, which the
-        // server stores like every other free text.
-        K::DecideDeliverables => CmdForm {
-            params: &[
-                ("request", Some("request")),
-                ("milestone", Some("milestone")),
-            ],
-            required: &["outcome"],
-            texts: &["outcome.reason"],
-            ..form(kind)
-        },
         K::ProposeAmendment => CmdForm {
             params: &[("proposal", Some("grant"))],
             required: &["plan"],

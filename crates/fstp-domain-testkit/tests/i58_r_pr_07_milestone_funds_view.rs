@@ -172,11 +172,6 @@ impl StateMachine for Machine {
             }
             Cmd::Approve(k) => {
                 let Some(r) = nth(m, *k) else { return };
-                // R-PR-13, I-98: R1 accepts the deliverables first.
-                if let Err(e) = m5_pay::deliver(&mut m.world, r) {
-                    m.breach = Some(e);
-                    return;
-                }
                 Ok(approve_payment(FINREL, r))
             }
             Cmd::Release(k) => {

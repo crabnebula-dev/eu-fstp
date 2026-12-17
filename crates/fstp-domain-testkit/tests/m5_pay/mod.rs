@@ -14,8 +14,8 @@ use fstp_domain::payment::PaymentKind;
 use fstp_domain::record::Record;
 use fstp_domain::time::{MICROS_PER_DAY, Timestamp};
 use fstp_domain_testkit::r#gen::money::{
-    FINREL, LC, MoneyWorld, PC, REL, Verdict, accept_line, approve_payment, decide_deliverables,
-    milestone_n, release_payment, request_payment_as,
+    FINREL, LC, MoneyWorld, PC, REL, accept_line, approve_payment, milestone_n, release_payment,
+    request_payment_as,
 };
 use fstp_domain_testkit::r#gen::review::{R1, R3, tag};
 use fstp_domain_testkit::r#gen::roster::{Backend, Step};
@@ -127,7 +127,7 @@ pub(crate) fn must(w: &mut MoneyWorld, step: &Step) -> Result<Vec<Record>, Strin
 }
 
 /// Request `n` of `cents` on milestone `m`, its line accepted in full by
-/// R1, its deliverables accepted by R1 (R-PR-13, I-98), and the payment approved by FINREL, so REL may release it. `Ok(false)`
+/// R1 and the payment approved by FINREL, so REL may release it. `Ok(false)`
 /// when a step was refused by both sides.
 pub(crate) fn prepare(
     w: &mut MoneyWorld,
@@ -139,7 +139,6 @@ pub(crate) fn prepare(
     for step in [
         ask(n, m, cents, hardship, None)?,
         accept_line(R1, request_id(n), line_id(n), cents, false)?,
-        decide_deliverables(R1, request_id(n), milestone(m), Verdict::Accept),
         approve_payment(FINREL, request_id(n)),
     ] {
         if run(w, &step)?.is_none() {
@@ -147,22 +146,6 @@ pub(crate) fn prepare(
         }
     }
     Ok(true)
-}
-
-/// R1 accepts the deliverables of every milestone of request `r`, so its
-/// approval meets I-98 (R-PR-13). A step both sides refuse is skipped.
-pub(crate) fn deliver(w: &mut MoneyWorld, r: RequestId) -> Result<(), String> {
-    let milestones: std::collections::BTreeSet<MilestoneId> = w
-        .money
-        .pay
-        .requests
-        .get(&r)
-        .map(|x| x.lines.values().map(|l| l.milestone).collect())
-        .unwrap_or_default();
-    for m in milestones {
-        let _ = run(w, &decide_deliverables(R1, r, m, Verdict::Accept))?;
-    }
-    Ok(())
 }
 
 /// REL's release of request `n`.

@@ -29,7 +29,7 @@ The creator walks a programme manager through these steps:
 | 3. Eligibility | Persons and categories supported, exclusions, tie-break priority, minors | P-13, P-17 |
 | 4. What we fund | Closed list of activity types, accepted licences | P-55, P-26 |
 | 5. Evaluation | Knock-out criteria, criteria and weights, threshold, reviewers per proposal, stages, anonymity, read access, minimum call open period | P-01 to P-03, P-09 to P-11, P-15, P-16, P-24, P-81 |
-| 6. Money | Grant range, per-recipient cap, payment mode, partial claim evidence, reallocation, unclaimed balances, payment target, deliverable acceptances | P-04, P-05, P-59, P-65 to P-67, P-80 |
+| 6. Money | Grant range, per-recipient cap, payment mode, partial claim evidence, reallocation, unclaimed balances, payment target | P-04, P-05, P-59, P-65 to P-67 |
 | 7. Contract | Instrument, template, signature cascade, flow-down clauses | P-29, P-30, I-49 |
 | 8. Support and complaints | Support programme, complaint deadlines | P-60, P-61 to P-64 |
 | 9. People | Invitations for programme managers, drafters, committee, IRC, finance roles, with live separation of duties checks | SoD-01 to SoD-13 |

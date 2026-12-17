@@ -134,11 +134,6 @@ impl StateMachine for Machine {
             }
             Cmd::Approve(k) => {
                 let Some(r) = nth(m, *k) else { return };
-                // R-PR-13, I-98: R1 accepts the deliverables first.
-                if let Err(e) = m5_pay::deliver(&mut m.world, r) {
-                    m.breach = Some(e);
-                    return;
-                }
                 Ok(approve_payment(FINREL, r))
             }
             Cmd::Release(k) => {
@@ -209,7 +204,6 @@ fn r_pr_04_hardship_approval_needs_verified_vault_evidence() {
         &accept_line(R1, request_id(0), line_id(0), 50, false).unwrap(),
     )
     .unwrap();
-    m5_pay::deliver(&mut w, request_id(0)).unwrap();
     let approve = approve_payment(FINREL, request_id(0));
     assert_eq!(
         run(&mut w, &approve).unwrap(),

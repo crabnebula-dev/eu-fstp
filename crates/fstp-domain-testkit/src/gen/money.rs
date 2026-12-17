@@ -74,7 +74,7 @@ use crate::reference::money::{
     Ext, MoneyCx, MoneyVerdict, MoneyView, check_i13, check_i14, check_i15, check_i64,
     check_money_batch, ext_verdict, money_verdict, withdraw_release,
 };
-use crate::reference::payment::{check_i05, check_i98, check_sod12, check_sod19};
+use crate::reference::payment::{check_i05, check_sod12};
 use crate::vault::{GroundTruth, IdentityTag};
 
 // ---------------------------------------------------------------------------
@@ -651,41 +651,6 @@ pub fn request_changes(reviewer: AccountId, request: RequestId) -> Step {
     )
 }
 
-/// The committee outcome a generated `DecideDeliverables` records
-/// (R-PR-13). The two outcomes with a reason get a synthetic one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Verdict {
-    /// Accepted.
-    Accept,
-    /// Changes requested, with a reason.
-    Changes,
-    /// Rejected, with a reason.
-    Reject,
-}
-
-/// A `DecideDeliverables` by `reviewer` on `milestone` of `request`.
-pub fn decide_deliverables(
-    reviewer: AccountId,
-    request: RequestId,
-    milestone: fstp_domain::id::MilestoneId,
-    verdict: Verdict,
-) -> Step {
-    use fstp_domain::payment::DeliverableOutcome as O;
-    let reason = text(97_000u128.saturating_add(request.raw()));
-    by(
-        reviewer,
-        Command::DecideDeliverables {
-            request,
-            milestone,
-            outcome: match verdict {
-                Verdict::Accept => O::Accepted,
-                Verdict::Changes => O::ChangesRequested(reason),
-                Verdict::Reject => O::Rejected(reason),
-            },
-        },
-    )
-}
-
 /// An `ApprovePayment` by `approver`.
 pub fn approve_payment(approver: AccountId, request: RequestId) -> Step {
     by(approver, Command::ApprovePayment { request })
@@ -861,19 +826,6 @@ pub fn assign_amendment_declared(
 pub fn edit_p05(head: &PolicyVersion, id: PolicyVersionId, cents: i64) -> Result<Step, String> {
     let p05 = nonneg(cents)?;
     Ok(edit_policy(head, id, |v| v.live.p05 = p05))
-}
-
-/// The staff programme manager's `EditPolicy` of `head` as version `id`,
-/// with P-80 set to `value`, the JSON text of its live value (I-98). A
-/// whole number of at least 1 is valid. Any other text makes the
-/// approval fail closed.
-pub fn edit_p80(head: &PolicyVersion, id: PolicyVersionId, value: &str) -> Result<Step, String> {
-    let parsed = fstp_json::parse(value.as_bytes()).map_err(|e| format!("P-80: {e:?}"))?;
-    let v = fstp_domain::policy::OpaqueValue::from_value(&parsed)
-        .map_err(|e| format!("P-80: {e:?}"))?;
-    Ok(edit_policy(head, id, |p| {
-        p.live.opaque.insert(fstp_domain::rules::ParamId::P80, v);
-    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -1521,8 +1473,6 @@ impl MoneyWorld {
         check_i15(&self.money)?;
         check_i64(&self.money)?;
         check_i05(&self.money.pay, &self.money.breaches)?;
-        check_i98(&self.money.breaches)?;
-        check_sod19(&self.money.pay, &self.money.breaches)?;
         check_sod12(&self.money.breaches)
     }
 }

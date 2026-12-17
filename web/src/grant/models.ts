@@ -363,19 +363,6 @@ export interface Line {
   readonly approved: string | null;
 }
 
-/** Where the committee stands on the deliverables of one milestone of a request. */
-export const DELIVERABLE_STATUSES = ["open", "accepted", "rejected"] as const;
-
-/** The committee outcome on the deliverables of one milestone of a request (R-PR-13). */
-export interface DeliverableRow {
-  readonly milestone: string;
-  readonly status: (typeof DELIVERABLE_STATUSES)[number];
-  /** The reviewers who accepted them so far. */
-  readonly acceptances: number;
-  /** The acceptances the programme asks for. */
-  readonly needed: number;
-}
-
 /** One payment request of a grant. */
 export interface RequestRow {
   readonly request: string;
@@ -385,8 +372,6 @@ export interface RequestRow {
   readonly submission_checks: boolean;
   readonly acceptance_checks: boolean;
   readonly lines: readonly Line[];
-  /** One row per milestone of the request. Empty when the cell sent none. */
-  readonly deliverables: readonly DeliverableRow[];
 }
 
 function line(v: unknown): Line | null {
@@ -400,19 +385,6 @@ function line(v: unknown): Line | null {
     : Object.freeze({ line: o["line"], milestone: o["milestone"], requested: o["requested"], approved });
 }
 
-function deliverableRow(v: unknown): DeliverableRow | null {
-  const o = rec(v);
-  if (o === null || !isIdText(o["milestone"]) || !count(o["acceptances"]) || !count(o["needed"])) {
-    return null;
-  }
-  const status = (DELIVERABLE_STATUSES as readonly unknown[]).includes(o["status"])
-    ? (o["status"] as DeliverableRow["status"])
-    : null;
-  return status === null
-    ? null
-    : Object.freeze({ milestone: o["milestone"], status, acceptances: o["acceptances"], needed: o["needed"] });
-}
-
 function requestRow(v: unknown): RequestRow | null {
   const o = rec(v);
   if (o === null || !isIdText(o["request"]) || !isIdText(o["proposal"])) {
@@ -421,12 +393,10 @@ function requestRow(v: unknown): RequestRow | null {
   const status = (REQUEST_STATUSES as readonly unknown[]).includes(o["status"]) ? (o["status"] as RequestRow["status"]) : null;
   const kind = o["kind"] === "milestone" || o["kind"] === "hardship" ? o["kind"] : null;
   const lines = each(o["lines"], line);
-  const deliverables = o["deliverables"] === undefined ? [] : each(o["deliverables"], deliverableRow);
   if (
     status === null ||
     kind === null ||
     lines === null ||
-    deliverables === null ||
     typeof o["submission_checks"] !== "boolean" ||
     typeof o["acceptance_checks"] !== "boolean"
   ) {
@@ -440,7 +410,6 @@ function requestRow(v: unknown): RequestRow | null {
     submission_checks: o["submission_checks"],
     acceptance_checks: o["acceptance_checks"],
     lines,
-    deliverables,
   });
 }
 
@@ -673,33 +642,6 @@ export function paymentBody(lines: readonly LineBody[]): Rec {
 /** `payment.review_line` (I-32): the approved amount, and a reason when it is lower. */
 export function reviewBody(approved: string, reason: string): Rec {
   return filled(reason) ? { approved, currency: "EUR", reason: reason.trim() } : { approved, currency: "EUR" };
-}
-
-/** The committee outcomes a reviewer can record on a milestone's deliverables. */
-export type DeliverableChoice = "accept" | "changes" | "reject";
-
-/**
- * `payment.decide_deliverables` (R-PR-13): an acceptance, or a return or a rejection with its
- * reason. Null when a return or a rejection has no reason.
- */
-export function deliverablesBody(choice: DeliverableChoice, reason: string): Rec | null {
-  if (choice === "accept") {
-    return { outcome: { type: "Accepted" } };
-  }
-  if (!filled(reason)) {
-    return null;
-  }
-  const type = choice === "changes" ? "ChangesRequested" : "Rejected";
-  return { outcome: { type, reason: reason.trim() } };
-}
-
-/** I-98: whether every milestone with a line approved above zero has accepted deliverables, and none has rejected ones. */
-export function deliverablesReady(r: RequestRow): boolean {
-  if (r.deliverables.some((d) => d.status === "rejected")) {
-    return false;
-  }
-  const approved = new Set(r.lines.filter((l) => l.approved !== null && !/^0+(\.0+)?$/.test(l.approved)).map((l) => l.milestone));
-  return [...approved].every((m) => r.deliverables.some((d) => d.milestone === m && d.status === "accepted"));
 }
 
 /** Whether `s` is an ADR-006 EUR amount. */

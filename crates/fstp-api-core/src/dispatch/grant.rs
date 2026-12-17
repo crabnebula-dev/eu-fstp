@@ -230,34 +230,8 @@ pub(super) fn party_role(r: PartyRole) -> &'static str {
     }
 }
 
-/// The row of `s`, with the committee outcome on each milestone's
-/// deliverables read from `core` (R-PR-13). It is empty when P-80 cannot be
-/// read, which also holds the approval back (I-98).
-pub(super) fn request_row(core: &fstp_domain::State, s: &RequestSummary) -> RequestRow {
-    use fstp_domain::payment::DeliverableStatus;
-    let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
-    let deliverables = fstp_domain::payment::deliverables_of(core, s.request)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(milestone, d)| {
-            let (status, acceptances, needed) = match d {
-                DeliverableStatus::Open {
-                    acceptances,
-                    needed,
-                } => ("open", acceptances, needed),
-                DeliverableStatus::Accepted => ("accepted", 0, 0),
-                DeliverableStatus::Rejected => ("rejected", 0, 0),
-            };
-            crate::grant::DeliverableRow {
-                milestone,
-                status,
-                acceptances: count(acceptances),
-                needed: count(needed),
-            }
-        })
-        .collect();
+pub(super) fn request_row(s: &RequestSummary) -> RequestRow {
     RequestRow {
-        deliverables,
         request: s.request,
         proposal: s.grant,
         status: request_status(s.status),
@@ -397,7 +371,7 @@ pub(super) fn read<P: Seams>(
                 .payments()
                 .summaries()
                 .filter(|s| s.grant == p)
-                .map(|s| request_row(&state.core, &s))
+                .map(|s| request_row(&s))
                 .collect(),
         ),
         _ => return Err(bad()),
@@ -425,34 +399,13 @@ fn queue(state: &EngineState, account: AccountId, now: Timestamp) -> Vec<QueueRo
         let programme = programme_of(state, s.grant);
         let task = match s.status {
             RequestStatus::UnderReview if reviews.contains(&s.grant) => Some("review"),
-            // R-PR-13: an accepted request stays with its reviewers while the
-            // deliverables of a milestone wait for them. I-98, SoD-19: it
-            // reaches finance once they are accepted, but not a finance
-            // approver who accepted some of them.
             RequestStatus::Accepted
-                if reviews.contains(&s.grant)
-                    && super::grant_lists::deliverables_open(&state.core, s.request) =>
-            {
-                Some("review")
-            }
-            RequestStatus::Accepted
-                if holds(state, account, Role::FinanceApprover, programme, now)
-                    && fstp_domain::payment::deliverables_ready(&state.core, s.request)
-                    && !state
-                        .core
-                        .payments()
-                        .deliverable_acceptors(s.request)
-                        .contains(&account) =>
+                if holds(state, account, Role::FinanceApprover, programme, now) =>
             {
                 Some("approve")
             }
             RequestStatus::PaymentApproved
-                if holds(state, account, Role::PaymentReleaser, programme, now)
-                    && !state
-                        .core
-                        .payments()
-                        .deliverable_acceptors(s.request)
-                        .contains(&account) =>
+                if holds(state, account, Role::PaymentReleaser, programme, now) =>
             {
                 Some("release")
             }
@@ -466,7 +419,7 @@ fn queue(state: &EngineState, account: AccountId, now: Timestamp) -> Vec<QueueRo
         if let Some(task) = task {
             out.push(QueueRow {
                 task,
-                request: request_row(&state.core, &s),
+                request: request_row(&s),
             });
         }
     }

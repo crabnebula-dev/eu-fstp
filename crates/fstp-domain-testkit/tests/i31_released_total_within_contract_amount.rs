@@ -143,7 +143,6 @@ impl StateMachine for Machine {
                     if run(&mut w, &lower)?.is_none() {
                         return Ok(false);
                     }
-                    m5_pay::deliver(&mut w, request_id(n))?;
                     let approve =
                         fstp_domain_testkit::r#gen::money::approve_payment(FINREL, request_id(n));
                     Ok(run(&mut w, &approve)?.is_some())

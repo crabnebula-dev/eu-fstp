@@ -33,9 +33,7 @@ use crate::id::{
     TeamInvitationId, TextRef, VaultEpoch,
 };
 use crate::oracle::QueryKind;
-use crate::payment::{
-    CheckPhase, CheckResult, DeliverableOutcome, PaymentKind, PaymentLine, PaymentReleased,
-};
+use crate::payment::{CheckPhase, CheckResult, PaymentKind, PaymentLine, PaymentReleased};
 pub use crate::policy::activation::ProgrammeActivated;
 use crate::policy::{PolicyVersion, SpdxId};
 use crate::proposal::{
@@ -1042,17 +1040,5 @@ pub enum Record {
         invitation: TeamInvitationId,
         /// Whether the invitee joined.
         joined: bool,
-    },
-    /// An assigned reviewer recorded the committee outcome on the
-    /// deliverables of one milestone of a payment request (R-PR-13, I-98).
-    DeliverablesDecided {
-        /// The request.
-        request: RequestId,
-        /// The milestone.
-        milestone: MilestoneId,
-        /// The assigned reviewer.
-        by: AccountId,
-        /// The outcome, with its reason for changes or a rejection.
-        outcome: DeliverableOutcome,
     },
 }

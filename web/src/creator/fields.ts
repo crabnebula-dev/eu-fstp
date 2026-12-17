@@ -219,7 +219,6 @@ const ROWS: readonly (readonly [FieldStep, string, Shape])[] = [
   ["money", "p65_partial_claim_evidence", oneOf("public_deliverables", "progress_report_with_final_deliverables")],
   ["money", "p66_reallocation", obj(m("enabled", BOOL), m("approval", TEXT))],
   ["money", "p67_unclaimed_balances", oneOf("return_to_fstp_budget", "lapse_and_report_unspent")],
-  ["money", "p80_deliverable_acceptances", INT],
   // Step 7, contract.
   ["contract", "p29_instrument", obj(m("instrument", TEXT), m("template", obj(m("id", TEXT), m("version", INT))))],
   ["contract", "p30_signature_cascade", list(TEXT)],

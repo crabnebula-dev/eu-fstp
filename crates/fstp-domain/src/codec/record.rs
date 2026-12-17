@@ -419,7 +419,6 @@ tagged_enum! {
         PartyUnmasked { programme, party, subject, purpose, by, conflict },
         TeamInvited { proposal, invitation, contact, guardian, by, expires },
         TeamInvitationClosed { proposal, invitation, joined },
-        DeliverablesDecided { request, milestone, by, outcome },
     }
     money {
         CallDrafted { call, programme, opens, deadline, deadline_zone, budget, text, author },

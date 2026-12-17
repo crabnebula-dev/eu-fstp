@@ -190,10 +190,6 @@ impl ToJson for LineReviewView {
         let _ = o.insert("kind", Value::from(r.kind));
         let _ = o.insert("submission_checks", Value::Bool(r.submission_checks));
         let _ = o.insert("acceptance_checks", Value::Bool(r.acceptance_checks));
-        let _ = o.insert(
-            "deliverables",
-            Value::Array(r.deliverables.iter().map(ToJson::to_json).collect()),
-        );
         let none = LineTexts::default();
         let lines = r
             .lines

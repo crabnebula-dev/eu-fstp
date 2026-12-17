@@ -556,10 +556,9 @@ fn r_pr_08_assigned_reviewer_reads_and_decides_the_line_review() {
             "kind",
             "submission_checks",
             "acceptance_checks",
-            "deliverables",
             "lines"
         ],
-        "I-86, R-PR-13: only what the line review needs"
+        "I-86: only what the line review needs"
     );
     assert_eq!(str_member(&v, "status").as_deref(), Some("UNDER_REVIEW"));
     assert_eq!(str_member(&v, "request"), Some(r.to_string()));
@@ -635,29 +634,11 @@ fn r_pr_08_assigned_reviewer_reads_and_decides_the_line_review() {
         ]),
     )
     .unwrap();
-    // R-PR-13: the accepted request stays open to its reviewer while the
-    // deliverables of its milestone wait, and shows them.
-    let open = seed.api(REVIEWER, GET, &path, &Value::Null).unwrap();
-    assert_eq!(str_member(&open, "status").as_deref(), Some("ACCEPTED"));
-    let ms = str_member(line, "milestone").expect("milestone");
-    assert!(
-        open.to_compact().contains(r#""status":"open""#),
-        "R-PR-13: {}",
-        open.to_compact()
-    );
-    seed.api(
-        REVIEWER,
-        POST,
-        &format!("/payment-requests/{r}/milestones/{ms}/deliverables"),
-        &obj(vec![("outcome", obj(vec![("type", s("Accepted"))]))]),
-    )
-    .unwrap();
     let e = seed
         .api(REVIEWER, GET, &path, &Value::Null)
         .expect_err("the review is over");
     assert!(e.contains("R-AC-01"), "{e}");
-    // SoD-04, I-05, SoD-19: the line reviewer, who also accepted the
-    // deliverables, neither approves nor releases.
+    // SoD-04, I-05: the line reviewer neither approves nor releases.
     assert!(
         seed.api(
             REVIEWER,

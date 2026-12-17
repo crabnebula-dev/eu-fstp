@@ -32,8 +32,8 @@
 //! - `request-payment`: the timeline starts execution, the lead requests
 //!   half the milestone, and the payment port records the passed
 //!   submission checks. `release-payment`: the payment port records the
-//!   passed acceptance checks, the first reviewer accepts the line and the
-//!   deliverables of its milestone (R-PR-13), a finance approver approves and a payment releaser releases, each with
+//!   passed acceptance checks, the first reviewer accepts the line, a
+//!   finance approver approves and a payment releaser releases, each with
 //!   a step-up. The payment port is played in process by the world
 //!   (`fstp_cell::process::RunningCell::payment_checks`), as the contract
 //!   port is, since no checks runner runs in the cell before M5. The
@@ -368,12 +368,6 @@ impl Cycle<'_> {
         let accept = money::accept_line(review::R1, request, line, REQUESTED, false)
             .map_err(|_| Self::refused(STEP, "the line decision", None))?;
         self.by(STEP, "AcceptLine", &reviewer, accept.cmd)?;
-        // R-PR-13, I-98: the reviewer accepts the deliverables of the
-        // milestone before finance approval.
-        let milestone = self.run_of()?.milestone;
-        let deliver =
-            money::decide_deliverables(review::R1, request, milestone, money::Verdict::Accept);
-        self.by(STEP, "DecideDeliverables", &reviewer, deliver.cmd)?;
         let approver = self.staff_session(STEP, FINANCE_APPROVER, Role::FinanceApprover)?;
         self.command(
             STEP,

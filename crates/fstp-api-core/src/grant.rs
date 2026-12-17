@@ -310,37 +310,6 @@ impl ToJson for LineRow {
     }
 }
 
-/// The committee outcome on the deliverables of one milestone of a
-/// request (R-PR-13). It names no reviewer.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DeliverableRow {
-    /// The milestone.
-    pub milestone: MilestoneId,
-    /// `open`, `accepted` or `rejected`.
-    pub status: &'static str,
-    /// The distinct reviewers who accepted them so far.
-    pub acceptances: u64,
-    /// The acceptances P-80 asks for.
-    pub needed: u64,
-}
-
-impl ToJson for DeliverableRow {
-    fn to_json(&self) -> Value {
-        let mut o = Object::new();
-        let _ = o.insert("milestone", dec(self.milestone.raw()));
-        let _ = o.insert("status", Value::from(self.status));
-        let _ = o.insert(
-            "acceptances",
-            Value::Number(fstp_json::Number::from(self.acceptances)),
-        );
-        let _ = o.insert(
-            "needed",
-            Value::Number(fstp_json::Number::from(self.needed)),
-        );
-        Value::Object(o)
-    }
-}
-
 /// One payment request of a grant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestRow {
@@ -358,8 +327,6 @@ pub struct RequestRow {
     pub acceptance_checks: bool,
     /// The lines.
     pub lines: Vec<LineRow>,
-    /// The committee outcome on each milestone's deliverables (R-PR-13).
-    pub deliverables: Vec<DeliverableRow>,
 }
 
 impl ToJson for RequestRow {
@@ -372,7 +339,6 @@ impl ToJson for RequestRow {
         let _ = o.insert("submission_checks", Value::Bool(self.submission_checks));
         let _ = o.insert("acceptance_checks", Value::Bool(self.acceptance_checks));
         let _ = o.insert("lines", array(&self.lines));
-        let _ = o.insert("deliverables", array(&self.deliverables));
         Value::Object(o)
     }
 }
@@ -446,12 +412,6 @@ pub(crate) fn samples() -> Vec<GrantModel> {
             milestone: MilestoneId::from_raw(9),
             requested: "100.00".to_owned(),
             approved: Some("90.00".to_owned()),
-        }],
-        deliverables: vec![DeliverableRow {
-            milestone: MilestoneId::from_raw(9),
-            status: "open",
-            acceptances: 1,
-            needed: 2,
         }],
     };
     vec![

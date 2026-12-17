@@ -140,23 +140,4 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
   "pay.reviewer.release": "Release",
   "pay.reviewer.licence": "Licence",
   "pay.reviewer.report": "Report",
-  // R-PR-13: the committee outcome on the deliverables of each milestone.
-  "pay.deliverables.caption": "Deliverables",
-  "pay.deliverables.col_status": "Committee review",
-  "pay.deliverables.open": "Waiting for review: {n} of {of} acceptances",
-  "pay.deliverables.accepted": "Accepted",
-  "pay.deliverables.rejected": "Rejected. This request cannot be paid. Withdraw it and submit a new one.",
-  "pay.deliverables.heading": "Review the deliverables",
-  "pay.deliverables.intro":
-    "Check the deliverables of each milestone against what the grant promised. Accept them, ask for changes, or reject them. Asking for changes sends the request back to the grantee. A rejection is final for this request.",
-  "pay.deliverables.choice": "Milestone {m}: your decision",
-  "pay.deliverables.accept": "Accept the deliverables",
-  "pay.deliverables.changes": "Ask for changes",
-  "pay.deliverables.reject": "Reject the deliverables",
-  "pay.deliverables.reason": "Milestone {m}: reason (needed to ask for changes or to reject)",
-  "pay.deliverables.submit": "Record the decision for milestone {m}",
-  "pay.deliverables.err": "Give a reason when you ask for changes or reject.",
-  "pay.deliverables.done": "The decision on the deliverables is recorded.",
-  "pay.deliverables.waits":
-    "The payment can be approved once the committee has accepted the deliverables of every approved line. You cannot approve a payment whose deliverables you accepted.",
 };

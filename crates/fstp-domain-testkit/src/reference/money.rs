@@ -317,10 +317,6 @@ pub struct MoneyPolicy {
     pub p26: BTreeSet<String>,
     /// P-36 in days, when its live value reads `{"days":N}` (I-33).
     pub p36: Option<u16>,
-    /// P-80, the deliverable acceptances finance approval needs (I-98).
-    /// The spec default 1 when the live value is absent, and `None` when
-    /// it is not a whole number of at least 1, so approval fails closed.
-    pub p80: Option<usize>,
 }
 
 /// A call as the money reference sees it.
@@ -546,12 +542,6 @@ impl MoneyView {
     /// The programme of `proposal`.
     pub fn programme_of(&self, proposal: ProposalId) -> Option<ProgrammeId> {
         self.programme_of_call(self.proposals.get(&proposal)?.call)
-    }
-
-    /// The P-80 of the programme of `grant` in its head policy (I-98), or
-    /// `None` when it does not read, so approval fails closed.
-    pub fn p80(&self, grant: ProposalId) -> Option<usize> {
-        self.head(self.programme_of(grant)?)?.p80
     }
 
     /// The live head policy of `programme`.
@@ -800,10 +790,6 @@ impl MoneyView {
                                     .and_then(|s| s.strip_suffix('}'))
                                     .and_then(|s| s.parse::<u16>().ok())
                             }),
-                        p80: match version.live.opaque.get(&fstp_domain::policy::ParamId::P80) {
-                            None => Some(1),
-                            Some(v) => v.as_str().parse::<usize>().ok().filter(|n| *n >= 1),
-                        },
                     },
                 );
                 self.heads.insert(version.programme, version.id);
@@ -1047,7 +1033,9 @@ impl MoneyView {
             Record::AmendmentActivated {
                 amendment, plan, ..
             } => self.fold_activation(*amendment, *plan, truth, before)?,
-            other => self.pay.fold(other, truth, before, &mut self.breaches)?,
+            other => self
+                .pay
+                .fold(other, truth, &before.proposals, &mut self.breaches)?,
         }
         Ok(())
     }
@@ -2310,17 +2298,11 @@ pub fn ext_verdict(cx: &MoneyCx<'_>, actor: Actor, ext: Ext) -> MoneyVerdict {
             if !cx.pm(a, r.grant) {
                 return refuse("the programme manager closes a request");
             }
-            let waiting = matches!(
+            if !matches!(
                 r.state,
                 RequestState::ChecksFailed | RequestState::ChangesRequested
-            );
-            let blocked = matches!(r.state, RequestState::UnderReview | RequestState::Accepted)
-                && r.deliverables_rejected();
-            if !waiting && !blocked {
-                return refuse(
-                    "only a request in CHECKS_FAILED or CHANGES_REQUESTED, or one with \
-                     rejected deliverables, closes",
-                );
+            ) {
+                return refuse("only a request in CHECKS_FAILED or CHANGES_REQUESTED closes");
             }
             let mut e = MoneyExpect::new();
             e.wants.push(Want::Typed("PaymentRequestClosed"));

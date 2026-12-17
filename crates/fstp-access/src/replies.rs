@@ -841,15 +841,6 @@ const REQUEST_STATES: &[&str] = &[
     "CLOSED",
 ];
 
-/// The committee outcome on each milestone's deliverables of a payment
-/// request (R-PR-13). It names no reviewer.
-const DELIVERABLES: Shape = Shape::Array(&Shape::Object(&[
-    m("milestone", Shape::Id),
-    m("status", Shape::Enum(&["open", "accepted", "rejected"])),
-    m("acceptances", Shape::Int),
-    m("needed", Shape::Int),
-]));
-
 /// One payment request with its lines (M5 lane L-API).
 const PAYMENT_REQUEST: Shape = Shape::Object(&[
     m("request", Shape::Id),
@@ -858,7 +849,6 @@ const PAYMENT_REQUEST: Shape = Shape::Object(&[
     m("kind", Shape::Enum(&["milestone", "hardship"])),
     m("submission_checks", Shape::Bool),
     m("acceptance_checks", Shape::Bool),
-    m("deliverables", DELIVERABLES),
     m(
         "lines",
         Shape::Array(&Shape::Object(&[
@@ -1063,7 +1053,6 @@ pub const REPLIES: &[(&str, Shape)] = &[
             m("kind", Shape::Enum(&["milestone", "hardship"])),
             m("submission_checks", Shape::Bool),
             m("acceptance_checks", Shape::Bool),
-            m("deliverables", DELIVERABLES),
             m(
                 "lines",
                 Shape::Array(&Shape::Object(&[

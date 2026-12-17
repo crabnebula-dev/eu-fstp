@@ -21,7 +21,7 @@ use crate::id::{
     OrganisationId, PlanVersionId, PolicyVersionId, ProgrammeId, ProposalId, RequestId,
     TeamInvitationId, TextRef, VaultEpoch,
 };
-use crate::payment::{CheckPhase, CheckResult, DeliverableOutcome, PaymentKind, PaymentLine};
+use crate::payment::{CheckPhase, CheckResult, PaymentKind, PaymentLine};
 use crate::policy::activation::ReportDigest;
 use crate::policy::{ModelRef, PolicyVersion, SpdxId};
 use crate::proposal::{ApplicantDeclaration, EthicsDeclaration, NoticeVersion, PlanOrigin, Task};
@@ -824,17 +824,6 @@ pub enum Command {
         /// The invitation.
         invitation: TeamInvitationId,
     },
-    /// An assigned reviewer records the committee outcome on the
-    /// deliverables of one milestone of a payment request (R-PR-13, I-98,
-    /// `SPEC/02-domain/payment-requests.md` Deliverable acceptance).
-    DecideDeliverables {
-        /// The request.
-        request: RequestId,
-        /// A milestone that a line of the request claims.
-        milestone: MilestoneId,
-        /// Accepted, or changes requested or rejected with a reason.
-        outcome: DeliverableOutcome,
-    },
 }
 
 /// The fieldless tag of a [`Command`].
@@ -988,13 +977,11 @@ pub enum CommandKind {
     AcceptTeamInvitation,
     /// [`Command::DeclineTeamInvitation`].
     DeclineTeamInvitation,
-    /// [`Command::DecideDeliverables`].
-    DecideDeliverables,
 }
 
 impl CommandKind {
     /// Every kind, in declaration order.
-    pub const ALL: [CommandKind; 75] = [
+    pub const ALL: [CommandKind; 74] = [
         CommandKind::CreateProgramme,
         CommandKind::ActivateProgramme,
         CommandKind::EditPolicy,
@@ -1069,7 +1056,6 @@ impl CommandKind {
         CommandKind::WithdrawTeamInvitation,
         CommandKind::AcceptTeamInvitation,
         CommandKind::DeclineTeamInvitation,
-        CommandKind::DecideDeliverables,
     ];
 
     /// Whether the kind is a high-risk action from the list in
@@ -1205,7 +1191,6 @@ impl Command {
             Command::WithdrawTeamInvitation { .. } => CommandKind::WithdrawTeamInvitation,
             Command::AcceptTeamInvitation { .. } => CommandKind::AcceptTeamInvitation,
             Command::DeclineTeamInvitation { .. } => CommandKind::DeclineTeamInvitation,
-            Command::DecideDeliverables { .. } => CommandKind::DecideDeliverables,
         }
     }
 

@@ -239,8 +239,7 @@ const fn command_lane(kind: CommandKind) -> Lane {
         | K::WithdrawPaymentRequest
         | K::RequestPaymentChanges
         | K::RecordChecks
-        | K::ClosePaymentRequest
-        | K::DecideDeliverables => Lane::Payment,
+        | K::ClosePaymentRequest => Lane::Payment,
         K::ProposeAmendment | K::RouteAmendment | K::ActivateAmendment => Lane::Amendment,
         K::RequestCalibrationConsent | K::GiveCalibrationConsent | K::RevokeCalibrationConsent => {
             Lane::Calibration
@@ -315,8 +314,7 @@ const fn record_lane(record: &Record) -> Option<Lane> {
         | Record::PaymentRequestWithdrawn { .. }
         | Record::PaymentChangesRequested { .. }
         | Record::ChecksRecorded { .. }
-        | Record::PaymentRequestClosed { .. }
-        | Record::DeliverablesDecided { .. } => Lane::Payment,
+        | Record::PaymentRequestClosed { .. } => Lane::Payment,
         Record::AmendmentProposed { .. }
         | Record::AmendmentRouted { .. }
         | Record::AmendmentActivated { .. } => Lane::Amendment,

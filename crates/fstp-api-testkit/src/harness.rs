@@ -1113,7 +1113,6 @@ pub fn request_body(op: &str, state: StateProfile, ids: &BodyIds) -> Result<Obje
             obj(vec![("reason", s("SYNTHETIC REASON"))])
         }
         "payment.review_line" => obj(vec![("approved", s("100.00")), ("currency", s("EUR"))]),
-        "payment.decide_deliverables" => obj(vec![("outcome", obj(vec![("type", s("Accepted"))]))]),
         "payment.resubmit" => obj(vec![
             ("kind", obj(vec![("type", s("Milestone"))])),
             ("currency", s("EUR")),
@@ -3924,17 +3923,6 @@ fn m5_executing(
                 reason: None,
             },
         )?;
-        // R-PR-13, I-98: the assigned reviewer accepts the deliverables, so
-        // finance may approve. The reviewer is neither approver nor
-        // releaser (SoD-19).
-        seed.by(
-            REVIEWER,
-            Core::DecideDeliverables {
-                request: r,
-                milestone,
-                outcome: fstp_domain::payment::DeliverableOutcome::Accepted,
-            },
-        )?;
         if stage == 1 {
             reached.accepted = Some(r.raw());
         } else {
@@ -5322,33 +5310,6 @@ mod m5_api_tests {
         )
         .unwrap();
         assert_eq!(status(&seed, r), Some(RequestStatus::Accepted));
-        // R-PR-13, I-98: finance approval waits for the deliverables, which
-        // the reviewer still has in the queue; the lead cannot decide them.
-        let approval = format!("/payment-requests/{}/approval", r.raw());
-        let refused = seed
-            .api(FINANCE, POST, &approval, &obj(vec![]))
-            .expect_err("I-98: approval before accepted deliverables");
-        assert!(refused.contains("I-98"), "{refused}");
-        let q = read(&mut seed, REVIEWER, "/me/payment-queue");
-        assert!(q.to_compact().contains(r#""review""#), "{}", q.to_compact());
-        let deliverables = format!(
-            "/payment-requests/{}/milestones/{}/deliverables",
-            r.raw(),
-            milestone.raw()
-        );
-        let accepted = obj(vec![("outcome", obj(vec![("type", s("Accepted"))]))]);
-        assert!(seed.api(LEAD, POST, &deliverables, &accepted).is_err());
-        seed.api(REVIEWER, POST, &deliverables, &accepted).unwrap();
-        let rows = read(
-            &mut seed,
-            LEAD,
-            &format!("/grants/{}/payment-requests", x.raw()),
-        );
-        assert!(
-            rows.to_compact().contains(r#""status":"accepted""#),
-            "R-PR-13: the grantee sees the outcome: {}",
-            rows.to_compact()
-        );
         seed.api(
             FINANCE,
             POST,

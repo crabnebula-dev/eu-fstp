@@ -628,7 +628,7 @@ async fn seed_grant(seed: &mut Seeder<'_>, at: GrantAt) -> Result<Reached, Strin
         return Ok(reached);
     }
     let r: u128 = request.parse().map_err(|_| "request id".to_owned())?;
-    let (line, milestone) = seed
+    let line = seed
         .inner
         .ports
         .engine
@@ -637,7 +637,7 @@ async fn seed_grant(seed: &mut Seeder<'_>, at: GrantAt) -> Result<Reached, Strin
         .payments()
         .summaries()
         .filter(|q| q.request.raw() == r)
-        .flat_map(|q| q.lines.into_iter().map(|l| (l.line, l.milestone)))
+        .flat_map(|q| q.lines.into_iter().map(|l| l.line))
         .next()
         .ok_or("the request has no line")?;
     seed.api(
@@ -648,18 +648,6 @@ async fn seed_grant(seed: &mut Seeder<'_>, at: GrantAt) -> Result<Reached, Strin
             ("approved", "60000.00".into()),
             ("currency", "EUR".into()),
         ]),
-    )
-    .await?;
-    // R-PR-13, I-98: the assigned reviewer accepts the deliverables of the
-    // milestone before finance approves.
-    seed.api(
-        DETERMINER,
-        ApiMethod::Post,
-        &format!(
-            "/payment-requests/{r}/milestones/{}/deliverables",
-            milestone.raw()
-        ),
-        &obj(vec![("outcome", obj(vec![("type", "Accepted".into())]))]),
     )
     .await?;
     seed.api(
