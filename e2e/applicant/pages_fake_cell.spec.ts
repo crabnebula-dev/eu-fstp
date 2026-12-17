@@ -41,8 +41,11 @@ interface Sent {
 
 type Reply = (method: string, path: string) => unknown;
 
-/** Serves the shell, the compiled modules and a fake API on ORIGIN. */
-async function fakeCell(page: Page, reply: Reply): Promise<Sent[]> {
+/**
+ * Serves the shell, the compiled modules and a fake API on ORIGIN. Each
+ * POST is recorded at once and answered when `answerPosts` settles.
+ */
+async function fakeCell(page: Page, reply: Reply, answerPosts: Promise<void> = Promise.resolve()): Promise<Sent[]> {
   if (!existsSync(join(DIST, 'applicant', 'main.js'))) {
     throw new Error('web/dist is missing: run web/node_modules/.bin/tsc -p web first');
   }
@@ -65,6 +68,7 @@ async function fakeCell(page: Page, reply: Reply): Promise<Sent[]> {
     }
     if (path.startsWith('/api/v1/')) {
       sent.push({ method: r.method(), path, body: r.postData() ?? '' });
+      if (r.method() === 'POST') await answerPosts;
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(reply(r.method(), path)) });
       return;
     }
@@ -334,4 +338,33 @@ test('r_sb_05_submit_stays_disabled_until_the_declaration_is_ticked', async ({ p
   const post = posts()[0];
   expect(post?.path).toBe('/api/v1/proposals/1/submission');
   expect(JSON.parse(post?.body ?? '{}')).toMatchObject({ declaration_version: version, notice_version: '1', ethics: 'none' });
+});
+
+/**
+ * R-SB-05: while a submission waits for its answer, unticking and ticking
+ * the declaration again does not enable a second one.
+ */
+test('r_sb_05_a_pending_submission_is_sent_once', async ({ page }) => {
+  let answer = (): void => undefined;
+  const held = new Promise<void>((done) => {
+    answer = done;
+  });
+  const sent = await fakeCell(page, proposalIn('DRAFT', 'lead'), held);
+  const posts = (): Sent[] => sent.filter((s) => s.method === 'POST');
+  await page.goto(`${ORIGIN}/app/proposals/1/submit`);
+  const confirm = page.locator('#submit-confirm');
+  const declaration = page.locator('#submit-declaration');
+  await page.locator('#submit-notice-read').check();
+  await page.locator('#ethics-none').check();
+  await declaration.check();
+  await confirm.click();
+  await expect.poll(() => posts().length).toBe(1);
+
+  await declaration.uncheck();
+  await declaration.check();
+  await expect(confirm).toBeDisabled();
+  await page.locator('form:has(#submit-confirm)').evaluate((f) => f.dispatchEvent(new Event('submit', { cancelable: true })));
+  answer();
+  await expect(confirm).toHaveCount(0);
+  expect(posts(), 'one submission is sent').toHaveLength(1);
 });

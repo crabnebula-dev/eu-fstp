@@ -131,8 +131,9 @@ function form(f: Frame, id: string, done: (ethics: "none" | "declared") => void)
   const confirm = button("submit-confirm", t("submit.confirm"), "submit");
   const hint = h("p", { id: "submit-declaration-hint", class: "fstp-meta" }, [t("submit.declaration_hint")]);
   confirm.setAttribute("aria-describedby", "submit-declaration-hint");
+  let pending = false;
   const syncConfirm = (): void => {
-    confirm.disabled = !declare.checked;
+    confirm.disabled = pending || !declare.checked;
     hint.hidden = declare.checked;
   };
   declare.addEventListener("change", syncConfirm);
@@ -160,7 +161,7 @@ function form(f: Frame, id: string, done: (ethics: "none" | "declared") => void)
 
   el.addEventListener("submit", (e) => {
     e.preventDefault();
-    if (!declare.checked) {
+    if (pending || !declare.checked) {
       return;
     }
     clearAlert(f);
@@ -203,9 +204,11 @@ function form(f: Frame, id: string, done: (ethics: "none" | "declared") => void)
     const body: Body = declared.input.checked
       ? { ethics: "declared", ethics_details: issue, ...versions }
       : { ethics: "none", ...versions };
-    confirm.disabled = true;
+    pending = true;
+    syncConfirm();
     run(f, async () => {
       const r = await call("proposal.submit", { proposal: id }, body, decodeAccepted);
+      pending = false;
       syncConfirm();
       if (!r.ok) {
         showFailure(f, r.failure);
