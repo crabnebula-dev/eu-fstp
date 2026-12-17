@@ -2898,6 +2898,14 @@ pub const OPS: &[OpSpec] = &[
         "/payment-requests/{request}/changes",
     )
     .acting(REVIEWER),
+    // R-PR-13, I-98: the committee outcome on one milestone's deliverables.
+    OpSpec::command(
+        "payment.decide_deliverables",
+        CK::DecideDeliverables,
+        Post,
+        "/payment-requests/{request}/milestones/{milestone}/deliverables",
+    )
+    .acting(REVIEWER),
     OpSpec::command(
         "payment.approve",
         CK::ApprovePayment,

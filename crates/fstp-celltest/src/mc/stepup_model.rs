@@ -417,9 +417,9 @@ fn draft_path(setup: &MoneySetup) -> Result<Vec<Step>, String> {
 /// questions", the cut-off and the IRC review take the proposal to
 /// NEGOTIATION. The amount determination, the acceptance, the approval,
 /// the contract fact and the start of execution take it to IN_EXECUTION.
-/// Lead c then requests the milestone, R1 accepts the line and FIN
-/// approves. So the admin who releases is neither the acceptor nor the
-/// approver (I-05, SoD-04).
+/// Lead c then requests the milestone, R1 accepts the line, R2 accepts
+/// the deliverables and FIN approves. So the admin who releases is neither
+/// an acceptor nor the approver (I-05, SoD-04, SoD-19).
 fn release_path(setup: &MoneySetup) -> Result<Vec<Step>, String> {
     let c1 = call(1);
     let reviewer = |r| assignment_of(r, PC, c1, AssignmentKind::Reviewer);
@@ -504,6 +504,14 @@ fn release_path(setup: &MoneySetup) -> Result<Vec<Step>, String> {
         RELEASE_CENTS,
         false,
     )?);
+    // R-PR-13, I-98: R2, an assigned reviewer who neither approves nor
+    // releases (SoD-19), accepts the deliverables.
+    out.push(money::decide_deliverables(
+        R2,
+        RELEASE_REQUEST,
+        money::milestone_n(PC, 0),
+        money::Verdict::Accept,
+    ));
     out.push(money::approve_payment(FIN, RELEASE_REQUEST));
     Ok(out)
 }

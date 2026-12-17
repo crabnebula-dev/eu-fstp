@@ -1917,6 +1917,7 @@ pub const REFERENCE_OPS: &[RefOp] = &[
     RefOp::act("payment.withdraw", T::Request, R::Lead).binding(),
     RefOp::act("payment.review_line", T::Request, R::GrantReviewer).binding(),
     RefOp::act("payment.request_changes", T::Request, R::GrantReviewer).binding(),
+    RefOp::act("payment.decide_deliverables", T::Request, R::GrantReviewer).binding(),
     RefOp::act("payment.approve", T::Request, R::Finance)
         .hr()
         .binding(),

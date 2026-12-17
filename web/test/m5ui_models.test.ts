@@ -14,6 +14,8 @@ import {
   changeBody,
   closeBody,
   decideBody,
+  deliverablesBody,
+  deliverablesReady,
   determineBody,
   lineBody,
   paymentBody,
@@ -166,4 +168,63 @@ test("i58_payment_body_lines", () => {
 test("i32_review_body", () => {
   eq(JSON.stringify(reviewBody("90.00", "Lower")), '{"approved":"90.00","currency":"EUR","reason":"Lower"}', "with reason");
   eq(JSON.stringify(reviewBody("100.00", "")), '{"approved":"100.00","currency":"EUR"}', "without");
+});
+
+/** R-PR-13: each milestone's committee outcome decodes; a row without them decodes with none. */
+test("r_pr_13_deliverable_rows_decode", () => {
+  const open = { milestone: "9", status: "open", acceptances: 1, needed: 2 };
+  const rows = decodePayments([{ ...REQUEST, deliverables: [open] }]);
+  assert(rows !== null, "rows");
+  eq(rows[0]?.deliverables[0]?.status, "open", "status");
+  eq(rows[0]?.deliverables[0]?.needed, 2, "needed");
+  eq(decodePayments([REQUEST])?.[0]?.deliverables.length, 0, "absent means none");
+  eq(decodePayments([{ ...REQUEST, deliverables: [{ ...open, status: "maybe" }] }]), null, "an unknown status");
+  eq(decodePayments([{ ...REQUEST, deliverables: [{ ...open, acceptances: -1 }] }]), null, "a negative count");
+  eq(decodePayments([{ ...REQUEST, deliverables: "all" }]), null, "not a list");
+});
+
+/** R-PR-13: an acceptance needs no reason; a return or a rejection needs one. */
+test("r_pr_13_deliverables_body", () => {
+  eq(JSON.stringify(deliverablesBody("accept", "")), '{"outcome":{"type":"Accepted"}}', "accept");
+  eq(
+    JSON.stringify(deliverablesBody("changes", " Add the tag ")),
+    '{"outcome":{"type":"ChangesRequested","reason":"Add the tag"}}',
+    "changes",
+  );
+  eq(JSON.stringify(deliverablesBody("reject", "Not public")), '{"outcome":{"type":"Rejected","reason":"Not public"}}', "reject");
+  eq(deliverablesBody("changes", "  "), null, "changes without a reason");
+  eq(deliverablesBody("reject", ""), null, "a rejection without a reason");
+});
+
+/** I-98: approval opens once every milestone with a line approved above zero has accepted deliverables. */
+test("i98_deliverables_ready_follows_approved_lines", () => {
+  const rows = decodePayments([
+    {
+      ...REQUEST,
+      status: "ACCEPTED",
+      lines: [
+        { line: "8", milestone: "9", requested: "100.00", approved: "90.00" },
+        { line: "10", milestone: "11", requested: "50.00", approved: "0.00" },
+      ],
+      deliverables: [
+        { milestone: "9", status: "open", acceptances: 0, needed: 1 },
+        { milestone: "11", status: "open", acceptances: 0, needed: 1 },
+      ],
+    },
+  ]);
+  assert(rows !== null && rows[0] !== undefined, "rows");
+  const r = rows[0];
+  eq(deliverablesReady(r), false, "milestone 9 is open");
+  const accepted = { ...r, deliverables: [{ milestone: "9", status: "accepted" as const, acceptances: 1, needed: 1 }] };
+  eq(deliverablesReady(accepted), true, "a line approved at zero needs no acceptance");
+  const rejected = { ...r, deliverables: [{ milestone: "9", status: "rejected" as const, acceptances: 0, needed: 1 }] };
+  eq(deliverablesReady(rejected), false, "rejected");
+  const zeroRejected = {
+    ...r,
+    deliverables: [
+      { milestone: "9", status: "accepted" as const, acceptances: 1, needed: 1 },
+      { milestone: "11", status: "rejected" as const, acceptances: 0, needed: 1 },
+    ],
+  };
+  eq(deliverablesReady(zeroRejected), false, "a rejection blocks even on a line approved at zero");
 });

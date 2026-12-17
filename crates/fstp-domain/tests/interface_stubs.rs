@@ -1238,5 +1238,10 @@ fn sample(kind: CommandKind) -> Command {
             proposal,
             invitation: fstp_domain::id::TeamInvitationId::from_raw(7),
         },
+        K::DecideDeliverables => Command::DecideDeliverables {
+            request: fstp_domain::id::RequestId::from_raw(7),
+            milestone: fstp_domain::id::MilestoneId::from_raw(7),
+            outcome: fstp_domain::payment::DeliverableOutcome::Accepted,
+        },
     }
 }

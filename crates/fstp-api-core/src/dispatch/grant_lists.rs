@@ -180,11 +180,21 @@ pub(super) fn determination<P: Seams>(call: &Call<'_, P>, p: ProposalId) -> Gran
     })
 }
 
+/// Whether approval of `request` waits only for committee acceptances
+/// (R-PR-13, I-98). The domain decides it.
+pub(super) fn deliverables_open(
+    core: &fstp_domain::State,
+    request: fstp_domain::id::RequestId,
+) -> bool {
+    fstp_domain::payment::deliverables_waiting(core, request)
+}
+
 /// `payment.line_review_view` of request `{request}` of grant `p`, after
 /// `authorize_read` cleared the caller as the declared, conflict-free
 /// assigned reviewer of `p` while it is IN_EXECUTION (R-PR-08, lane
-/// m5/polish-access). It serves only a request of `p` in UNDER_REVIEW,
-/// the one status in which a line can be decided. Any other request,
+/// m5/polish-access). It serves a request of `p` in UNDER_REVIEW, the one
+/// status in which a line can be decided, or in ACCEPTED while the
+/// deliverables of a milestone wait for the committee (R-PR-13). Any other request,
 /// whether it exists or not, is refused as the rule refuses (R-AC-01), so
 /// the view reveals no other request.
 pub(super) fn line_review<P: Seams>(
@@ -202,7 +212,13 @@ pub(super) fn line_review<P: Seams>(
         .core
         .payments()
         .summaries()
-        .find(|s| s.request == r && s.grant == p && s.status == RequestStatus::UnderReview)
+        .find(|s| {
+            s.request == r
+                && s.grant == p
+                && (s.status == RequestStatus::UnderReview
+                    || (s.status == RequestStatus::Accepted
+                        && deliverables_open(&call.state.core, s.request)))
+        })
         .ok_or_else(refused)?;
     let content = super::lock(&call.st.content);
     let text =
@@ -227,7 +243,7 @@ pub(super) fn line_review<P: Seams>(
         .collect();
     Ok(GrantModel::LineReview(Box::new(
         crate::grant_lists::LineReviewView {
-            request: super::grant::request_row(&summary),
+            request: super::grant::request_row(&call.state.core, &summary),
             texts,
         },
     )))

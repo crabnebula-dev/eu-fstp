@@ -21,8 +21,9 @@ use fstp_domain::retention::{add_years, p41_years, retention_ends, retention_sta
 use fstp_domain::rules::{ParamId, StateTag};
 use fstp_domain::time::Timestamp;
 use fstp_domain_testkit::r#gen::money::{
-    FINREL, LC, MoneyDraft, MoneySetup, MoneyStory, PC, REL, accept_line, approve_payment,
-    complete, confirm_paid, milestone_n, release_payment, request_changes, request_payment,
+    FINREL, LC, MoneyDraft, MoneySetup, MoneyStory, PC, REL, Verdict, accept_line, approve_payment,
+    complete, confirm_paid, decide_deliverables, milestone_n, release_payment, request_changes,
+    request_payment,
 };
 use fstp_domain_testkit::r#gen::review::{R1, R2};
 use fstp_domain_testkit::r#gen::roster::{Backend, STAFF_PM, T0, edit_policy};
@@ -59,6 +60,13 @@ fn p41_retention_starts_at_the_last_confirmation_of_a_closed_grant() {
         .unwrap();
     s.run(&accept_line(R1, PAID, l1, 200, false).unwrap())
         .unwrap();
+    s.run(&decide_deliverables(
+        R1,
+        PAID,
+        milestone_n(PC, 0),
+        Verdict::Accept,
+    ))
+    .unwrap_or_else(|e| panic!("R-PR-13, I-98: R1 accepts the deliverables: {e}"));
     s.run(&approve_payment(FINREL, PAID)).unwrap();
     s.run(&release_payment(REL, PAID)).unwrap();
     let state = |s: &MoneyStory| s.world.life.rev.sod.state.clone();

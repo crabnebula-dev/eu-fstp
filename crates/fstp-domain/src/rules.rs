@@ -181,13 +181,15 @@ pub enum ParamId {
     P78,
     /// P-79 (decided by Daniel on 2026-11-15): public milestone status.
     P79,
+    /// P-80 (decided 2026-12-16): deliverable acceptances before finance approval.
+    P80,
     /// P-81: minimum call open period, checked at publication.
     P81,
 }
 
 impl ParamId {
     /// Every parameter, in id order.
-    pub const ALL: [ParamId; 80] = [
+    pub const ALL: [ParamId; 81] = [
         ParamId::P01,
         ParamId::P02,
         ParamId::P03,
@@ -267,6 +269,7 @@ impl ParamId {
         ParamId::P77,
         ParamId::P78,
         ParamId::P79,
+        ParamId::P80,
         ParamId::P81,
     ];
 
@@ -352,6 +355,7 @@ impl ParamId {
             ParamId::P77 => "P-77",
             ParamId::P78 => "P-78",
             ParamId::P79 => "P-79",
+            ParamId::P80 => "P-80",
             ParamId::P81 => "P-81",
         }
     }
@@ -400,7 +404,7 @@ const fn spec(id: ParamId, freeze: Freeze, level: Level) -> ParamSpec {
 /// Every parameter of `SPEC/02-domain/policy-parameters.md`, in id order.
 /// Transcribed from both tables there and checked against them by
 /// `spec_catalogue_matches_policy_parameters`.
-pub const CATALOGUE: [ParamSpec; 80] = [
+pub const CATALOGUE: [ParamSpec; 81] = [
     spec(ParamId::P01, Freeze::Frozen, Level::Programme),
     spec(ParamId::P02, Freeze::Frozen, Level::Programme),
     spec(ParamId::P03, Freeze::Frozen, Level::Programme),
@@ -480,6 +484,7 @@ pub const CATALOGUE: [ParamSpec; 80] = [
     spec(ParamId::P77, Freeze::Frozen, Level::Programme),
     spec(ParamId::P78, Freeze::Live, Level::Tenant),
     spec(ParamId::P79, Freeze::Live, Level::Programme),
+    spec(ParamId::P80, Freeze::Live, Level::Programme),
     spec(ParamId::P81, Freeze::Live, Level::Programme),
 ];
 
@@ -1323,6 +1328,9 @@ pub const ACTOR_RULES: &[(CommandKind, ActorRule)] = &[
     (K::WithdrawTeamInvitation, ActorRule::Lead),
     (K::AcceptTeamInvitation, ActorRule::AnyAccount),
     (K::DeclineTeamInvitation, ActorRule::AnyAccount),
+    // R-PR-13, I-98: the committee outcome on deliverables is an assigned
+    // reviewer's act, decided 2026-12-16.
+    (K::DecideDeliverables, ActorRule::AssignedReviewer),
 ];
 
 /// The actor rule of `kind`, from [`ACTOR_RULES`].

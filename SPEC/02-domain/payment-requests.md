@@ -47,6 +47,24 @@ Assigned reviewers decide per line. They can approve the requested amount, appro
 
 The difference between a requested and an approved amount returns to the milestone's available balance.
 
+## Deliverable acceptance
+
+The FSTP committee accepts the deliverables of each milestone a request claims. This is separate from the amount decision on the lines (decided 2026-12-16). For this step, the committee is the assigned reviewers of the grant.
+
+- An assigned reviewer records one outcome per milestone of the request: accepted, changes requested with a reason, or rejected with a reason.
+- Each reviewer records at most one outcome per milestone of a request.
+- The outcome covers the evidence the request carries for that milestone, as its snapshots record it. An acceptance needs the passed acceptance checks and their snapshot (I-32).
+- Outcomes are recorded while the request is UNDER_REVIEW or ACCEPTED.
+- The deliverables of a milestone are accepted in a request once P-80 distinct assigned reviewers accepted them and none rejected them. No further outcome is recorded on that milestone of the request.
+- Changes requested returns the request to CHANGES_REQUESTED. The grantee resubmits as for any returned request.
+- A rejection is final for that milestone of the request, and the request cannot be approved for payment. The grantee can withdraw it and submit a new request. The programme manager can close it with a recorded reason.
+- A new request on the same milestone needs its own acceptance. Acceptance in one request never carries over to another.
+- A milestone whose lines in the request were all approved at zero needs no acceptance.
+- Finance approval follows accepted deliverables (I-98). The committee members who accepted the deliverables neither approve nor release the payment (SoD-19).
+- The grantee sees each outcome and its reason on the platform. A notification about it says only that the request changed (I-27).
+
+NOTE: The I-15 record is unchanged. A milestone with a line approved above zero still needs a recorded deliverable under P-26.
+
 ## Automated checks
 
 Before human review, the platform checks:
@@ -68,19 +86,21 @@ LLM findings may compare deliverables with the promised scope. They are advisory
 | SUBMITTED | Grantee | Submitted for checks |
 | CHECKS_FAILED | System | Returned with failed checks listed |
 | UNDER_REVIEW | Assigned reviewer | Technical acceptance in progress |
-| CHANGES_REQUESTED | Assigned reviewer | Returned with requested changes |
+| CHANGES_REQUESTED | Assigned reviewer | Returned with requested changes, on the lines from UNDER_REVIEW or on the deliverables from UNDER_REVIEW or ACCEPTED |
 | ACCEPTED | Assigned reviewer | Every line approved in full or in part, or rejected, with at least one approved line |
-| PAYMENT_APPROVED | Finance approver | Approved for payment |
+| PAYMENT_APPROVED | Finance approver | Approved for payment, once the deliverables behind every approved line are accepted (I-98) |
 | RELEASED | Payment releaser | Exported (record-only) or instructed (execution) |
 | PAID | System or finance | Payment confirmed |
 | REJECTED | Assigned reviewer | Every line rejected, with reasons |
 | WITHDRAWN | Grantee | Withdrawn before release; pending amounts return to available |
-| CLOSED | Programme manager | Closed while waiting in CHECKS_FAILED or CHANGES_REQUESTED, with a recorded reason; pending amounts return to available |
+| CLOSED | Programme manager | Closed with a recorded reason while waiting in CHECKS_FAILED or CHANGES_REQUESTED, or while UNDER_REVIEW or ACCEPTED with rejected deliverables; pending amounts return to available |
 
 ## Rules
 
 - Acceptance requires passed checks and recorded snapshots (I-32).
+- Finance approval needs accepted deliverables for every line approved above zero, and no rejected deliverables in the request (I-98).
 - Approver and releaser are different persons (I-05).
+- The committee members who accepted the deliverables of a request are neither its finance approver nor its payment releaser (SoD-19).
 - Released totals never exceed the contract amount (I-31).
 - A change of bank details blocks release until re-verification completes and P-36 elapses (I-33).
 - The change is notified to the previously verified email address and contact channels, with a way to dispute it during the hold. A dispute freezes payments and alerts the finance approver.
@@ -96,6 +116,7 @@ COMPLETED needs every milestone closed and every payment request in a terminal s
 - A milestone can close without being fully paid, since P-67 releases unclaimed balances at grant end.
 - PAID, REJECTED, WITHDRAWN and CLOSED are terminal.
 - CHECKS_FAILED and CHANGES_REQUESTED stay open while the grantee can respond. The programme manager can close such a request, with a recorded reason, which makes it CLOSED.
+- A request in UNDER_REVIEW or ACCEPTED with rejected deliverables cannot reach payment. The programme manager can close it the same way (decided 2026-12-16).
 
 ## Legal nature
 
@@ -107,6 +128,7 @@ Payment records, contract templates, messages and exports use the legal nature s
 - **I-59** Every line references a milestone of the same grant in its effective contract version.
 - **I-60** An approved line amount never exceeds the requested amount. A lower approval carries a recorded reason.
 - **I-61** An amendment never sets a milestone amount below its paid plus pending amount.
+- **I-98** A request is approved for payment only if, for every milestone with a line approved above zero, P-80 distinct assigned reviewers accepted its deliverables in that request, and no milestone of the request has rejected deliverables, whatever its line amounts.
 
 ## Evidence for partial claims (P-65)
 
