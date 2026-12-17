@@ -273,6 +273,8 @@ NOTE: R-WA-01 and R-WA-02 are deferred by Daniel on 2026-11-04 (B-03). Their ide
 - **R-PR-12** Unclaimed balances at grant end follow P-67, and committed amounts drop to the paid total (I-64).
 - **R-PR-13** The FSTP committee accepts, returns or rejects the deliverables of each claimed milestone, with a reason for a return or rejection, before finance approves the payment (I-98, SoD-19).
   AC: a request with an approved line on a milestone without accepted deliverables is refused finance approval. After P-80 acceptances it is approved by a finance approver who did not accept them.
+- **R-PR-14** The FSTP coordinator accepts the milestones of a request against the contract's acceptance criteria, after the committee accepts the deliverables and before finance approves the payment (I-99, SoD-20).
+  AC: a request whose deliverables are accepted is refused finance approval until a coordinator accepts its milestones. The coordinator neither approves nor releases it.
 
 ## Tenant onboarding and programme creator
 
