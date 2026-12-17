@@ -649,11 +649,13 @@ const OWN_ASSIGNMENTS: Shape = Shape::Array(&Shape::Object(&[
 ]));
 
 /// One proposal of a call for its staff: "Proposal" plus its id, its
-/// state and its submitted title (`intake.queue`, `call.board`).
+/// state, its submitted title and whether its recorded stage 1 close
+/// passed (`intake.queue`, `call.board`; R-EV-01, NOTE 3).
 const PROPOSAL_ROW: Shape = Shape::Object(&[
     m("proposal", Shape::Id),
     m("state", Shape::Enum(STATE_NAMES)),
     m("title", Shape::String),
+    m("stage1_passed", Shape::Bool),
 ]);
 
 /// One logo slot of `tenant.branding.logos` (ADR-030): `null`, or the

@@ -5002,6 +5002,7 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
           "proposal": { schema: { kind: "id" }, optional: false },
           "state": { schema: { kind: "enum", values: ["DRAFT", "SUBMITTED", "INELIGIBLE", "STAGE1", "NOT_SELECTED", "STAGE2", "RANKED", "IRC_REVIEW", "DEFERRED", "DECLINED", "NEGOTIATION", "WITHDRAWN", "GRANTED", "IN_EXECUTION", "COMPLETED", "TERMINATED"] }, optional: false },
           "title": { schema: { kind: "string" }, optional: false },
+          "stage1_passed": { schema: { kind: "bool" }, optional: false },
         },
       } }, optional: false },
     },
@@ -5012,6 +5013,7 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
       "proposal": { schema: { kind: "id" }, optional: false },
       "state": { schema: { kind: "enum", values: ["DRAFT", "SUBMITTED", "INELIGIBLE", "STAGE1", "NOT_SELECTED", "STAGE2", "RANKED", "IRC_REVIEW", "DEFERRED", "DECLINED", "NEGOTIATION", "WITHDRAWN", "GRANTED", "IN_EXECUTION", "COMPLETED", "TERMINATED"] }, optional: false },
       "title": { schema: { kind: "string" }, optional: false },
+      "stage1_passed": { schema: { kind: "bool" }, optional: false },
     },
   } },
   "review.declaration_view": {

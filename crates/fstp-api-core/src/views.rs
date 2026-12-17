@@ -53,6 +53,10 @@ pub struct ProposalRow {
     pub state: &'static str,
     /// Its submitted title.
     pub title: String,
+    /// Whether its recorded stage 1 close passed P-02. It stays true after
+    /// the proposal moves on, is withdrawn or is ranked below the cut-off,
+    /// so the board counts every selection (R-EV-01, NOTE 3).
+    pub stage1_passed: bool,
 }
 
 impl ToJson for ProposalRow {
@@ -61,6 +65,7 @@ impl ToJson for ProposalRow {
             ("proposal", dec(self.proposal)),
             ("state", Value::from(self.state)),
             ("title", Value::from(self.title.as_str())),
+            ("stage1_passed", Value::Bool(self.stage1_passed)),
         ])
     }
 }

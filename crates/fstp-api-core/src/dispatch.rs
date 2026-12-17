@@ -3960,6 +3960,7 @@ async fn proposal_rows<P: Seams>(
             proposal: p.raw(),
             state: tag.spec_name(),
             title,
+            stage1_passed: fstp_domain::view::stage1_passed(&call.state.core, p).unwrap_or(false),
         });
     }
     Ok(out)

@@ -54,6 +54,7 @@ import { readKnockOut, type KnockOutChoice } from "./forms.js";
 import { isParties, partiesTable, unmaskControl } from "./unmask.js";
 import { COORDINATOR_LABELS } from "./messages.en.js";
 import {
+  boardCounts,
   isAssignmentView,
   isBoard,
   isIntakeQueue,
@@ -514,25 +515,6 @@ async function mountAssignments(env: PageEnv, params: Readonly<Record<string, st
 // Board and the stage 1 close (I-07, I-08, NOTE 3)
 // ---------------------------------------------------------------------------
 
-/**
- * The states a proposal reaches only after its selection for stage 2
- * (`02-domain/state-machine.md`): STAGE2 and every state after it.
- * NOT_SELECTED and WITHDRAWN are left out, since either may come before
- * or after the selection.
- */
-const AFTER_SELECTION: ReadonlySet<StateTag> = new Set<StateTag>([
-  "STAGE2",
-  "RANKED",
-  "IRC_REVIEW",
-  "DEFERRED",
-  "DECLINED",
-  "NEGOTIATION",
-  "GRANTED",
-  "IN_EXECUTION",
-  "COMPLETED",
-  "TERMINATED",
-]);
-
 async function mountBoard(env: PageEnv, params: Readonly<Record<string, string>>): Promise<void> {
   const t = pageI18n(env, COORDINATOR_LABELS);
   const call = param(params, "call");
@@ -577,7 +559,7 @@ async function mountBoard(env: PageEnv, params: Readonly<Record<string, string>>
           t.label("coord.unmask.link", { id: r.proposal }),
         ]),
       );
-      return h("tr", { "data-proposal": r.proposal, "data-state": r.state }, [
+      return h("tr", { "data-proposal": r.proposal, "data-state": r.state, "data-stage1-passed": String(r.stage1_passed) }, [
         h("th", { scope: "row" }, [proposalName(t, r.proposal)]),
         h("td", {}, [r.title]),
         h("td", {}, [stateChip(t, r.state)]),
@@ -585,18 +567,20 @@ async function mountBoard(env: PageEnv, params: Readonly<Record<string, string>>
       ]);
     });
     // NOTE 3, R-EV-01: a selected proposal keeps counting as selected once
-    // it moves past STAGE2. Each close is recorded on its own, so while a
-    // proposal still waits for its close the page says the counts cover
-    // the closes recorded so far, and are no final result yet.
-    const selected = board.data.filter((r) => AFTER_SELECTION.has(r.state)).length;
-    const notSelected = board.data.filter((r) => r.state === "NOT_SELECTED").length;
-    const waiting = board.data.filter((r) => r.state === "STAGE1").length;
-    const ranked = board.data.some((r) => AFTER_SELECTION.has(r.state) && r.state !== "STAGE2");
+    // it moves past STAGE2, also when it is withdrawn or falls below the
+    // cut-off, since the server reports its recorded stage 1 pass. Each
+    // close is recorded on its own, so while a proposal still waits for
+    // its close the page says the counts cover the closes recorded so far.
+    const { selected, notSelectedStage1, notSelectedCutOff, waiting, movedOn } = boardCounts(board.data);
     // M7 lane L-UI: findings pending or a count per proposal, never a statement.
     const assessment = await findingsStatusSection(env, call, f);
     f.show([
       h("h2", { id: "board-summary" }, [
-        t.label("coord.board.summary", { selected: String(selected), not_selected: String(notSelected) }),
+        t.label("coord.board.summary", {
+          selected: String(selected),
+          not_selected_stage1: String(notSelectedStage1),
+          not_selected_cut_off: String(notSelectedCutOff),
+        }),
       ]),
       ...(waiting > 0
         ? [
@@ -605,7 +589,7 @@ async function mountBoard(env: PageEnv, params: Readonly<Record<string, string>>
             ]),
           ]
         : []),
-      ...(ranked ? [h("p", { class: "fstp-hint" }, [t.label("coord.board.summary_note")])] : []),
+      ...(movedOn ? [h("p", { class: "fstp-hint" }, [t.label("coord.board.summary_note")])] : []),
       h("p", {}, [t.label("coord.board.note")]),
       h("table", { id: "board-table" }, [
         h("caption", {}, [t.label("coord.board.caption")]),

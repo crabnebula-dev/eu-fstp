@@ -1474,6 +1474,7 @@ pub(crate) mod reply_shape_tests {
             proposal: 1001,
             state,
             title: "Synthetic open sensor kit".to_owned(),
+            stage1_passed: matches!(state, "STAGE2" | "NEGOTIATION"),
         }
     }
 

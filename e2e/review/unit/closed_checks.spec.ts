@@ -152,13 +152,13 @@ async function samples(): Promise<Sample[]> {
       check: checkOf(coo, 'coordinator/models', 'isIntakeQueue'),
       value: {
         knock_out: [{ id: '1', text: 'Synthetic criterion' }],
-        proposals: [{ proposal: '11', state: 'SUBMITTED', title: 'Synthetic title' }],
+        proposals: [{ proposal: '11', state: 'SUBMITTED', title: 'Synthetic title', stage1_passed: false }],
       },
     },
     {
       name: 'Board',
       check: checkOf(coo, 'coordinator/models', 'isBoard'),
-      value: [{ proposal: '11', state: 'STAGE1', title: 'Synthetic title' }],
+      value: [{ proposal: '11', state: 'STAGE1', title: 'Synthetic title', stage1_passed: false }],
     },
     {
       name: 'AssignmentView',
