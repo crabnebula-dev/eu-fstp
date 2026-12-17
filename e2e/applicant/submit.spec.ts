@@ -74,7 +74,7 @@ test.describe('J4 submit', () => {
     expect(response.ok(), 'the cell accepts the submission').toBe(true);
     const sent = traffic.to('POST', API.submission(d.proposal));
     expect(sent).toHaveLength(1);
-    expect(jsonLeaves(parsedOrNull(sent[0]?.body ?? null)).strings, 'the shown version is sent').toContain(version);
+    expect(parsedOrNull(sent[0]?.body ?? null), 'the shown version is sent').toMatchObject({ notice_version: version });
     await expectState(d.page, origin, d.proposal, 'SUBMITTED');
   });
 
