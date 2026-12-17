@@ -1293,9 +1293,6 @@ pub const ACTOR_RULES: &[(CommandKind, ActorRule)] = &[
     ),
     (K::WithdrawPaymentRequest, ActorRule::Lead),
     (K::RequestPaymentChanges, ActorRule::AssignedReviewer),
-    // R-PR-13, I-98: the committee outcome on deliverables is an assigned
-    // reviewer's act, decided 2026-12-16.
-    (K::DecideDeliverables, ActorRule::AssignedReviewer),
     (K::RecordChecks, ActorRule::System),
     (K::RecordDeliverable, ActorRule::System),
     (
@@ -1331,6 +1328,9 @@ pub const ACTOR_RULES: &[(CommandKind, ActorRule)] = &[
     (K::WithdrawTeamInvitation, ActorRule::Lead),
     (K::AcceptTeamInvitation, ActorRule::AnyAccount),
     (K::DeclineTeamInvitation, ActorRule::AnyAccount),
+    // R-PR-13, I-98: the committee outcome on deliverables is an assigned
+    // reviewer's act, decided 2026-12-16.
+    (K::DecideDeliverables, ActorRule::AssignedReviewer),
 ];
 
 /// The actor rule of `kind`, from [`ACTOR_RULES`].
