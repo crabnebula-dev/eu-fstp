@@ -47,5 +47,5 @@ pub use model::{
 };
 pub use port::{ProductionSignaturePort, SignatureError, SignaturePort, SignerRef};
 pub use record::ContractRecord;
-pub use render::{AgreementValues, ContractTerms, RenderError, TermsBlock, render};
+pub use render::{AgreementValues, ClauseSlot, ContractTerms, RenderError, TermsBlock, render};
 pub use signing::{Signed, SigningError, required_level, sign_increment, verify_revision_chain};

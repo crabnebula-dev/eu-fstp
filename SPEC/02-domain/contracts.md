@@ -55,6 +55,12 @@ The third step exists for signers who cannot use either qualified route, for exa
 
 Signature validation covers the certificate chain against the EU trusted lists and revocation status at signing time. Parsing uses allowlisted crates and the validation procedure is in-house (ADR-001). Signatures are created in the signer's wallet or at a qualified trust service provider, never by the platform.
 
+## Recovery after a false declaration
+
+Every contract carries a clause that lets the tenant operator recover the grant when the applicant declaration proves false. Generation refuses terms that lack the clause, the way I-49 requires the flow-down clauses.
+
+TODO(legal): the clause wording comes from legal review. Until then the contract shows the clause with its text marked as pending.
+
 ## States
 
 | State | Meaning |
