@@ -16,7 +16,7 @@ use fstp_guide::FunderProfile;
 use fstp_ledger::Seq;
 use fstp_money::NonNegAmount;
 use fstp_programme::kinds::FlowDownObligation;
-use fstp_programme::{FIELDS, Field, FieldId, FieldValue, check_open_period};
+use fstp_programme::{FIELDS, Field, FieldId, FieldValue, OpenPeriodRefusal, check_open_period};
 
 use crate::check::{
     CallPackageElement, CheckDetail, CheckId, CheckResult, CheckSubject, Severity, WarningKey,
@@ -484,8 +484,8 @@ fn policy_rows(rows: &mut Rows, policy: Option<&PolicyVersion>, profile: &Profil
         }
     }
     // P-81 NOTE 11: a stored draft below the profile's minimum open period
-    // cannot be activated. A draft without P-81 shows the gap instead.
-    if check_open_period(v, Some(v)).is_err() {
+    // cannot be activated. `validate` above refuses a missing value.
+    if check_open_period(v) == Err(OpenPeriodRefusal::BelowProfile) {
         rows.push(
             CheckId::PolicyInvalid,
             CheckSubject::Draft,

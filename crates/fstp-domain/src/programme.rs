@@ -55,13 +55,13 @@ use crate::id::{
 use crate::oracle::{Answers, Query};
 use crate::policy::{
     ExclusionClasses, FrozenPolicy, LiveSnapshot, ParamId, PolicyVersion, actor_account,
-    require_holder,
+    min_open_period, require_holder,
 };
 use crate::record::Record;
-use crate::refusal::{Refusal, RefusalDetail, RefusalReason, RuleRef};
+use crate::refusal::{Refusal, RefusalReason, RuleRef};
 use crate::roles::Role;
 use crate::state::{State, UsedId};
-use crate::time::{Months, Timestamp, ZoneName, add_months};
+use crate::time::{Timestamp, ZoneName, add_months};
 
 /// The programme states (M4 change D1, interim, pending Daniel).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -626,39 +626,11 @@ const fn p81_refused() -> Refusal {
     Refusal::new(RuleRef::Param(ParamId::P81), RefusalReason::GuardFailed)
 }
 
-/// The refusal of a publication whose P-81 value does not read. It is
-/// distinct, since no later deadline would mend it.
-const fn p81_unreadable() -> Refusal {
-    Refusal::new(RuleRef::Param(ParamId::P81), RefusalReason::InvalidValue)
-        .naming(RefusalDetail::MinimumOpenPeriodUnreadable)
-}
-
-/// The P-81 minimum open period of the policy version `head`, from its
-/// live value `{"months":N}` as `fstp-programme` records it. `None` when
-/// P-81 is unset, so no minimum applies. A value that does not read fails
-/// closed (issue #102).
-fn p81(head: &PolicyVersion) -> Result<Option<Months>, Refusal> {
-    let Some(value) = head.live.opaque.get(&ParamId::P81) else {
-        return Ok(None);
-    };
-    let parsed = fstp_json::parse(value.as_str().as_bytes()).map_err(|_| p81_unreadable())?;
-    let fstp_json::Value::Object(o) = &parsed else {
-        return Err(p81_unreadable());
-    };
-    let months = match o.get("months") {
-        Some(fstp_json::Value::Number(n)) if o.len() == 1 => n.as_u64(),
-        _ => None,
-    };
-    months
-        .and_then(|m| u8::try_from(m).ok())
-        .map(|m| Some(Months::new(m)))
-        .ok_or_else(p81_unreadable)
-}
-
 /// Checks P-81 for a publication at `now` of a call with `opens` and
 /// `deadline`: the open period runs from the later of `now` and `opens`
 /// to `deadline`, and lasts at least P-81 calendar months. The exact
-/// boundary passes. P-81 unset or zero checks nothing (issue #102).
+/// boundary passes. Zero checks nothing, and a policy without a readable
+/// P-81 publishes nothing (issue #102; David, 2026-12-17).
 /// TODO(legal): cite the source rule of the minimum open period. Daniel
 /// to confirm the rule, its unit and its value for Horizon Europe.
 fn check_open_period(
@@ -667,11 +639,12 @@ fn check_open_period(
     opens: Timestamp,
     deadline: Timestamp,
 ) -> Result<(), Refusal> {
-    // Unset or zero: no minimum, and no check at all, so a call may still
-    // publish after its deadline as before P-81.
-    let Some(months) = p81(head)?.filter(|m| m.get() > 0) else {
+    let months = min_open_period(head)?;
+    // Zero: no minimum, and no check at all, so a call may still publish
+    // after its deadline.
+    if months.get() == 0 {
         return Ok(());
-    };
+    }
     let start = now.max(opens);
     let end = add_months(start, months).ok_or_else(p81_refused)?;
     if deadline < end {

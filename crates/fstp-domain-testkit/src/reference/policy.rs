@@ -229,6 +229,8 @@ pub enum Invalid {
     FrozenKeys,
     /// The live opaque map holds a frozen, typed or non-programme key (I-12).
     LiveKeys,
+    /// P-81 is missing or is not `{"months":N}` (NOTE 11).
+    P81,
 }
 
 /// The largest P-03 the design accepts (design 2.4).
@@ -283,6 +285,13 @@ pub fn validate(v: &PolicyVersion) -> Result<Result<(), Invalid>, String> {
     let allowed = allowed_live_opaque()?;
     if v.live.opaque.keys().any(|k| !allowed.contains(k.spec_id())) {
         return Ok(Err(Invalid::LiveKeys));
+    }
+    let months: BTreeSet<String> = (0..=u8::MAX)
+        .map(|n| format!("{{\"months\":{n}}}"))
+        .collect();
+    let p81 = v.live.opaque.iter().find(|(k, _)| k.spec_id() == "P-81");
+    if !p81.is_some_and(|(_, x)| months.contains(x.as_str())) {
+        return Ok(Err(Invalid::P81));
     }
     Ok(Ok(()))
 }

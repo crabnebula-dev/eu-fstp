@@ -61,36 +61,22 @@ fn p81_policy_version_is_held_to_its_profile() {
             (r#"{"months":2}"#, Ok(())),
             (r#"{"months":3}"#, Ok(())),
             (r#"{"days":90}"#, Err(OpenPeriodRefusal::Unreadable)),
+            ("", Err(OpenPeriodRefusal::Unreadable)),
         ] {
-            let mut v = stored(Some(json));
+            // The empty text stands for a missing value.
+            let mut v = stored(Some(json).filter(|j| !j.is_empty()));
             v.frozen.p53 = profile.clone();
-            assert_eq!(check_open_period(&v, None), want, "{profile:?} {json}");
+            assert_eq!(check_open_period(&v), want, "{profile:?} {json}");
         }
     }
-}
-
-/// P-81: a policy stored without the value stays exempt (David,
-/// 2026-12-16). A new policy cannot omit it, and no edit can drop it.
-#[test]
-fn p81_only_an_older_stored_policy_goes_without() {
-    let (with, without) = (stored(Some(r#"{"months":2}"#)), stored(None));
-    assert_eq!(check_open_period(&without, Some(&without)), Ok(()));
-    assert_eq!(check_open_period(&with, Some(&without)), Ok(()));
-    let below = Err(OpenPeriodRefusal::BelowProfile);
-    assert_eq!(check_open_period(&without, None), below);
-    assert_eq!(check_open_period(&without, Some(&with)), below);
-    // A programme of another profile does not carry its gap into this one.
-    let mut other = without.clone();
-    other.frozen.p53 = FunderProfileRef(opaque(r#""synthetic funder profile""#));
-    assert_eq!(check_open_period(&without, Some(&other)), below);
 }
 
 /// P-81: another profile is not limited by the Horizon Europe value.
 #[test]
 fn p81_another_profile_is_not_limited() {
-    for json in [None, Some(r#"{"months":0}"#), Some(r#"{"months":1}"#)] {
-        let mut v = stored(json);
+    for json in [r#"{"months":0}"#, r#"{"months":1}"#] {
+        let mut v = stored(Some(json));
         v.frozen.p53 = FunderProfileRef(opaque(r#""synthetic funder profile""#));
-        assert_eq!(check_open_period(&v, None), Ok(()), "{json:?}");
+        assert_eq!(check_open_period(&v), Ok(()), "{json:?}");
     }
 }

@@ -103,11 +103,11 @@ use fstp_domain::engine::FoldError;
 use fstp_domain::id::{CallId, CommandId, ProgrammeId, VaultEpoch};
 use fstp_domain::oracle::{Answers, Query};
 use fstp_domain::policy::ParamId;
-use fstp_domain::refusal::{Refusal, RefusalDetail, RefusalReason, RuleRef};
+use fstp_domain::refusal::{Refusal, RefusalReason, RuleRef};
 use fstp_domain::time::Timestamp;
 use fstp_import::{ImportCommand, ImportProposal};
 use fstp_ledger::{AppendError, Entry, RecordStore, Seq, StoreError};
-use fstp_programme::{FieldId, OpenPeriodRefusal};
+use fstp_programme::FieldId;
 
 use crate::compose::{CreatorEnvironment, NoEnvironment};
 use crate::{Command, EngineState, IdentityOracle, Record, apply_in, finish};
@@ -227,21 +227,15 @@ fn runner_not_reviewer(state: &EngineState, c: &fstp_domain::Command) -> Result<
 /// with a shorter minimum open period than its funder profile (David,
 /// 2026-12-17). The core holds P-53 as an opaque value, so the engine,
 /// which reads the profiles, checks it once the core admits the command.
-fn within_profile(state: &EngineState, c: &fstp_domain::Command) -> Result<(), Refusal> {
-    let (version, base) = match c {
-        fstp_domain::Command::CreateProgramme { policy } => (policy, None),
-        fstp_domain::Command::EditPolicy { version, .. } => (
-            version,
-            fstp_domain::policy::head(&state.core, version.programme),
-        ),
+fn within_profile(c: &fstp_domain::Command) -> Result<(), Refusal> {
+    let version = match c {
+        fstp_domain::Command::CreateProgramme { policy } => policy,
+        fstp_domain::Command::EditPolicy { version, .. } => version,
         _ => return Ok(()),
     };
-    let refusal = Refusal::new(RuleRef::Param(ParamId::P81), RefusalReason::InvalidValue);
-    fstp_programme::check_open_period(version, base).map_err(|e| {
-        refusal.naming(match e {
-            OpenPeriodRefusal::BelowProfile => RefusalDetail::MinimumOpenPeriodBelowProfile,
-            OpenPeriodRefusal::Unreadable => RefusalDetail::MinimumOpenPeriodUnreadable,
-        })
+    fstp_programme::check_open_period(version).map_err(|e| {
+        Refusal::new(RuleRef::Param(ParamId::P81), RefusalReason::InvalidValue)
+            .naming(crate::compose::open_period_detail(e))
     })
 }
 
@@ -257,7 +251,7 @@ fn route_queries(
             crate::ledger_clock(state, ctx)?;
             outside_activation(c, ctx)?;
             let asked = fstp_domain::queries(&state.core, c, ctx)?;
-            within_profile(state, c)?;
+            within_profile(c)?;
             Ok(asked)
         }
         Command::Finding(f) => crate::finding_queries(state, f, ctx),
@@ -329,7 +323,7 @@ fn route_decide(
                 .into_iter()
                 .map(Record::Core)
                 .collect();
-            within_profile(state, c)?;
+            within_profile(c)?;
             // R-GA-01, I-52: a publication carries its Guide.
             crate::compose::with_guide(state, c, ctx.now, records, env)
         }

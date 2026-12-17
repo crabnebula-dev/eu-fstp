@@ -34,7 +34,7 @@ use fstp_guide::StoredTexts;
 use fstp_programme::kinds::{Keyed, KnockOut};
 use fstp_programme::{
     CompileError, CompileIds, FIELDS, Field, FieldId, FieldKind, FieldValue, FunderProfile,
-    Narrative, ProgrammeSpec, StoredText, Template, check_open_period, compile,
+    Narrative, OpenPeriodRefusal, ProgrammeSpec, StoredText, Template, check_open_period, compile,
 };
 
 use crate::decide::CreatorRefusal;
@@ -266,7 +266,9 @@ fn next_version(
         CompileIds::new(head.programme, version, Some(head.id)),
     )
     .map_err(|e| match e {
-        CompileError::OpenPeriodBelowProfile => CreatorRefusal::OpenPeriodBelowProfile,
+        CompileError::OpenPeriodBelowProfile => {
+            CreatorRefusal::OpenPeriod(OpenPeriodRefusal::BelowProfile)
+        }
         CompileError::CurrencyNotInProfile
         | CompileError::ProfileMismatch
         | CompileError::NoPlaceholder(_)
@@ -343,6 +345,8 @@ pub(crate) fn start_policy(
             if s.currency != head.currency || !same_profile {
                 return Err(CreatorRefusal::NothingToSave);
             }
+            // P-81 NOTE 11: before a restart could fill a source's gap.
+            check_open_period(s).map_err(CreatorRefusal::OpenPeriod)?;
             let saved_policy = draft
                 .fields()
                 .keys()
@@ -362,10 +366,6 @@ pub(crate) fn start_policy(
             {
                 copy.frozen.p53 = r;
             }
-            // P-81 NOTE 11: the copy is a new programme's policy, so it does
-            // not take over a source's exemption.
-            check_open_period(&copy, Some(head))
-                .map_err(|_| CreatorRefusal::OpenPeriodBelowProfile)?;
             Ok(copy)
         }
     }

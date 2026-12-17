@@ -1059,7 +1059,7 @@ fn p81_raw_policy_command_below_the_profile_minimum_is_refused() {
         Box::new(v)
     };
     let bad = [
-        (None, RefusalDetail::MinimumOpenPeriodBelowProfile),
+        (None, RefusalDetail::MinimumOpenPeriodUnreadable),
         (
             Some(r#"{"months":0}"#),
             RefusalDetail::MinimumOpenPeriodBelowProfile,

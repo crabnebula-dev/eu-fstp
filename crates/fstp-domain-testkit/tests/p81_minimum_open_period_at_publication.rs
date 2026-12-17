@@ -14,16 +14,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
-use fstp_domain::command::Command;
-use fstp_domain::id::DecisionId;
-use fstp_domain::policy::{OpaqueValue, ParamId};
+use fstp_domain::command::{Actor, Command, Ctx, Via};
+use fstp_domain::id::{CommandId, DecisionId, PolicyVersionId};
+use fstp_domain::oracle::Answers;
+use fstp_domain::policy::{OpaqueValue, ParamId, PolicyVersion, head};
 use fstp_domain::record::Record;
 use fstp_domain::refusal::{Refusal, RefusalDetail, RefusalReason, RuleRef};
 use fstp_domain::time::{MICROS_PER_DAY, Timestamp, ZoneName};
 use fstp_domain_testkit::r#gen::policy::{eur, opaque, text};
 use fstp_domain_testkit::r#gen::review::run_records;
 use fstp_domain_testkit::r#gen::roster::{
-    Flags, STAFF_DRAFTER, STAFF_PM, SodSetup, Step, T0, call, publish, sod_truth,
+    Flags, STAFF_DRAFTER, STAFF_PM, SodSetup, Step, T0, call, edit_policy, publish, sod_truth,
 };
 use fstp_domain_testkit::scenario::Scenario;
 use fstp_prop::{Gen, check};
@@ -101,7 +102,7 @@ fn plus_months(t: Timestamp, n: u8) -> Timestamp {
 /// What P-81 holds in the programme's policy.
 #[derive(Clone, Copy, Debug)]
 enum P81 {
-    /// Not set: no minimum applies.
+    /// Not set, as no command stores it.
     Absent,
     /// `{"months":n}`.
     Months(u8),
@@ -121,6 +122,14 @@ fn value(p: P81) -> Option<OpaqueValue> {
     }
 }
 
+/// Puts P-81 `p81` into `policy`.
+fn set(policy: &mut PolicyVersion, p81: P81) {
+    policy.live.opaque.remove(&ParamId::P81);
+    if let Some(v) = value(p81) {
+        policy.live.opaque.insert(ParamId::P81, v);
+    }
+}
+
 /// A programme with P-81 `p81` and one call drafted with `opens` and
 /// `deadline`, then approved, all at T0.
 fn world(p81: P81, opens: Timestamp, deadline: Timestamp) -> Scenario {
@@ -128,10 +137,7 @@ fn world(p81: P81, opens: Timestamp, deadline: Timestamp) -> Scenario {
     let setup = SodSetup::one(1, &[]);
     for mut step in setup.steps().unwrap() {
         if let Command::CreateProgramme { policy } = &mut step.cmd {
-            policy.live.opaque.remove(&ParamId::P81);
-            if let Some(v) = value(p81) {
-                policy.live.opaque.insert(ParamId::P81, v);
-            }
+            set(policy, p81);
         }
         run_records(&mut s, &step, T0).unwrap().unwrap();
     }
@@ -315,39 +321,76 @@ fn p81_waiting_never_turns_a_refusal_into_a_publication() {
     );
 }
 
-/// P-81 absent or zero: no check applies. A one-day call publishes, and
-/// so does a call published after its deadline, as before P-81.
+/// P-81 zero, under a profile that sets no minimum: no check applies. A
+/// one-day call publishes, and so does a call after its deadline.
 #[test]
-fn p81_absent_or_zero_sets_no_minimum() {
+fn p81_zero_sets_no_minimum() {
     let opens = at(2027, 1, 1, 0);
     let deadline = at(2027, 1, 2, 0);
-    for p in [P81::Absent, P81::Months(0)] {
-        assert!(
-            publish_at(&mut world(p, opens, deadline), at(2026, 12, 1, 0)).unwrap(),
-            "{p:?}"
-        );
-        assert!(
-            publish_at(&mut world(p, opens, deadline), at(2027, 2, 1, 0)).unwrap(),
-            "{p:?}"
-        );
+    for now in [at(2026, 12, 1, 0), at(2027, 2, 1, 0)] {
+        let mut s = world(P81::Months(0), opens, deadline);
+        assert!(publish_at(&mut s, now).unwrap(), "{now:?}");
     }
 }
 
-/// P-81 unreadable: publication fails closed, whatever the deadline.
+/// The refusal of a P-81 that is missing or does not read. Distinct from a
+/// short period, which a later deadline would mend.
+fn unreadable() -> Refusal {
+    Refusal::new(RuleRef::Param(ParamId::P81), RefusalReason::InvalidValue)
+        .naming(RefusalDetail::MinimumOpenPeriodUnreadable)
+}
+
+/// P-81 is a member of every policy (David, 2026-12-17): no command stores
+/// a version without it, or one whose value does not read.
 #[test]
-fn p81_unreadable_value_refuses_publication() {
-    let opens = at(2027, 1, 1, 0);
-    let deadline = at(2028, 1, 1, 0);
-    let mut s = world(P81::Unreadable, opens, deadline);
-    let r = run_records(&mut s, &publish(call(1)), at(2026, 12, 1, 0))
-        .unwrap()
-        .expect_err("an unreadable minimum publishes nothing");
-    // Distinct from a short period, which a later deadline would mend.
-    assert_eq!(
-        r,
-        Refusal::new(RuleRef::Param(ParamId::P81), RefusalReason::InvalidValue)
-            .naming(RefusalDetail::MinimumOpenPeriodUnreadable)
-    );
+fn p81_policy_without_a_readable_value_is_not_stored() {
+    for p in [P81::Absent, P81::Unreadable] {
+        let mut s = Scenario::new(sod_truth()).unwrap();
+        let mut create = SodSetup::one(1, &[]).steps().unwrap().remove(0);
+        let Command::CreateProgramme { policy } = &mut create.cmd else {
+            panic!("the setup starts with the programme");
+        };
+        set(policy, p);
+        let got = run_records(&mut s, &create, T0).unwrap();
+        assert_eq!(got, Err(unreadable()), "{p:?}");
+
+        let mut s = world(TWO, at(2027, 1, 1, 0), at(2028, 1, 1, 0));
+        let p1 = fstp_domain_testkit::r#gen::roster::P1;
+        let head = head(&s.state().core, p1).unwrap().clone();
+        let edit = edit_policy(&head, PolicyVersionId::from_raw(9_001), |v| set(v, p));
+        let got = run_records(&mut s, &edit, T0).unwrap();
+        assert_eq!(got, Err(unreadable()), "{p:?}");
+    }
+}
+
+/// P-81 missing or unreadable in a stored policy: publication fails closed,
+/// whatever the deadline. Only a ledger written before the rule holds one.
+#[test]
+fn p81_stored_policy_without_a_readable_value_refuses_publication() {
+    let s = world(TWO, at(2027, 1, 1, 0), at(2028, 1, 1, 0));
+    for p in [P81::Absent, P81::Unreadable] {
+        let mut entries = s.entries().unwrap();
+        for e in &mut entries {
+            if let fstp_engine::Record::Core(Record::PolicyVersionRecorded { version, .. }) =
+                &mut e.record
+            {
+                set(version, p);
+            }
+        }
+        let state = fstp_engine::replay(&entries).unwrap().core;
+        let ctx = Ctx {
+            now: at(2026, 12, 1, 0),
+            actor: Actor::Account(STAFF_PM),
+            command: CommandId::from_bytes([0x81; 16]),
+            via: Via::Web,
+            tenant_admin: false,
+            second_tenant_admin: None,
+            binds_tenant_admin: false,
+        };
+        let cmd = publish(call(1)).cmd;
+        let got = fstp_domain::decide(&state, &cmd, &ctx, &Answers::new());
+        assert_eq!(got, Err(unreadable()), "{p:?}");
+    }
 }
 
 // ---------------------------------------------------------------------------
