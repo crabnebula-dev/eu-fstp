@@ -237,13 +237,11 @@ fn r_sb_05_fold_refuses_the_transition_without_the_submission() {
 fn before_publication() -> (State, Record, u64) {
     let s = scenario_from(&all_drafts(), review_truth(machine_accounts())).unwrap();
     let mut state = State::genesis();
-    let mut seq = 1u64;
-    for record in records_of(&s).unwrap() {
+    for (seq, record) in (1u64..).zip(records_of(&s).unwrap()) {
         if matches!(record, Record::CallPublished { .. }) {
             return (state, record, seq);
         }
         fstp_domain::apply(&mut state, Seq::from_raw(seq), T0, &record).unwrap();
-        seq += 1;
     }
     panic!("the setup publishes no call");
 }
