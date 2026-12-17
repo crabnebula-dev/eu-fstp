@@ -207,6 +207,43 @@ fn r_sb_05_fold_refuses_the_transition_without_the_submission() {
     );
 }
 
+/// R-SB-05: a call that is not published has frozen no rules version yet,
+/// so no proposal of it reaches SUBMITTED. Otherwise its publication would
+/// leave a submitted proposal without a declaration.
+#[test]
+fn r_sb_05_fold_refuses_the_transition_before_publication() {
+    let s = scenario_from(&all_drafts(), review_truth(machine_accounts())).unwrap();
+    let mut state = State::genesis();
+    let mut seq = 0u64;
+    let mut unpublished = None;
+    for record in records_of(&s).unwrap() {
+        if let Record::CallPublished { call, .. } = &record {
+            unpublished = Some(*call);
+            break;
+        }
+        seq += 1;
+        fstp_domain::apply(&mut state, Seq::from_raw(seq), T0, &record).unwrap();
+    }
+    let lead = lead_of(&all_drafts(), PR4);
+    let created = Record::ProposalCreated {
+        proposal: PR4,
+        call: unpublished.unwrap(),
+        lead,
+        minor: false,
+    };
+    fstp_domain::apply(&mut state, Seq::from_raw(seq + 1), T0, &created).unwrap();
+    let transition = Record::Transitioned(Transitioned {
+        proposal: PR4,
+        from: StateTag::Draft,
+        to: StateTag::Submitted,
+        row: Row::DraftToSubmitted,
+        actor: Actor::Account(lead),
+        decision: None,
+    });
+    let r = fstp_domain::apply(&mut state, Seq::from_raw(seq + 2), T0, &transition);
+    assert_eq!(r, Err(fstp_domain::engine::FoldError::Inconsistent));
+}
+
 /// The stored form of `record` as a ledger written before issue 103 holds
 /// it: a `CallPublished` without `rules`, a `Submitted` without
 /// `declaration`.

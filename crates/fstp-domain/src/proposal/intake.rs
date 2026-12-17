@@ -664,6 +664,24 @@ fn fold_plan(state: &mut State, p: &PlanVersionRecorded) -> Result<(), FoldError
     Ok(())
 }
 
+/// Checks that `proposal` may fold to SUBMITTED (R-SB-05). Its call is
+/// published, as `Submit` needs an open call, so its rules are frozen and
+/// no later record changes them. The submission folds before its
+/// transition, so where the call froze the declaration it is there.
+fn check_submitted(state: &State, proposal: ProposalId) -> Result<(), FoldError> {
+    let call = crate::proposal::draft::proposal_call(state, proposal)
+        .and_then(|c| crate::programme::call(state, c))
+        .ok_or(FoldError::UnknownEntity)?;
+    if call.status() != crate::programme::CallStatus::Published {
+        return Err(FoldError::Inconsistent);
+    }
+    let declared = submission(state, proposal).is_some_and(|s| s.declaration.is_some());
+    if call.requires_applicant_declaration() && !declared {
+        return Err(FoldError::Inconsistent);
+    }
+    Ok(())
+}
+
 /// Folds one transition: the row must exist in the transitions table with
 /// these endpoints, and the proposal must be in the state it leaves.
 /// Lane L-LIFE uses this fold for every row it records.
@@ -676,14 +694,8 @@ pub(crate) fn fold_transition(state: &mut State, t: &Transitioned) -> Result<(),
     if !known || current != t.from {
         return Err(FoldError::Inconsistent);
     }
-    // R-SB-05: the submission folds before its transition, so a ledger that
-    // omits it cannot reach SUBMITTED on a call that froze the declaration.
-    if t.row == Row::DraftToSubmitted
-        && crate::proposal::draft::proposal_call(state, t.proposal)
-            .is_some_and(|c| requires_declaration(state, c))
-        && submission(state, t.proposal).is_none_or(|s| s.declaration.is_none())
-    {
-        return Err(FoldError::Inconsistent);
+    if t.row == Row::DraftToSubmitted {
+        check_submitted(state, t.proposal)?;
     }
     // An admission records its decision id on the transition alone, so the
     // fold marks it as taken here, and `decide` refuses any later decision
