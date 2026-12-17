@@ -308,6 +308,8 @@ fn effect_on(
     match field {
         FieldId::P05 => p05_effect(limits, next),
         FieldId::P13 => p13_effect(limits, next),
+        // Only publication reads P-81 (NOTE 11).
+        FieldId::P81 => ImpactEffect::NextCallOnly,
         _ => ImpactEffect::AppliesLive,
     }
 }
@@ -441,6 +443,25 @@ mod tests {
         assert_eq!(
             one(&published(&v), FieldId::P06, &v),
             ImpactEffect::AppliesLive
+        );
+    }
+
+    /// R-PG-04, P-81 NOTE 11: only publication reads P-81, so a change
+    /// reaches a call still to publish and no published one.
+    #[test]
+    fn r_pg_04_p81_change_reaches_no_published_call() {
+        let v = head();
+        let draft = CallFacts {
+            call: CallId::from_raw(11),
+            published: None,
+        };
+        assert_eq!(
+            one(&published(&v), FieldId::P81, &v),
+            ImpactEffect::NextCallOnly
+        );
+        assert_eq!(
+            one(&draft, FieldId::P81, &v),
+            ImpactEffect::AppliesToDraftCall
         );
     }
 
