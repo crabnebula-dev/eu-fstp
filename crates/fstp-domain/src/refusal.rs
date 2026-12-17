@@ -432,6 +432,9 @@ pub enum RefusalDetail {
     /// P-81: the stored minimum open period does not read, so publication
     /// fails closed. No deadline would pass (issue #102).
     MinimumOpenPeriodUnreadable,
+    /// P-81: the policy would set a shorter minimum open period than its
+    /// funder profile, or none (NOTE 11; David, 2026-12-17).
+    MinimumOpenPeriodBelowProfile,
 }
 
 impl core::fmt::Display for RefusalDetail {
@@ -443,6 +446,9 @@ impl core::fmt::Display for RefusalDetail {
                 write!(f, "P-05 {} is above P-58 {}", p05.amount(), p58.amount())
             }
             RefusalDetail::MinimumOpenPeriodUnreadable => f.write_str("P-81 does not read"),
+            RefusalDetail::MinimumOpenPeriodBelowProfile => {
+                f.write_str("P-81 is below the minimum of the funder profile")
+            }
         }
     }
 }

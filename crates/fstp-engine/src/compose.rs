@@ -218,6 +218,10 @@ pub fn creator_refusal(c: CreatorRefusal) -> Refusal {
             (RuleRef::Input, Why::InvalidValue)
         }
         C::CapAboveCeiling { .. } => (RuleRef::I50, Why::InvalidValue),
+        C::OpenPeriodBelowProfile => (
+            RuleRef::Param(fstp_domain::policy::ParamId::P81),
+            Why::InvalidValue,
+        ),
         C::ProvenanceNotManual => (RuleRef::I65, Why::InvalidValue),
         C::NotAWarning => (RuleRef::I66, Why::InvalidValue),
         C::Uncleared(_) => (RuleRef::I66, Why::GuardFailed),
@@ -238,6 +242,7 @@ pub fn creator_refusal(c: CreatorRefusal) -> Refusal {
         C::CapAboveCeiling { p05, p58 } => {
             refusal.naming(RefusalDetail::CapAboveCeiling { p05, p58 })
         }
+        C::OpenPeriodBelowProfile => refusal.naming(RefusalDetail::MinimumOpenPeriodBelowProfile),
         _ => refusal,
     }
 }

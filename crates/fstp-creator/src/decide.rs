@@ -86,6 +86,9 @@ pub enum CreatorRefusal {
         /// P-58 as the save would leave it.
         p58: NonNegAmount,
     },
+    /// P-81 NOTE 11: the save or the start would set a shorter minimum open
+    /// period than the draft's funder profile (David, 2026-12-17).
+    OpenPeriodBelowProfile,
     /// A save from a client claims a provenance other than `Manual`.
     /// Import provenance arrives only through the engine bridge (I-65).
     ProvenanceNotManual,

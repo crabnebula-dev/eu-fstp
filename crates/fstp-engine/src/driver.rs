@@ -102,11 +102,12 @@ use fstp_domain::command::{Actor, Ctx, SystemCause, Via};
 use fstp_domain::engine::FoldError;
 use fstp_domain::id::{CallId, CommandId, ProgrammeId, VaultEpoch};
 use fstp_domain::oracle::{Answers, Query};
-use fstp_domain::refusal::{Refusal, RefusalReason, RuleRef};
+use fstp_domain::policy::ParamId;
+use fstp_domain::refusal::{Refusal, RefusalDetail, RefusalReason, RuleRef};
 use fstp_domain::time::Timestamp;
 use fstp_import::{ImportCommand, ImportProposal};
 use fstp_ledger::{AppendError, Entry, RecordStore, Seq, StoreError};
-use fstp_programme::FieldId;
+use fstp_programme::{FieldId, OpenPeriodRefusal};
 
 use crate::compose::{CreatorEnvironment, NoEnvironment};
 use crate::{Command, EngineState, IdentityOracle, Record, apply_in, finish};
@@ -222,6 +223,28 @@ fn runner_not_reviewer(state: &EngineState, c: &fstp_domain::Command) -> Result<
     }
 }
 
+/// P-81 NOTE 11: refuses a core command that would store a policy version
+/// with a shorter minimum open period than its funder profile (David,
+/// 2026-12-17). The core holds P-53 as an opaque value, so the engine,
+/// which reads the profiles, checks it once the core admits the command.
+fn within_profile(state: &EngineState, c: &fstp_domain::Command) -> Result<(), Refusal> {
+    let (version, base) = match c {
+        fstp_domain::Command::CreateProgramme { policy } => (policy, None),
+        fstp_domain::Command::EditPolicy { version, .. } => (
+            version,
+            fstp_domain::policy::head(&state.core, version.programme),
+        ),
+        _ => return Ok(()),
+    };
+    let refusal = Refusal::new(RuleRef::Param(ParamId::P81), RefusalReason::InvalidValue);
+    fstp_programme::check_open_period(version, base).map_err(|e| {
+        refusal.naming(match e {
+            OpenPeriodRefusal::BelowProfile => RefusalDetail::MinimumOpenPeriodBelowProfile,
+            OpenPeriodRefusal::Unreadable => RefusalDetail::MinimumOpenPeriodUnreadable,
+        })
+    })
+}
+
 /// The vault questions of `cmd`, with the creator facts of `env`.
 fn route_queries(
     state: &EngineState,
@@ -233,7 +256,9 @@ fn route_queries(
         Command::Core(c) => {
             crate::ledger_clock(state, ctx)?;
             outside_activation(c, ctx)?;
-            fstp_domain::queries(&state.core, c, ctx)
+            let asked = fstp_domain::queries(&state.core, c, ctx)?;
+            within_profile(state, c)?;
+            Ok(asked)
         }
         Command::Finding(f) => crate::finding_queries(state, f, ctx),
         Command::Creator(c) => {
@@ -304,6 +329,7 @@ fn route_decide(
                 .into_iter()
                 .map(Record::Core)
                 .collect();
+            within_profile(state, c)?;
             // R-GA-01, I-52: a publication carries its Guide.
             crate::compose::with_guide(state, c, ctx.now, records, env)
         }

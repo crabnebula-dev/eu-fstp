@@ -297,6 +297,9 @@ pub(crate) fn exec_failed(e: &ExecError) -> Reply {
                     fstp_domain::RefusalDetail::MinimumOpenPeriodUnreadable => {
                         v.insert("P-81", Value::String("unreadable".to_owned()));
                     }
+                    fstp_domain::RefusalDetail::MinimumOpenPeriodBelowProfile => {
+                        v.insert("P-81", Value::String("below_profile".to_owned()));
+                    }
                 }
                 o.insert("values", Value::Object(v));
             }

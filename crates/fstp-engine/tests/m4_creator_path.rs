@@ -36,8 +36,9 @@ use fstp_domain::id::{
     TextId, TextRef, VaultEpoch,
 };
 use fstp_domain::oracle::{Answer, OracleDown, Query};
+use fstp_domain::policy::{OpaqueValue, ParamId, PolicyVersion};
 use fstp_domain::programme::{ProgrammeStatus, programme_status};
-use fstp_domain::refusal::{Refusal, RefusalReason, RuleRef};
+use fstp_domain::refusal::{Refusal, RefusalDetail, RefusalReason, RuleRef};
 use fstp_domain::roles::Role;
 use fstp_domain::time::Timestamp;
 use fstp_engine::bridge::BridgeCommand;
@@ -1038,4 +1039,69 @@ fn r_pc_03_builder_authorship_survives_activation() {
     );
     approve_call(&mut e, M3, 13)
         .unwrap_or_else(|r| panic!("the independent approval by M3 is refused: {r:?}"));
+}
+
+/// P-81 NOTE 11: a core policy command that skips the creator, as the cell
+/// decodes one, cannot store a minimum open period below the funder
+/// profile's, or drop it (David, 2026-12-17). Nothing is appended.
+#[test]
+fn p81_raw_policy_command_below_the_profile_minimum_is_refused() {
+    let refusal = |detail| {
+        let r = Refusal::new(RuleRef::Param(ParamId::P81), RefusalReason::InvalidValue);
+        Err(ExecError::Refused(r.naming(detail)))
+    };
+    let with = |mut v: PolicyVersion, json: Option<&str>| {
+        let _ = v.live.opaque.remove(&ParamId::P81);
+        if let Some(j) = json {
+            let value = OpaqueValue::from_value(&fstp_json::parse_str(j).unwrap()).unwrap();
+            let _ = v.live.opaque.insert(ParamId::P81, value);
+        }
+        Box::new(v)
+    };
+    let bad = [
+        (None, RefusalDetail::MinimumOpenPeriodBelowProfile),
+        (
+            Some(r#"{"months":0}"#),
+            RefusalDetail::MinimumOpenPeriodBelowProfile,
+        ),
+        (
+            Some(r#"{"months":1}"#),
+            RefusalDetail::MinimumOpenPeriodBelowProfile,
+        ),
+        (
+            Some(r#"{"days":90}"#),
+            RefusalDetail::MinimumOpenPeriodUnreadable,
+        ),
+    ];
+
+    let mut fresh = engine(Vault::default());
+    for (json, detail) in bad {
+        let policy = with(blank_policy(), json);
+        let cmd = Command::Core(fstp_domain::Command::CreateProgramme { policy });
+        assert_eq!(fresh.execute(cmd, by(TA, 1)), refusal(detail), "{json:?}");
+    }
+    assert!(entries(&fresh).is_empty());
+
+    let mut e = opened(Vault::default());
+    let next = |e: &E, id: u128, json: Option<&str>| {
+        let base = fstp_domain::policy::head(&e.state().core, P).unwrap();
+        let mut version = base.clone();
+        version.id = PolicyVersionId::from_raw(id);
+        version.parent = Some(base.id);
+        Command::Core(fstp_domain::Command::EditPolicy {
+            base: base.id,
+            version: with(version, json),
+        })
+    };
+    let before = entries(&e).len();
+    for (json, detail) in bad {
+        let cmd = next(&e, 900, json);
+        assert_eq!(e.execute(cmd, by(M1, 3)), refusal(detail), "{json:?}");
+    }
+    assert_eq!(entries(&e).len(), before);
+    for (id, t, json) in [(901, 3, r#"{"months":3}"#), (902, 4, r#"{"months":2}"#)] {
+        let cmd = next(&e, id, Some(json));
+        let got = e.execute(cmd, by(M1, t));
+        assert!(got.is_ok(), "{json}: {got:?}");
+    }
 }

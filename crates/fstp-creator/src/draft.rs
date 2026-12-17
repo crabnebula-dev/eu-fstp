@@ -33,8 +33,8 @@ use fstp_domain::state::{State, UsedId};
 use fstp_guide::StoredTexts;
 use fstp_programme::kinds::{Keyed, KnockOut};
 use fstp_programme::{
-    CompileIds, FIELDS, Field, FieldId, FieldKind, FieldValue, FunderProfile, Narrative,
-    ProgrammeSpec, StoredText, Template, compile,
+    CompileError, CompileIds, FIELDS, Field, FieldId, FieldKind, FieldValue, FunderProfile,
+    Narrative, ProgrammeSpec, StoredText, Template, check_open_period, compile,
 };
 
 use crate::decide::CreatorRefusal;
@@ -265,7 +265,13 @@ fn next_version(
         profile,
         CompileIds::new(head.programme, version, Some(head.id)),
     )
-    .map_err(|_| CreatorRefusal::NothingToSave)?;
+    .map_err(|e| match e {
+        CompileError::OpenPeriodBelowProfile => CreatorRefusal::OpenPeriodBelowProfile,
+        CompileError::CurrencyNotInProfile
+        | CompileError::ProfileMismatch
+        | CompileError::NoPlaceholder(_)
+        | CompileError::Invalid(_) => CreatorRefusal::NothingToSave,
+    })?;
     if !compiled.ledger_ready() {
         return Err(CreatorRefusal::NothingToSave);
     }
@@ -356,6 +362,10 @@ pub(crate) fn start_policy(
             {
                 copy.frozen.p53 = r;
             }
+            // P-81 NOTE 11: the copy is a new programme's policy, so it does
+            // not take over a source's exemption.
+            check_open_period(&copy, Some(head))
+                .map_err(|_| CreatorRefusal::OpenPeriodBelowProfile)?;
             Ok(copy)
         }
     }

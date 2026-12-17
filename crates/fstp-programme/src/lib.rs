@@ -34,6 +34,7 @@
 mod compile;
 mod impact;
 pub mod kinds;
+mod open_period;
 mod profile;
 mod spec;
 mod template;
@@ -47,6 +48,7 @@ pub use impact::{
     CallFacts, CallImpact, CorrigendumNeed, ImpactEffect, ImpactError, ProgrammeEffect,
     PublishedLimits, affected, affected_calls, call_facts, impact, impact_on, programme_effects,
 };
+pub use open_period::{OpenPeriodRefusal, check_open_period};
 pub use profile::FunderProfile;
 pub use spec::{
     CommsStep, ContractStep, DecodeError, EligibilityStep, EvaluationStep, FIELDS, Field, FieldId,
