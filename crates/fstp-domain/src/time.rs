@@ -117,9 +117,10 @@ fn days_in_month(y: i64, m: i64) -> Option<i64> {
 }
 
 /// `t` plus `months` calendar months in UTC, at the same time of day. A
-/// day the target month lacks, such as 31 April, moves to the first day
-/// of the month after, as [`crate::retention::add_years`] moves 29
-/// February. `None` outside the supported range of years 0 to 9999.
+/// day the target month lacks, such as 31 April, moves to 00:00 on the
+/// first day of the month after. The time of day is dropped there, so a
+/// later `t` never gives an earlier result. `None` outside the supported
+/// range of years 0 to 9999.
 ///
 /// P-81 measures the minimum open period with it.
 /// TODO(legal): confirm that the source rule counts calendar months this
@@ -134,14 +135,12 @@ pub fn add_months(t: Timestamp, months: Months) -> Option<Timestamp> {
         .checked_add(m.checked_sub(1)?)?
         .checked_add(i64::from(months.get()))?;
     let (y2, m2) = (index.div_euclid(12), index.rem_euclid(12).checked_add(1)?);
-    let (y2, m2, d2) = if d > days_in_month(y2, m2)? {
-        if m2 == 12 {
-            (y2.checked_add(1)?, 1, 1)
-        } else {
-            (y2, m2.checked_add(1)?, 1)
-        }
+    let (y2, m2, d2, time) = if d <= days_in_month(y2, m2)? {
+        (y2, m2, d, time)
+    } else if m2 == 12 {
+        (y2.checked_add(1)?, 1, 1, 0)
     } else {
-        (y2, m2, d)
+        (y2, m2.checked_add(1)?, 1, 0)
     };
     let days2 = crate::retention::days_from_civil(y2, m2, d2)?;
     days2
@@ -182,7 +181,7 @@ mod tests {
     fn p81_add_months_moves_a_missing_day_to_the_next_month() {
         assert_eq!(
             add_months(at(2026, 12, 31, 1), Months::new(2)),
-            Some(at(2027, 3, 1, 1))
+            Some(at(2027, 3, 1, 0))
         );
         assert_eq!(
             add_months(at(2027, 12, 31, 0), Months::new(2)),

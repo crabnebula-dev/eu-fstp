@@ -7,9 +7,9 @@
 //!
 //! The reference here counts calendar months on its own, by walking a
 //! month-length table from 1970, and shares no code with the guard. A day
-//! the target month lacks moves to the first day of the month after, as
-//! `retention::add_years` moves 29 February (interim reading, see the
-//! `TODO(legal)` at `fstp_domain::time::add_months`).
+//! the target month lacks moves to 00:00 on the first day of the month
+//! after (interim reading, see the `TODO(legal)` at
+//! `fstp_domain::time::add_months`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
@@ -85,16 +85,13 @@ fn plus_months(t: Timestamp, n: u8) -> Timestamp {
     let (y, m, d) = civil(days);
     let total = (m - 1) + i64::from(n);
     let (y2, m2) = (y + total / 12, total % 12 + 1);
-    let (y2, m2, d2) = if d > month_len(y2, m2) {
-        if m2 == 12 {
-            (y2 + 1, 1, 1)
-        } else {
-            (y2, m2 + 1, 1)
-        }
+    if d <= month_len(y2, m2) {
+        at(y2, m2, d, time)
+    } else if m2 == 12 {
+        at(y2 + 1, 1, 1, 0)
     } else {
-        (y2, m2, d)
-    };
-    at(y2, m2, d2, time)
+        at(y2, m2 + 1, 1, 0)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -249,6 +246,73 @@ fn p81_missing_day_moves_to_the_next_month() {
     let published = at(2026, 12, 1, 0);
     assert!(!publish_at(&mut world(TWO, opens, at(2027, 2, 28, 0)), published).unwrap());
     assert!(publish_at(&mut world(TWO, opens, at(2027, 3, 1, 0)), published).unwrap());
+}
+
+/// P-81, inspection of issue #102: waiting an hour over a month end never
+/// turns a refusal into a publication. 30 and 31 December both give
+/// 1 March at 00:00, whatever the hour.
+#[test]
+fn p81_waiting_over_a_month_end_changes_nothing() {
+    let opens = at(2026, 12, 1, 0);
+    let hour = MICROS_PER_DAY / 24;
+    let instants = [at(2026, 12, 30, 23 * hour), at(2026, 12, 31, 0)];
+    for (deadline, want) in [
+        (at(2027, 2, 28, 23 * hour), false),
+        (at(2027, 3, 1, 0), true),
+        (at(2027, 3, 1, 12 * hour), true),
+    ] {
+        for now in instants {
+            let got = publish_at(&mut world(TWO, opens, deadline), now).unwrap();
+            assert_eq!(got, want, "deadline {deadline:?}, published {now:?}");
+        }
+    }
+}
+
+/// One generated pair of publication instants around a month end, and a
+/// deadline near either boundary: the later one publishes only if the
+/// earlier one does.
+fn waiting(g: &mut Gen) -> Result<(), String> {
+    let n = g.u8_in(1..=4);
+    // Half the cases end in February, which lacks up to three days.
+    let month = if g.bool() {
+        (13 - i64::from(n)) % 12 + 1
+    } else {
+        i64::from(g.u8_in(1..=12))
+    };
+    let year = 2026 + i64::from(g.u8_in(0..=3));
+    let end = at(year, month, month_len(year, month), 0);
+    let near = |g: &mut Gen| end.micros() + g.i64_in(-72..=48) * (MICROS_PER_DAY / 24);
+    let (a, b) = (near(g), near(g));
+    let (first, later) = (
+        Timestamp::from_micros(a.min(b)),
+        Timestamp::from_micros(a.max(b)),
+    );
+    let opens = at(year, month, 1, 0);
+    let from = if g.bool() { first } else { later };
+    let deadline = Timestamp::from_micros(
+        plus_months(from, n).micros() + g.i64_in(-24..=24) * (MICROS_PER_DAY / 24),
+    );
+    g.note("months", &n);
+    g.note("first", &first);
+    g.note("later", &later);
+    g.note("deadline", &deadline);
+    let p = P81::Months(n);
+    let at_first = publish_at(&mut world(p, opens, deadline), first)?;
+    let at_later = publish_at(&mut world(p, opens, deadline), later)?;
+    if at_later && !at_first {
+        return Err("waiting turned a refusal into a publication".to_owned());
+    }
+    Ok(())
+}
+
+/// P-81 (issue #102): for one deadline, delaying publication never makes
+/// a refused call publishable.
+#[test]
+fn p81_waiting_never_turns_a_refusal_into_a_publication() {
+    check(
+        "p81_waiting_never_turns_a_refusal_into_a_publication",
+        waiting,
+    );
 }
 
 /// P-81 absent or zero: no check applies. A one-day call publishes, and
