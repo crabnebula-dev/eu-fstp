@@ -1,0 +1,160 @@
+// The committee outcomes, the milestone acceptance queue and the withdrawal
+// on the payment pages (R-PR-13, R-PR-14). Every value is synthetic.
+
+import type { ApiClient, ApiOutcome, OperationRef } from "../src/core/api.js";
+import { mountPostGrant } from "../src/grant/routes.js";
+import { decodePayments } from "../src/grant/models.js";
+import { JOURNEY_LABELS } from "../src/journey/messages.en.js";
+import { withdrawable } from "../src/payments/pages.js";
+import type { PageEnv } from "../src/reviewer/kit.js";
+import { assert, eq, test } from "./support/harness.js";
+import { fakeDocument, freshDom, FakeElement } from "./support/fakedom.js";
+
+const g = globalThis as unknown as Record<string, unknown>;
+
+function env(replies: Readonly<Record<string, unknown>>): PageEnv {
+  const api: ApiClient = {
+    async call(op: OperationRef, params, _body, validate): Promise<ApiOutcome> {
+      let path = op.path;
+      for (const [k, v] of Object.entries(params)) {
+        path = path.replace(`{${k}}`, v);
+      }
+      const r = replies[`${op.method} ${path}`];
+      if (r === undefined) {
+        return { kind: "refused", code: "refused", rule: "test" };
+      }
+      return validate(r) ? { kind: "done", body: r } : { kind: "failed", reason: "invalid_response" };
+    },
+  };
+  return { api, root: fakeDocument.body as unknown as HTMLElement, navigate: () => undefined };
+}
+
+async function open(path: string, replies: Readonly<Record<string, unknown>>): Promise<void> {
+  freshDom();
+  for (const n of ["HTMLSelectElement", "HTMLFormElement", "HTMLButtonElement", "HTMLTextAreaElement", "HTMLInputElement"]) {
+    g[n] = FakeElement;
+  }
+  g["location"] = { protocol: "http:", hostname: "cell.localhost", port: "8650", pathname: path };
+  await mountPostGrant(env(replies), path);
+  await new Promise((r) => setTimeout(r, 20));
+}
+
+const text = (id?: string): string => (id === undefined ? fakeDocument.body : fakeDocument.getElementById(id))?.textContent ?? "";
+
+function request(id: string, approved: string | null, more: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
+  return {
+    request: id,
+    proposal: "3",
+    status: "ACCEPTED",
+    kind: "milestone",
+    submission_checks: true,
+    acceptance_checks: true,
+    deliverables: [{ milestone: "7", status: "accepted", acceptances: 1, needed: 1, accepted_by_me: false, reason: null }],
+    milestones_accepted: false,
+    lines: [{ line: `${id}1`, milestone: "7", requested: "100.00", approved }],
+    ...more,
+  };
+}
+
+/** R-PR-14: two requests on one milestone are told apart by their reference and approved amount, and the confirmation names the one accepted. */
+test("r_pr_14_queue_rows_of_one_milestone_are_distinct", async () => {
+  const queue = [
+    { task: "accept", request: request("41", "60.00") },
+    { task: "accept", request: request("42", "40.00") },
+  ];
+  await open("/app/operations", { "GET /me/payment-queue": queue, "POST /payment-requests/42/milestone-acceptance": {} });
+  const rows = fakeDocument.documentElement.descendants().filter((e) => e.localName === "li" && e.getAttribute("data-request") !== null);
+  eq(rows.length, 2, "two rows");
+  const [a, b] = rows.map((r) => r.textContent ?? "");
+  assert(a !== undefined && a.includes("Reference 41") && a.includes("60.00"), `the first: ${a}`);
+  assert(b !== undefined && b.includes("Reference 42") && b.includes("40.00"), `the second: ${b}`);
+  const button = fakeDocument.getElementById("ops-accept-42");
+  assert(button !== null, "the button of 42");
+  assert(fakeDocument.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent?.includes("42") === true, "the button is described by its reference");
+  button.click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert(/request 42\b/.test(text("page-status")), `the confirmation: ${text("page-status")}`);
+});
+
+/** R-PR-14: a queued request that is not accepted yet shows the amounts asked for. */
+test("r_pr_14_queue_row_shows_the_amount_of_each_line", async () => {
+  const lines = [
+    { line: "1", milestone: "7", requested: "100.00", approved: "60.00" },
+    { line: "2", milestone: "8", requested: "50.00", approved: null },
+  ];
+  await open("/app/operations", { "GET /me/payment-queue": [{ task: "review", request: request("41", null, { status: "UNDER_REVIEW", lines }) }] });
+  assert(text().includes("Milestone 7: 60.00 EUR approved"), text("ops-queue"));
+  assert(text().includes("Milestone 8: 50.00 EUR requested"), text("ops-queue"));
+});
+
+/** R-PR-13: the grantee reads the milestone, the outcome and its reason on the request page. */
+test("r_pr_13_request_page_shows_the_reason_of_each_outcome", async () => {
+  for (const [status, words] of [
+    ["changes_requested", "Changes requested"],
+    ["rejected", "Rejected"],
+  ] as const) {
+    const d = { milestone: "7", status, acceptances: 0, needed: 1, accepted_by_me: false, reason: "SYNTHETIC: the tag is missing" };
+    const r = request("41", "60.00", { status: status === "rejected" ? "ACCEPTED" : "CHANGES_REQUESTED", deliverables: [d] });
+    await open("/app/grants/3/payments/41", { "GET /grants/3/payment-requests": [r] });
+    const table = text("pay-deliverables-table");
+    assert(table.includes("7") && table.includes(words), `${status}: ${table}`);
+    assert(table.includes("Reason: SYNTHETIC: the tag is missing"), `${status}: ${table}`);
+  }
+});
+
+/** R-PR-13: a row without a reason says nothing about one, and the decoder refuses a reason that is no text. */
+test("r_pr_13_reason_decodes_strictly", async () => {
+  await open("/app/grants/3/payments/41", { "GET /grants/3/payment-requests": [request("41", "60.00")] });
+  assert(!text("pay-deliverables-table").includes("Reason"), text("pay-deliverables-table"));
+  const d = { milestone: "7", status: "rejected", acceptances: 0, needed: 1 };
+  eq(decodePayments([request("41", null, { deliverables: [d] })])?.[0]?.deliverables[0]?.reason, null, "absent means none");
+  eq(decodePayments([request("41", null, { deliverables: [{ ...d, reason: 7 }] })]), null, "a number");
+  eq(decodePayments([request("41", null, { deliverables: [{ ...d, accepted_by_me: "no" }] })]), null, "not a boolean");
+});
+
+/** R-PR-13, I-98: the count of acceptances stays visible, and a reviewer who accepted gets no second form. */
+test("r_pr_13_partial_quorum_keeps_the_count_and_offers_no_second_vote", async () => {
+  const d = (mine: boolean): unknown => ({ milestone: "7", status: "open", acceptances: 1, needed: 2, accepted_by_me: mine, reason: null });
+  const view = (mine: boolean): unknown => ({
+    ...request("41", null, { status: "UNDER_REVIEW", deliverables: [d(mine)] }),
+    lines: [{ line: "411", milestone: "7", requested: "100.00", approved: null, location: null, release: null, licence: null, report: null }],
+  });
+  const path = "GET /grants/3/payment-requests/41/line-review";
+  await open("/app/grants/3/payments/41", { [path]: view(false) });
+  assert(text().includes("Waiting for review: 1 of 2 acceptances"), "the count");
+  assert(fakeDocument.getElementById("pay-deliverables-form-7") !== null, "the other reviewer can act");
+  await open("/app/grants/3/payments/41", { [path]: view(true) });
+  assert(text().includes("Waiting for review: 1 of 2 acceptances"), "the count");
+  assert(fakeDocument.getElementById("pay-deliverables-form-7") === null, "no second vote");
+  const done = { milestone: "7", status: "accepted", acceptances: 2, needed: 2, accepted_by_me: false, reason: null };
+  await open("/app/grants/3/payments/41", { "GET /grants/3/payment-requests": [request("41", "60.00", { deliverables: [done] })] });
+  assert(text("pay-deliverables-table").includes("Accepted: 2 of 2 acceptances"), text("pay-deliverables-table"));
+});
+
+/** R-PR-13: the activity log calls one vote one vote, not an accepted milestone. */
+test("r_pr_13_diary_tells_one_vote_from_an_accepted_milestone", () => {
+  const s = JOURNEY_LABELS["journey.diary.sentence.payment_deliverables_accepted"] ?? "";
+  assert(/^A committee reviewer accepted/.test(s), s);
+  for (const k of ["changes_requested", "rejected"]) {
+    const r = JOURNEY_LABELS[`journey.diary.sentence.payment_deliverables_${k}`] ?? "";
+    assert(r.includes("The payment request shows the milestone and the reason."), r);
+  }
+});
+
+/** R-PR-13, R-PR-14: the lead withdraws wherever the cell allows it: until the release, in every status that waits. */
+test("r_pr_13_r_pr_14_withdraw_is_offered_until_the_release", async () => {
+  const open_ = ["SUBMITTED", "CHECKS_FAILED", "UNDER_REVIEW", "CHANGES_REQUESTED", "ACCEPTED", "PAYMENT_APPROVED"] as const;
+  for (const s of open_) {
+    eq(withdrawable(s), true, s);
+  }
+  for (const s of ["RELEASED", "PAID", "REJECTED", "WITHDRAWN", "CLOSED"] as const) {
+    eq(withdrawable(s), false, s);
+  }
+  const rejected = { milestone: "7", status: "rejected", acceptances: 0, needed: 1, accepted_by_me: false, reason: null };
+  for (const deliverables of [[rejected], undefined]) {
+    await open("/app/grants/3/payments/41", {
+      "GET /grants/3/payment-requests": [request("41", "60.00", deliverables === undefined ? {} : { deliverables })],
+    });
+    assert(fakeDocument.getElementById("pay-withdraw-submit") !== null, "Withdraw is offered on the accepted request");
+  }
+});

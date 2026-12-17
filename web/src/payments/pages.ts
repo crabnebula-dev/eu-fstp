@@ -47,6 +47,7 @@ import {
   lineBody,
   paymentBody,
   reviewBody,
+  type DeliverableRow,
   type LineBody,
   type LineEvidence,
   type LineReviewView,
@@ -85,6 +86,16 @@ export function requestLabel(t: I18n, r: RequestRow, ordinal: number | null): La
 /** The muted reference line of a request, for a person who needs the number. */
 function requestReference(t: I18n, r: RequestRow): HTMLElement {
   return h("p", { class: "text-sm", id: "pay-reference" }, [t.label("pay.request.ref", { id: r.request })]);
+}
+
+/**
+ * The amount of each line, as the cell wrote it: the approved one once the line is decided, or
+ * the requested one before. The browser adds nothing up (ADR-006).
+ */
+export function lineAmounts(t: I18n, r: RequestRow): Label[] {
+  return r.lines.map((l) =>
+    l.approved === null ? t.label("pay.request.line_requested", { m: l.milestone, amount: l.requested }) : t.label("pay.request.line_approved", { m: l.milestone, amount: l.approved }),
+  );
 }
 
 /** The position (from 1) of `request` among `rows`, ordered by reference. */
@@ -425,9 +436,11 @@ function deliverablesTable(t: I18n, r: RequestRow): HTMLElement {
         h("tr", { "data-milestone": d.milestone, "data-deliverables": d.status }, [
           h("th", { scope: "row" }, [d.milestone]),
           h("td", {}, [
-            d.status === "open"
-              ? t.label("pay.deliverables.open", { n: String(d.acceptances), of: String(d.needed) })
+            d.status === "open" || d.status === "accepted"
+              ? t.label(`pay.deliverables.${d.status}`, { n: String(d.acceptances), of: String(d.needed) })
               : t.label(`pay.deliverables.${d.status}`),
+            // R-PR-13: the cell sends the reason to the grantee's team.
+            ...(d.reason === null ? [] : [h("p", { "data-reason": "" }, [t.label("pay.deliverables.because", { reason: d.reason })])]),
           ]),
         ]),
       ),
@@ -438,10 +451,11 @@ function deliverablesTable(t: I18n, r: RequestRow): HTMLElement {
 /**
  * R-PR-13: the assigned reviewer's committee outcome on each milestone whose deliverables are
  * still open: accept them, ask for changes, or reject them, with a reason for the last two.
+ * A milestone the caller accepted already offers nothing more (P-80).
  */
 function deliverablesSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: () => Promise<void>): HTMLElement {
   const forms = r.deliverables
-    .filter((d) => d.status === "open")
+    .filter(decidable)
     .map((d) => {
       const m = { m: d.milestone };
       const id = `pay-deliverables-choice-${d.milestone}`;
@@ -473,6 +487,11 @@ function deliverablesSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, rel
       return form;
     });
   return section("pay-deliverables", t.label("pay.deliverables.heading"), [h("p", {}, [t.label("pay.deliverables.intro")]), ...forms]);
+}
+
+/** Whether the caller can still record an outcome on the deliverables of `d`. */
+function decidable(d: DeliverableRow): boolean {
+  return d.status === "open" && !d.accepted_by_me;
 }
 
 /** Whether the deliverables of a milestone of `r` were rejected, so the request can only close. */
@@ -517,6 +536,11 @@ function closeSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: ()
     f.status(t.label("pay.close.done"));
   });
   return section("pay-close", t.label("pay.close.heading"), [form]);
+}
+
+/** Whether the lead can withdraw a request in `status`: every waiting status, until its release (`payment-requests.md` States). */
+export function withdrawable(status: RequestRow["status"]): boolean {
+  return ["SUBMITTED", "CHECKS_FAILED", "UNDER_REVIEW", "CHANGES_REQUESTED", "ACCEPTED", "PAYMENT_APPROVED"].includes(status);
 }
 
 async function mountRequest(env: PageEnv, params: Readonly<Record<string, string>>): Promise<void> {
@@ -589,13 +613,13 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
     if (lead && (r.status === "CHECKS_FAILED" || r.status === "CHANGES_REQUESTED")) {
       body.push(h("p", {}, [h("a", { id: "pay-resubmit", href: GRANT_PATHS.resubmit(proposal, r.request) }, [t.label("pay.detail.edit")])]));
     }
-    if (lead && ["SUBMITTED", "CHECKS_FAILED", "UNDER_REVIEW", "CHANGES_REQUESTED", "DRAFT"].includes(r.status)) {
+    if (lead && withdrawable(r.status)) {
       body.push(simple(env, t, f, "withdraw", "payment.withdraw", r, render));
     }
     if (r.status === "UNDER_REVIEW" && can(roles, "committee_member")) {
       body.push(reviewSection(env, t, f, r, render));
     }
-    if (["UNDER_REVIEW", "ACCEPTED"].includes(r.status) && can(roles, "committee_member") && r.deliverables.some((d) => d.status === "open")) {
+    if (["UNDER_REVIEW", "ACCEPTED"].includes(r.status) && can(roles, "committee_member") && r.deliverables.some(decidable)) {
       body.push(deliverablesSection(env, t, f, r, render));
     }
     if (r.status === "ACCEPTED" && can(roles, "finance_approver")) {
@@ -719,7 +743,7 @@ async function reviewerFallback(
     h("p", { class: "text-sm" }, [t.label("pay.sod")]),
     ...(r.deliverables.length > 0 ? [deliverablesTable(t, r)] : []),
     ...(r.status === "UNDER_REVIEW" ? [reviewSection(env, t, f, r, reload)] : []),
-    ...(r.deliverables.some((d) => d.status === "open") ? [deliverablesSection(env, t, f, r, reload)] : []),
+    ...(r.deliverables.some(decidable) ? [deliverablesSection(env, t, f, r, reload)] : []),
   ]);
   return true;
 }

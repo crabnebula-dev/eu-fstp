@@ -225,15 +225,15 @@ test("i98_deliverables_ready_follows_approved_lines", () => {
   assert(rows !== null && rows[0] !== undefined, "rows");
   const r = rows[0];
   eq(deliverablesReady(r), false, "milestone 9 is open");
-  const accepted = { ...r, deliverables: [{ milestone: "9", status: "accepted" as const, acceptances: 1, needed: 1 }] };
+  const accepted = { ...r, deliverables: [{ milestone: "9", status: "accepted" as const, acceptances: 1, needed: 1, accepted_by_me: false, reason: null }] };
   eq(deliverablesReady(accepted), true, "a line approved at zero needs no acceptance");
-  const rejected = { ...r, deliverables: [{ milestone: "9", status: "rejected" as const, acceptances: 0, needed: 1 }] };
+  const rejected = { ...r, deliverables: [{ milestone: "9", status: "rejected" as const, acceptances: 0, needed: 1, accepted_by_me: false, reason: null }] };
   eq(deliverablesReady(rejected), false, "rejected");
   const zeroRejected = {
     ...r,
     deliverables: [
-      { milestone: "9", status: "accepted" as const, acceptances: 1, needed: 1 },
-      { milestone: "11", status: "rejected" as const, acceptances: 0, needed: 1 },
+      { milestone: "9", status: "accepted" as const, acceptances: 1, needed: 1, accepted_by_me: false, reason: null },
+      { milestone: "11", status: "rejected" as const, acceptances: 0, needed: 1, accepted_by_me: false, reason: null },
     ],
   };
   eq(deliverablesReady(zeroRejected), false, "a rejection blocks even on a line approved at zero");

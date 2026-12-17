@@ -364,7 +364,7 @@ export interface Line {
 }
 
 /** Where the committee stands on the deliverables of one milestone of a request. */
-export const DELIVERABLE_STATUSES = ["open", "accepted", "rejected"] as const;
+export const DELIVERABLE_STATUSES = ["open", "accepted", "changes_requested", "rejected"] as const;
 
 /** The committee outcome on the deliverables of one milestone of a request (R-PR-13). */
 export interface DeliverableRow {
@@ -374,6 +374,10 @@ export interface DeliverableRow {
   readonly acceptances: number;
   /** The acceptances the programme asks for. */
   readonly needed: number;
+  /** Whether the caller accepted them, so they decide nothing more here. False when the cell sent nothing. */
+  readonly accepted_by_me: boolean;
+  /** Why they were returned or rejected. The cell sends it to the grantee's team only. */
+  readonly reason: string | null;
 }
 
 /** One payment request of a grant. */
@@ -410,9 +414,11 @@ function deliverableRow(v: unknown): DeliverableRow | null {
   const status = (DELIVERABLE_STATUSES as readonly unknown[]).includes(o["status"])
     ? (o["status"] as DeliverableRow["status"])
     : null;
-  return status === null
+  const mine = o["accepted_by_me"] === undefined ? false : o["accepted_by_me"];
+  const reason = o["reason"] === undefined ? null : nullOr(o["reason"], text);
+  return status === null || typeof mine !== "boolean" || reason === undefined
     ? null
-    : Object.freeze({ milestone: o["milestone"], status, acceptances: o["acceptances"], needed: o["needed"] });
+    : Object.freeze({ milestone: o["milestone"], status, acceptances: o["acceptances"], needed: o["needed"], accepted_by_me: mine, reason });
 }
 
 function requestRow(v: unknown): RequestRow | null {

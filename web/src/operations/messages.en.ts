@@ -14,7 +14,7 @@ export const OPERATIONS_LABELS: Readonly<Record<string, string>> = {
   "ops.accept.intro":
     "The committee has accepted the deliverables of these requests. Check each milestone against the acceptance criteria of the contract, then accept it. Finance approves the payment after you. You cannot approve or release a payment whose milestones you accepted.",
   "ops.accept.submit": "Accept the milestones",
-  "ops.accept.done": "The milestones of the request of proposal {proposal} are accepted. It now waits for finance.",
+  "ops.accept.done": "The milestones of payment request {request} of proposal {proposal} are accepted. It now waits for finance.",
   "ops.queue.task.approve": "To approve",
   "ops.queue.task.release": "To release",
   "ops.queue.task.confirm": "To confirm as paid",

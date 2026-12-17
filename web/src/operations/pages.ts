@@ -50,7 +50,7 @@ import {
   type ReportRow,
   type ToSignRow,
 } from "../grant/models.js";
-import { requestLabel, statusBadge } from "../payments/pages.js";
+import { lineAmounts, requestLabel, statusBadge } from "../payments/pages.js";
 import { contractStateBadge } from "../contract/pages.js";
 import { isStateTag } from "../reviewer/kit.js";
 
@@ -63,13 +63,7 @@ const TASKS = ["review", "accept", "approve", "release", "confirm"] as const;
  */
 function acceptItem(env: PageEnv, t: I18n, f: Frame, r: QueueRow): HTMLElement {
   const request = r.request.request;
-  const li = h("li", { "data-request": request }, [
-    requestLabel(t, r.request, null),
-    " ",
-    t.label("ops.queue.of_proposal", { proposal: r.request.proposal }),
-    " ",
-    statusBadge(t, r.request.status),
-  ]);
+  const li = h("li", { "data-request": request }, [requestLabel(t, r.request, null), ...rowFacts(t, r)]);
   const b = actionButton(`ops-accept-${request}`, t.label("ops.accept.submit"), f, async () => {
     f.clearAlert();
     const a = await act(env, "payment.accept_milestones", { request }, {}, anyObject);
@@ -77,12 +71,34 @@ function acceptItem(env: PageEnv, t: I18n, f: Frame, r: QueueRow): HTMLElement {
       f.problem(a.problem);
       return;
     }
-    li.replaceChildren(t.label("ops.accept.done", { proposal: r.request.proposal }));
-    f.status(t.label("ops.accept.done", { proposal: r.request.proposal }));
+    const done = { request, proposal: r.request.proposal };
+    li.replaceChildren(t.label("ops.accept.done", done));
+    f.status(t.label("ops.accept.done", done));
   });
   b.className = "fstp-primary";
+  b.setAttribute("aria-describedby", referenceId(request));
   li.append(" ", b);
   return li;
+}
+
+/** The id of the reference line of queued request `request`. */
+function referenceId(request: string): string {
+  return `ops-reference-${request}`;
+}
+
+/**
+ * What tells one queued request from another on the same milestone: its proposal, its state, its
+ * reference and the amount of each line.
+ */
+function rowFacts(t: I18n, r: QueueRow): Child[] {
+  return [
+    " ",
+    t.label("ops.queue.of_proposal", { proposal: r.request.proposal }),
+    " ",
+    statusBadge(t, r.request.status),
+    h("div", { class: "text-sm", id: referenceId(r.request.request) }, [t.label("pay.request.ref", { id: r.request.request })]),
+    ...lineAmounts(t, r.request).map((x) => h("div", { class: "text-sm" }, [x])),
+  ];
 }
 
 function queueSection(env: PageEnv, t: I18n, f: Frame, rows: readonly QueueRow[]): HTMLElement {
@@ -106,10 +122,7 @@ function queueSection(env: PageEnv, t: I18n, f: Frame, rows: readonly QueueRow[]
             ? acceptItem(env, t, f, r)
             : h("li", { "data-request": r.request.request }, [
                 h("a", { href: GRANT_PATHS.payment(r.request.proposal, r.request.request) }, [requestLabel(t, r.request, null)]),
-                " ",
-                t.label("ops.queue.of_proposal", { proposal: r.request.proposal }),
-                " ",
-                statusBadge(t, r.request.status),
+                ...rowFacts(t, r),
               ]),
         ),
       ),
