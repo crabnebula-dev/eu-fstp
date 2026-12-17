@@ -50,6 +50,7 @@ use fstp_json::Value;
 use fstp_ledger::Seq;
 use fstp_report::pending_wording::APPLICANT_DECLARATION;
 
+use super::creator_ops::per_grant;
 use super::{Call, Seams, dry_run, exec_failed, lock, step_up};
 use crate::forms;
 use crate::grant::{
@@ -653,6 +654,9 @@ pub(super) async fn command<P: Seams>(
     result.map_err(|e| call.refuse(e))
 }
 
+/// The currency the agreement and the open call package show.
+const AGREEMENT_CURRENCY: &str = "EUR";
+
 /// The terms of version `version` of a contract for proposal `p`.
 fn base_terms(
     state: &EngineState,
@@ -678,7 +682,7 @@ fn base_terms(
         // agreement and legal review (`contracts.md`, I-49).
         blocks: fstp_contract::render::agreement_blocks(&fstp_contract::AgreementValues {
             proposal: &p.raw().to_string(),
-            currency: "EUR",
+            currency: AGREEMENT_CURRENCY,
             amount: &amount,
             plan: &plan,
         }),
@@ -1326,15 +1330,36 @@ fn package_parts(state: &EngineState, call: CallId) -> Result<PackageParts, ApiE
         )],
         // TODO(legal): the clause texts come from the signed grant
         // agreement and legal review (`contracts.md`, I-49).
-        contract_template: vec![
-            para("Sub-grant agreement: granted amount, agreed plan version."),
-            para("Clause texts pending legal review."),
-        ],
+        contract_template: contract_template(),
         data_protection: vec![para(format!(
             "{summary} Portal Privacy Statement: {privacy_url}"
         ))],
         privacy_url,
     })
+}
+
+/// The agreement as the open call package shows it: the blocks the
+/// contract PDF renders, with a marker for each value only a grant sets
+/// (R-RP-04, R-CT-01).
+fn contract_template() -> Vec<fstp_pdf::Block> {
+    let blocks = fstp_contract::render::agreement_blocks(&fstp_contract::AgreementValues {
+        proposal: &per_grant("proposal"),
+        currency: AGREEMENT_CURRENCY,
+        amount: &per_grant("granted amount"),
+        plan: &per_grant("agreed plan version"),
+    });
+    blocks
+        .into_iter()
+        .map(|b| match b {
+            // Under the package's own "Contract template" heading.
+            TermsBlock::Heading(text) => fstp_pdf::Block {
+                kind: fstp_pdf::BlockKind::Heading2,
+                text,
+            },
+            TermsBlock::Clause(text) => para(text),
+            TermsBlock::Slot(s) => para(s.text()),
+        })
+        .collect()
 }
 
 /// `report.approve`: a Financial signatory who did not generate the
@@ -1447,3 +1472,36 @@ async fn ticket<P: Seams>(
 
 /// The signature services as `super::State` holds them.
 pub(crate) type SharedSigning = Option<Arc<Signing>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R-RP-04, R-CT-01: the open call package shows the agreement that is
+    /// sent for signature, block by block, with markers for the values
+    /// only a grant sets. So it holds every clause the agreement must.
+    #[test]
+    fn r_rp_04_package_contract_template_is_the_agreement() {
+        let shown: Vec<String> = contract_template().into_iter().map(|b| b.text).collect();
+        for slot in fstp_contract::ClauseSlot::ALL {
+            assert!(
+                shown.iter().any(|t| t == slot.text()),
+                "{slot:?}: {shown:?}"
+            );
+        }
+        let agreement = fstp_contract::render::agreement_blocks(&fstp_contract::AgreementValues {
+            proposal: "[proposal: set for each grant]",
+            currency: AGREEMENT_CURRENCY,
+            amount: "[granted amount: set for each grant]",
+            plan: "[agreed plan version: set for each grant]",
+        });
+        let agreement: Vec<String> = agreement
+            .into_iter()
+            .map(|b| match b {
+                TermsBlock::Heading(t) | TermsBlock::Clause(t) => t,
+                TermsBlock::Slot(s) => s.text().to_owned(),
+            })
+            .collect();
+        assert_eq!(shown, agreement);
+    }
+}

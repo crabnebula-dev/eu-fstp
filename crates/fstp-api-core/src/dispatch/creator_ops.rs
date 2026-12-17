@@ -892,7 +892,7 @@ async fn wording_texts<P: Seams>(call: &Call<'_, P>, refs: &[TextRef]) -> Previe
 }
 
 /// The marker of a value each grant sets and a draft cannot know.
-fn per_grant(what: &str) -> String {
+pub(super) fn per_grant(what: &str) -> String {
     format!("[{what}: set for each grant]")
 }
 
