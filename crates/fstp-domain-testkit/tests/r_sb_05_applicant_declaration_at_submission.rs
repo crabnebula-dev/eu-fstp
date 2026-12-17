@@ -68,9 +68,7 @@ fn r_sb_05_a_call_published_now_freezes_the_declaration_rules() {
 fn r_sb_05_submission_records_the_declaration_and_its_wording_version() {
     let setup = all_drafts();
     let mut s = scenario_from(&setup, review_truth(machine_accounts())).unwrap();
-    let wording = ApplicantDeclaration {
-        wording: DeclarationWording(7),
-    };
+    let wording = DECLARATION;
     let step = declaring(
         submit(lead_of(&setup, PR4), PR4, plan_of(PR4), false),
         Some(wording),
@@ -107,11 +105,52 @@ fn r_sb_05_submit_without_the_declaration_is_refused() {
     assert_eq!(fstp_domain::view::submission(core, PR4), None);
 }
 
+/// R-SB-05: a declaration whose wording version has no text is refused,
+/// and the fold refuses a record that names one.
+#[test]
+fn r_sb_05_an_unknown_wording_version_is_never_recorded() {
+    let setup = all_drafts();
+    let start = scenario_from(&setup, review_truth(machine_accounts())).unwrap();
+    for version in [0, 2, 7, u32::MAX] {
+        let unknown = ApplicantDeclaration {
+            wording: DeclarationWording(version),
+        };
+        let mut s = start.clone();
+        let step = declaring(
+            submit(lead_of(&setup, PR4), PR4, plan_of(PR4), false),
+            Some(unknown),
+        );
+        let refusal = run_records(&mut s, &step, T0)
+            .unwrap()
+            .expect_err("a declaration of an unknown wording version was accepted");
+        assert_eq!(refusal.rule, RuleRef::Rsb05);
+        let mut state = s.state().core.clone();
+        let r = fstp_domain::apply(
+            &mut state,
+            Seq::from_raw(u64::MAX),
+            T0,
+            &submitted(Some(unknown)),
+        );
+        assert_eq!(r, Err(fstp_domain::engine::FoldError::Inconsistent));
+    }
+}
+
+/// The `Submitted` record of PR4 with `declaration`.
+fn submitted(declaration: Option<ApplicantDeclaration>) -> Record {
+    Record::Submitted {
+        proposal: PR4,
+        plan: plan_of(PR4),
+        ethics: fstp_domain_testkit::r#gen::review::ethics(PR4, false),
+        notice: fstp_domain_testkit::r#gen::review::NOTICE,
+        declaration,
+    }
+}
+
 /// R-SB-05 invariant: for any order of submissions, each with or without
 /// a declaration of any wording version, no proposal that left DRAFT under
 /// a call that requires the declaration lacks a recorded declaration and
-/// wording version. Each submission with one is accepted, each without
-/// one is refused.
+/// wording version. A submission is accepted only when it declares the
+/// current version.
 #[test]
 fn r_sb_05_no_submitted_proposal_lacks_its_declaration() {
     let setup = all_drafts();
@@ -122,7 +161,7 @@ fn r_sb_05_no_submitted_proposal_lacks_its_declaration() {
         g.shuffle(&mut order);
         for p in order {
             let declaration = g.option(|g| ApplicantDeclaration {
-                wording: DeclarationWording(g.u32()),
+                wording: DeclarationWording(g.u32_in(0..=2)),
             });
             g.note("submit", &(p, declaration));
             let step = declaring(
@@ -131,7 +170,7 @@ fn r_sb_05_no_submitted_proposal_lacks_its_declaration() {
             );
             let outcome = run_records(&mut s, &step, T0)?;
             prop_assert!(
-                outcome.is_ok() == declaration.is_some(),
+                outcome.is_ok() == (declaration == Some(DECLARATION)),
                 "R-SB-05: submit of {p:?} with {declaration:?} gave {outcome:?}"
             );
         }
@@ -142,7 +181,7 @@ fn r_sb_05_no_submitted_proposal_lacks_its_declaration() {
             if state != StateTag::Draft && created.requires_applicant_declaration() {
                 let view = fstp_domain::view::submission(core, p);
                 prop_assert!(
-                    view.is_some_and(|v| v.declaration.is_some()),
+                    view.is_some_and(|v| v.declaration == Some(DECLARATION)),
                     "R-SB-05: {p:?} is {state:?} without a declaration: {view:?}"
                 );
             }
@@ -167,13 +206,6 @@ fn call_of(setup: &ReviewSetup, proposal: ProposalId) -> CallId {
 #[test]
 fn r_sb_05_fold_refuses_a_submission_without_the_declaration() {
     let s = scenario_from(&all_drafts(), review_truth(machine_accounts())).unwrap();
-    let submitted = |declaration| Record::Submitted {
-        proposal: PR4,
-        plan: plan_of(PR4),
-        ethics: fstp_domain_testkit::r#gen::review::ethics(PR4, false),
-        notice: fstp_domain_testkit::r#gen::review::NOTICE,
-        declaration,
-    };
     let forged = submitted(None);
     let mut state = s.state().core.clone();
     let r = fstp_domain::apply(&mut state, Seq::from_raw(u64::MAX), T0, &forged);

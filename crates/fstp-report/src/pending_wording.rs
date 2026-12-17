@@ -7,20 +7,23 @@
 //! here. TODO(legal): every text of this module is a placeholder. An
 //! approved text moves to the store under a new version.
 //!
-//! One text serves every programme for now. A version's text never
+//! The versions are those of [`DeclarationWording`], so the domain refuses
+//! a version that has no text here. One text serves every programme for now. A version's text never
 //! changes: a new text gets a new version, and the older ones stay.
+
+use fstp_domain::proposal::DeclarationWording;
 
 /// One pending text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PendingWording {
-    version: u32,
+    version: DeclarationWording,
     text: &'static str,
 }
 
 impl PendingWording {
     /// The wording version a record names.
     pub const fn version(&self) -> u32 {
-        self.version
+        self.version.0
     }
 
     /// The text of the version.
@@ -32,7 +35,7 @@ impl PendingWording {
 /// The applicant declaration shown now, and the only version a new
 /// declaration may name.
 pub const APPLICANT_DECLARATION: PendingWording = PendingWording {
-    version: 1,
+    version: DeclarationWording::CURRENT,
     text: crate::wording::trim_newline(include_str!(
         "../pending-wording/applicant-declaration.v1.txt"
     )),
@@ -43,5 +46,7 @@ static APPLICANT_DECLARATIONS: [PendingWording; 1] = [APPLICANT_DECLARATION];
 
 /// The applicant declaration of `version`, or `None` when no text has it.
 pub fn applicant_declaration(version: u32) -> Option<&'static PendingWording> {
-    APPLICANT_DECLARATIONS.iter().find(|w| w.version == version)
+    APPLICANT_DECLARATIONS
+        .iter()
+        .find(|w| w.version() == version)
 }

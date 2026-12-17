@@ -257,7 +257,7 @@ pub const NOTICE: NoticeVersion = NoticeVersion(1);
 /// The applicant declaration every submission records (R-SB-05), at
 /// wording version 1.
 pub const DECLARATION: ApplicantDeclaration = ApplicantDeclaration {
-    wording: DeclarationWording(1),
+    wording: DeclarationWording::CURRENT,
 };
 
 /// A `Submit` by `lead`.

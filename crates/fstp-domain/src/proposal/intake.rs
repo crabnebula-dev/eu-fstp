@@ -62,7 +62,9 @@ use crate::command::{Command, Ctx};
 use crate::engine::{FoldError, PolicyScope};
 use crate::id::{CallId, ContentDigest, MilestoneId, PlanVersionId, ProposalId, TextRef};
 use crate::oracle::{Answers, Query};
-use crate::proposal::{ApplicantDeclaration, EthicsDeclaration, NoticeVersion, PlanOrigin, Task};
+use crate::proposal::{
+    ApplicantDeclaration, DeclarationWording, EthicsDeclaration, NoticeVersion, PlanOrigin, Task,
+};
 use crate::record::{PlanVersionRecorded, Record, Transitioned};
 use crate::refusal::{Refusal, RefusalReason, RuleRef};
 use crate::roles::Role;
@@ -471,7 +473,11 @@ fn check_submit(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, 
     if !crate::programme::is_open_at(state, call, ctx.now) {
         return Err(Refusal::new(RuleRef::Row, RefusalReason::GuardFailed));
     }
-    if declaration.is_none() && requires_declaration(state, call) {
+    let declared = match declaration {
+        Some(d) => d.wording == DeclarationWording::CURRENT,
+        None => !requires_declaration(state, call),
+    };
+    if !declared {
         return Err(Refusal::new(RuleRef::Rsb05, RefusalReason::GuardFailed));
     }
     let p = state.proposals.intake.plans.get(plan).ok_or_else(unknown)?;
@@ -593,10 +599,15 @@ pub(crate) fn apply(state: &mut State, record: &Record) -> Result<(), FoldError>
             }
             // R-SB-05: a call that froze the applicant declaration takes no
             // submission without it. A call published before names no rules
-            // version, so its records replay unchanged.
+            // version, so its records replay unchanged. A recorded version
+            // always leads to a text.
             let call = crate::proposal::draft::proposal_call(state, *proposal)
                 .ok_or(FoldError::UnknownEntity)?;
-            if declaration.is_none() && requires_declaration(state, call) {
+            let declared = match declaration {
+                Some(d) => d.wording.is_known(),
+                None => !requires_declaration(state, call),
+            };
+            if !declared {
                 return Err(FoldError::Inconsistent);
             }
             state.proposals.intake.submissions.insert(

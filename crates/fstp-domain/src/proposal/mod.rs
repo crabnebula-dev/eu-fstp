@@ -91,6 +91,21 @@ pub struct EthicsDeclaration {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DeclarationWording(pub u32);
 
+impl DeclarationWording {
+    /// The version a new declaration names.
+    pub const CURRENT: DeclarationWording = DeclarationWording(1);
+
+    /// Every version that has a text, the current one included. The texts
+    /// are in `fstp_report::pending_wording`. A version is never removed,
+    /// since records name it.
+    pub const KNOWN: &'static [DeclarationWording] = &[DeclarationWording::CURRENT];
+
+    /// Whether the version has a text.
+    pub fn is_known(self) -> bool {
+        DeclarationWording::KNOWN.contains(&self)
+    }
+}
+
 /// The applicant declaration of a submission (R-SB-05): the lead declares
 /// that the applicants are not excluded, not under EU sanctions and not
 /// funded twice for the same work, and that the information given is

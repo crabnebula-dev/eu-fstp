@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use fstp_domain::proposal::DeclarationWording;
 use fstp_report::pending_wording::{APPLICANT_DECLARATION, applicant_declaration};
 use fstp_report::wording;
 
@@ -31,6 +32,21 @@ fn r_sb_05_only_known_declaration_versions_resolve() {
     for unknown in [0, 2, u32::MAX] {
         assert_eq!(applicant_declaration(unknown), None);
     }
+}
+
+/// R-SB-05: every version the domain takes has a text, and the version a
+/// new declaration names is the one shown.
+#[test]
+fn r_sb_05_every_known_declaration_version_has_a_text() {
+    for known in DeclarationWording::KNOWN {
+        let w = applicant_declaration(known.0);
+        assert!(w.is_some_and(|w| !w.text().is_empty()), "{known:?}");
+    }
+    assert!(DeclarationWording::CURRENT.is_known());
+    assert_eq!(
+        APPLICANT_DECLARATION.version(),
+        DeclarationWording::CURRENT.0
+    );
 }
 
 /// R-SB-05, ADR-036: the pending text says that it is pending, and the
