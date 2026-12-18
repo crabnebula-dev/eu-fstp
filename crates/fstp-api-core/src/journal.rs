@@ -874,13 +874,14 @@ impl Journal {
     /// `milestone` in payment request `request`, or `None` when none did
     /// (R-PR-13). [`Unknown`] when a bound was reached, since the journal
     /// may then have dropped it.
+    /// After a saturation every return it did not keep since is unknown.
     pub(crate) fn deliverable_return(
         &self,
         request: RequestId,
         milestone: MilestoneId,
     ) -> Result<Option<DeliverableReturn>, Unknown> {
         let Some(of) = self.returns.get(&request) else {
-            return if self.returns.len() < MAX_REQUESTS {
+            return if !self.saturated && self.returns.len() < MAX_REQUESTS {
                 Ok(None)
             } else {
                 Err(Unknown)
@@ -888,7 +889,7 @@ impl Journal {
         };
         match of.get(&milestone) {
             Some(r) => Ok(Some(*r)),
-            None if of.len() < MAX_LINES => Ok(None),
+            None if !self.saturated && of.len() < MAX_LINES => Ok(None),
             None => Err(Unknown),
         }
     }
@@ -958,6 +959,28 @@ mod tests {
         assert_eq!(
             j.deliverable_return(RequestId::from_raw(1), m),
             Ok(Some(DeliverableReturn::ChangesRequested(text(1))))
+        );
+    }
+
+    /// R-PR-13: a saturation drops the kept returns, so a return recorded
+    /// before it is unknown, never open. One recorded after it still reads.
+    #[test]
+    fn r_pr_13_a_return_before_a_saturation_is_unknown() {
+        let mut j = Journal::default();
+        let m = MilestoneId::from_raw(1);
+        let (before, after) = (RequestId::from_raw(1), RequestId::from_raw(2));
+        j.keep_return(before, m, DeliverableOutcome::ChangesRequested(text(1)));
+        j.saturate();
+        assert_eq!(j.deliverable_return(before, m), Err(Unknown));
+        assert_eq!(j.deliverable_return(after, m), Err(Unknown));
+        j.keep_return(after, m, DeliverableOutcome::Rejected(text(2)));
+        assert_eq!(
+            j.deliverable_return(after, m),
+            Ok(Some(DeliverableReturn::Rejected(text(2))))
+        );
+        assert_eq!(
+            j.deliverable_return(after, MilestoneId::from_raw(2)),
+            Err(Unknown)
         );
     }
 
