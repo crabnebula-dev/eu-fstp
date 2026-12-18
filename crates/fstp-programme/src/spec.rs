@@ -147,8 +147,14 @@ const ADDED_LATER: &[(&str, &str)] = &[
     ("evaluation", "p81_min_open_period"),
 ];
 
+/// The step members added later whose parameter has a spec default, as
+/// `(step, member, default)`. A text written before one existed lacks it and
+/// decodes with that default. An explicit `null` stays a gap.
+const ADDED_WITH_DEFAULT: &[(&str, &str, u32)] = &[("money", "p80_deliverable_acceptances", 1)];
+
 /// Decodes the step member `key` of the step object `o` of step `step`:
-/// `null` is a gap, and so is a missing member of [`ADDED_LATER`].
+/// `null` is a gap, and so is a missing member of [`ADDED_LATER`]. A missing
+/// member of [`ADDED_WITH_DEFAULT`] is its default.
 fn step_member<T: Codec>(
     o: &fstp_json::Object,
     step: &'static str,
@@ -157,7 +163,15 @@ fn step_member<T: Codec>(
 ) -> Result<Field<T>, FromJsonError> {
     match o.get(key) {
         None if ADDED_LATER.contains(&(step, key)) => Ok(Field::Unset),
-        None => Err(missing(key)),
+        None => match ADDED_WITH_DEFAULT
+            .iter()
+            .find(|(s, k, _)| (*s, *k) == (step, key))
+        {
+            Some((_, _, default)) => T::decode(&Value::from(*default), c)
+                .map(Field::Set)
+                .map_err(|e| e.at_field(key)),
+            None => Err(missing(key)),
+        },
         Some(Value::Null) => Ok(Field::Unset),
         Some(v) => T::decode(v, c).map(Field::Set).map_err(|e| e.at_field(key)),
     }

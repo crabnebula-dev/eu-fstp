@@ -66,9 +66,10 @@ pub(crate) fn kind(field: FieldId) -> Option<FieldKind> {
     field.spec().map(|s| s.kind)
 }
 
-/// The shipped template `template` at `version`, if one ships.
+/// The shipped template `template` at `version`, if one ever shipped. A
+/// start in the ledger may name an older version.
 pub(crate) fn shipped_template(template: TemplateId, version: u32) -> Option<Template> {
-    fstp_programme::shipped_templates()
+    fstp_programme::shipped_template_versions()
         .ok()?
         .into_iter()
         .find(|t| t.id.raw() == template.raw() && t.version.get() == version)

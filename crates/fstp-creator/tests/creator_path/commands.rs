@@ -171,7 +171,7 @@ fn r_pg_01_open_draft_name_is_the_programme_name_with_manual_provenance() {
     let mut templated = edit(decode(FieldId::ProgrammeName, "\"Synthetic name\""), 4);
     templated.provenance = Provenance::Template {
         template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
-        version: 2,
+        version: 3,
     };
     assert_eq!(
         decide_creator(&cell.core, &cell.creator, &with(templated), &ctx, &inputs).err(),
@@ -190,7 +190,7 @@ fn r_pg_02_adr007_apply_start_from_the_supersafe_template_edits_policy_once() {
     let base = cell.head();
     let start = StartingPoint::Template {
         template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
-        version: 2,
+        version: 3,
     };
     let cmd = CreatorCommand::ApplyStart {
         programme: P,
@@ -256,7 +256,7 @@ fn r_pg_02_accept_narrative_records_the_template_text_without_a_policy_edit() {
         base: cell.head(),
         start: StartingPoint::Template {
             template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
-            version: 2,
+            version: 3,
         },
     };
     cell.run(&start, M1)
@@ -604,7 +604,7 @@ fn r_pg_01_th49_draft_view_reads_the_spec_and_the_pending_narratives() {
         base: cell.head(),
         start: StartingPoint::Template {
             template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
-            version: 2,
+            version: 3,
         },
     };
     cell.run(&start, M1)

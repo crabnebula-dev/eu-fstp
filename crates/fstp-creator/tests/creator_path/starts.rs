@@ -24,8 +24,34 @@ const Q: ProgrammeId = ProgrammeId::from_raw(8);
 fn supersafe_start() -> StartingPoint {
     StartingPoint::Template {
         template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
-        version: 2,
+        version: 3,
     }
+}
+
+/// R-PG-02, P-80: a start recorded from version 2 of the SuperSAFE
+/// template replays as it was recorded. It set no P-80, since the template
+/// had none then. A start from the current version sets it.
+#[test]
+fn r_pg_02_p80_recorded_start_replays_at_its_own_template_version() {
+    let started = |version: u32| {
+        let mut cell = forged();
+        let cmd = CreatorCommand::ApplyStart {
+            programme: P,
+            base: cell.head(),
+            start: StartingPoint::Template {
+                template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
+                version,
+            },
+        };
+        cell.run(&cmd, M1).unwrap_or_else(|f| panic!("{f:?}"));
+        cell.creator.draft(P).unwrap().set_fields()
+    };
+    let (older, current) = (started(2), started(3));
+    assert!(!older.contains(&FieldId::P80), "version 2 had no P-80");
+    assert!(current.contains(&FieldId::P80));
+    let mut without = current;
+    without.remove(&FieldId::P80);
+    assert_eq!(older, without, "nothing else differs");
 }
 
 /// The refusal of `cmd` by `actor`, if it is refused.
@@ -292,7 +318,7 @@ fn r_pg_02_adr007_p09_template_wording_is_accepted_as_stored_texts() {
         accepted.provenance,
         Provenance::Template {
             template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
-            version: 2,
+            version: 3,
         }
     );
 
