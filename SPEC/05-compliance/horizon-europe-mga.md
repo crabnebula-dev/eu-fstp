@@ -24,4 +24,4 @@ All entries paraphrase the source. Exact wording must come from the signed Super
 | MGA 19 via 9.4 | Information obligations apply to recipients | R-EX-05 | Changed: grantees can notify events affecting their subgrant |
 | Data Sheet, standard time-limits | Record-keeping and confidentiality run for a set number of years after the final payment of the action | P-41 | Changed: retention clock starts at the recorded final payment date |
 | Data Sheet, periodic reporting | Periodic reports are due a set number of days after each reporting period | Timeline engine | Changed: reporting deadlines become timeline events |
-| AGA Article 1 | Grants are described as a donation, a free and non-reimbursable contribution | O-23 | Corrected: the Annexe "donation" wording matches AGA usage and needs no change |
+| AGA Article 1 and Annex 1 section 5 | Grants are described as a donation, a free and non-reimbursable contribution. Annex 1 calls the support a "donation" | P-44, O-23 | Changed: the platform records the support as financial support to third parties as a grant (P-44). The Annex 1 "donation" wording should be aligned with that (O-23) |
