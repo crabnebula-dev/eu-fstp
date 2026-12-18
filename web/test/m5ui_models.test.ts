@@ -76,6 +76,12 @@ test("r_ct_04_contract_view_decodes_versions_parties_and_open_changes", () => {
   const none = decodeContract({ proposal: "3", contract: null, status: null, versions: [] });
   assert(none !== null && none.contract === null, "not drafted yet");
   eq(decodeContract({ proposal: "3", contract: null, status: null, versions: [{ version: 1 }] }), null, "a partial version");
+  eq(none.declaration, undefined, "no declaration to make");
+  const declaring = decodeContract({ proposal: "3", contract: "5", status: "sent", versions: [], declaration: { version: 1, text: "D" } });
+  eq(declaring?.declaration?.text, "D", "the declaration text");
+  for (const declaration of [null, "D", { version: 0, text: "D" }, { version: 1, text: "" }, { version: 1 }]) {
+    eq(decodeContract({ proposal: "3", contract: "5", status: "sent", versions: [], declaration }), null, "a malformed declaration");
+  }
 });
 
 /** I-30: the digest of a signed version is shown as lowercase hex or not at all. */
@@ -135,7 +141,8 @@ test("r_ct_04_clause_change_bodies", () => {
 
 /** P-30: the signature route is one of the three the cell knows, and the advanced route needs a reason. */
 test("i30_signature_route_and_advanced_reason", () => {
-  eq(JSON.stringify(signBody("wallet_qes")), '{"route":"wallet_qes"}', "wallet");
+  eq(JSON.stringify(signBody("wallet_qes", null)), '{"route":"wallet_qes"}', "wallet");
+  eq(JSON.stringify(signBody("advanced", { version: 3, wording: 1 })), '{"route":"advanced","declaration":{"version":3,"wording":1}}', "a lead names the contract version and the wording version");
   const adv = advancedBody("lead", "Synthetic reason");
   assert(adv.ok, "advanced");
   assert(!advancedBody("lead", "  ").ok, "advanced without reason");

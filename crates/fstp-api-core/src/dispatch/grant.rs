@@ -36,17 +36,21 @@ use std::sync::Arc;
 use fstp_access::{GrantKind, ReadKind, ReadOp, ReadTarget};
 use fstp_contract::{
     BlobKind, BlobStore, ContractCommand, ContractStatus, ContractTerms, Digest, MemBlobStore,
-    Party, PartyRole, Route, Side, SignaturePort, SignerRef, TermsBlock, VersionState,
+    Party, PartyRole, Route, Side, SignatureDeclaration, SignaturePort, SignerRef, TermsBlock,
+    VersionState,
 };
 use fstp_domain::assignment::{AssignmentKind, AssignmentStatus};
 use fstp_domain::id::{AccountId, CallId, ContractId, ProgrammeId, ProposalId, RequestId};
 use fstp_domain::payment::{RequestStatus, RequestSummary};
+use fstp_domain::proposal::DeclarationWording;
 use fstp_domain::roles::{BindingScope, Role};
 use fstp_domain::time::Timestamp;
 use fstp_engine::{Command, EngineState};
 use fstp_json::Value;
 use fstp_ledger::Seq;
+use fstp_report::pending_wording::APPLICANT_DECLARATION;
 
+use super::creator_ops::per_grant;
 use super::{Call, Seams, dry_run, exec_failed, lock, step_up};
 use crate::forms;
 use crate::grant::{
@@ -326,6 +330,10 @@ pub(super) fn read<P: Seams>(
                 proposal: p,
                 contract: found.map(|(id, _)| id),
                 status: found.map(|(_, c)| contract_status(c.status())),
+                declaration: found
+                    .and_then(|(_, c)| c.latest())
+                    .filter(|v| lead_must_declare(v, account))
+                    .map(|_| APPLICANT_DECLARATION),
                 versions: found
                     .map(|(_, c)| {
                         c.versions()
@@ -646,6 +654,9 @@ pub(super) async fn command<P: Seams>(
     result.map_err(|e| call.refuse(e))
 }
 
+/// The currency the agreement and the open call package show.
+const AGREEMENT_CURRENCY: &str = "EUR";
+
 /// The terms of version `version` of a contract for proposal `p`.
 fn base_terms(
     state: &EngineState,
@@ -671,7 +682,7 @@ fn base_terms(
         // agreement and legal review (`contracts.md`, I-49).
         blocks: fstp_contract::render::agreement_blocks(&fstp_contract::AgreementValues {
             proposal: &p.raw().to_string(),
-            currency: "EUR",
+            currency: AGREEMENT_CURRENCY,
             amount: &amount,
             plan: &plan,
         }),
@@ -925,6 +936,64 @@ fn route_of(s: &str) -> Option<Route> {
     }
 }
 
+/// Whether `account` is a lead who still has to sign the open version
+/// `v`, and so makes the applicant declaration (`contracts.md`
+/// Declaration at signature).
+fn lead_must_declare(v: &fstp_contract::Version, account: AccountId) -> bool {
+    matches!(
+        v.state(),
+        VersionState::Sent | VersionState::SignedByGrantee
+    ) && v
+        .parties()
+        .iter()
+        .any(|x| x.account == account && x.role.declares() && !v.signed(&x.field))
+}
+
+/// The applicant declaration of a `contract.sign` request
+/// (`contracts.md` Declaration at signature). The request member
+/// `declaration` is `{"version": n, "wording": w}`: the version whose
+/// terms the lead read when confirming, and the version of the
+/// declaration text that `contract.view` sent (R-SB-05). A party that
+/// declares must send it for the version being signed; any other party
+/// must not send it.
+fn signature_declaration(
+    op: &Op,
+    contract: ContractId,
+    v: &fstp_contract::Version,
+    role: PartyRole,
+) -> Result<Option<SignatureDeclaration>, ApiError> {
+    let confirmed = match op.request.get("declaration") {
+        None | Some(Value::Null) => None,
+        Some(d) => {
+            let number = |k| {
+                d.get(k)
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|n| *n > 0)
+                    .ok_or_else(bad)
+            };
+            Some((number("version")?, DeclarationWording(number("wording")?)))
+        }
+    };
+    match (role.declares(), confirmed) {
+        (false, None) => Ok(None),
+        (false, Some(_)) => Err(bad()),
+        (true, None) => Err(ApiError::refused(ErrorCode::Refused, "declaration")),
+        // The lead confirmed for other terms: the page is stale.
+        // The same holds for another wording than `contract.view` sends,
+        // the only one a new declaration may name (ADR-036 section 10).
+        (true, Some((n, w))) if n != v.number || w != DeclarationWording::CURRENT => {
+            Err(ApiError::refused(ErrorCode::Refused, "declaration"))
+        }
+        (true, Some((version, wording))) => Ok(Some(SignatureDeclaration {
+            contract,
+            version,
+            revision0: *v.revisions().first().ok_or_else(wrong_state)?,
+            wording,
+        })),
+    }
+}
+
 /// `contract.sign`: the caller's own field of the latest version, through
 /// the signature port (I-30, M5 design section 3.1 steps 4 to 8).
 async fn sign<P: Seams>(
@@ -939,13 +1008,12 @@ async fn sign<P: Seams>(
         .contract(contract)
         .ok_or_else(not_found)?;
     let v = c.latest().ok_or_else(not_found)?;
-    let party = v
+    let me = v
         .parties()
         .iter()
         .find(|x| x.account == account)
-        .ok_or_else(actor)?
-        .field
-        .clone();
+        .ok_or_else(actor)?;
+    let party = me.field.clone();
     // The input rule comes after the actor rule (issue 6 L18).
     let route = str_member(op, "route")
         .ok()
@@ -953,6 +1021,9 @@ async fn sign<P: Seams>(
         .ok_or_else(bad)?;
     let base_digest = *v.revisions().last().ok_or_else(wrong_state)?;
     let version = v.number;
+    // The declaration is checked before the signature port runs, so no
+    // signature is created for a lead who did not confirm it.
+    let declaration = signature_declaration(op, contract, v, me.role)?;
     let Some(signing) = call.st.signing.clone() else {
         // 12.1 Q2: no production adapter yet, and nothing falls back.
         return Err(ApiError::refused(ErrorCode::Unavailable, "signature_port"));
@@ -991,6 +1062,7 @@ async fn sign<P: Seams>(
         revision: signed.revision_digest,
         signer_certificate: signed.signer_certificate,
         report: signed.report_digest,
+        declaration,
     };
     let seq = execute(call, account, Command::Contract(cmd)).await?;
     Ok(done(seq, ReadModel::Accepted))
@@ -1258,15 +1330,36 @@ fn package_parts(state: &EngineState, call: CallId) -> Result<PackageParts, ApiE
         )],
         // TODO(legal): the clause texts come from the signed grant
         // agreement and legal review (`contracts.md`, I-49).
-        contract_template: vec![
-            para("Sub-grant agreement: granted amount, agreed plan version."),
-            para("Clause texts pending legal review."),
-        ],
+        contract_template: contract_template(),
         data_protection: vec![para(format!(
             "{summary} Portal Privacy Statement: {privacy_url}"
         ))],
         privacy_url,
     })
+}
+
+/// The agreement as the open call package shows it: the blocks the
+/// contract PDF renders, with a marker for each value only a grant sets
+/// (R-RP-04, R-CT-01).
+fn contract_template() -> Vec<fstp_pdf::Block> {
+    let blocks = fstp_contract::render::agreement_blocks(&fstp_contract::AgreementValues {
+        proposal: &per_grant("proposal"),
+        currency: AGREEMENT_CURRENCY,
+        amount: &per_grant("granted amount"),
+        plan: &per_grant("agreed plan version"),
+    });
+    blocks
+        .into_iter()
+        .map(|b| match b {
+            // Under the package's own "Contract template" heading.
+            TermsBlock::Heading(text) => fstp_pdf::Block {
+                kind: fstp_pdf::BlockKind::Heading2,
+                text,
+            },
+            TermsBlock::Clause(text) => para(text),
+            TermsBlock::Slot(s) => para(s.text()),
+        })
+        .collect()
 }
 
 /// `report.approve`: a Financial signatory who did not generate the
@@ -1379,3 +1472,36 @@ async fn ticket<P: Seams>(
 
 /// The signature services as `super::State` holds them.
 pub(crate) type SharedSigning = Option<Arc<Signing>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R-RP-04, R-CT-01: the open call package shows the agreement that is
+    /// sent for signature, block by block, with markers for the values
+    /// only a grant sets. So it holds every clause the agreement must.
+    #[test]
+    fn r_rp_04_package_contract_template_is_the_agreement() {
+        let shown: Vec<String> = contract_template().into_iter().map(|b| b.text).collect();
+        for slot in fstp_contract::ClauseSlot::ALL {
+            assert!(
+                shown.iter().any(|t| t == slot.text()),
+                "{slot:?}: {shown:?}"
+            );
+        }
+        let agreement = fstp_contract::render::agreement_blocks(&fstp_contract::AgreementValues {
+            proposal: "[proposal: set for each grant]",
+            currency: AGREEMENT_CURRENCY,
+            amount: "[granted amount: set for each grant]",
+            plan: "[agreed plan version: set for each grant]",
+        });
+        let agreement: Vec<String> = agreement
+            .into_iter()
+            .map(|b| match b {
+                TermsBlock::Heading(t) | TermsBlock::Clause(t) => t,
+                TermsBlock::Slot(s) => s.text().to_owned(),
+            })
+            .collect();
+        assert_eq!(shown, agreement);
+    }
+}

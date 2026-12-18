@@ -898,6 +898,12 @@ const CONTRACT_VIEW: Shape = Shape::Object(&[
             m("open_changes", Shape::Array(&Shape::Int)),
         ])),
     ),
+    // The applicant declaration a lead who still has to sign must make
+    // (R-SB-05, ADR-036 section 10).
+    opt(
+        "declaration",
+        Shape::Object(&[m("version", Shape::Int), m("text", Shape::String)]),
+    ),
 ]);
 
 /// One milestone of a grant with its money (M5 reads follow-up, R-PR-07,

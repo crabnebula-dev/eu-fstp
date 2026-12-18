@@ -220,3 +220,57 @@ test("i32_r_pr_02_failed_checks_name_who_acts", async () => {
   assert(t.includes("The grantee acts next"), "the page names who acts");
   assert(t.includes("Acceptance checks: Not passed"), "a run that cannot come shows as not passed");
 });
+
+/** `contracts.md` Declaration at signature (R-CT-02): the lead reads the declaration, and no signature is requested until it is confirmed for the version shown; the body then names that version. */
+test("r_ct_02_lead_confirms_the_declaration_before_signing", async () => {
+  prepare();
+  const sent: Sent[] = [];
+  const view = {
+    proposal: "3",
+    contract: "5",
+    status: "sent",
+    versions: [{ version: 2, state: "sent", parties: [{ field: "lead", role: "lead", signed: false, mine: true }, { field: "signatory", role: "signatory", signed: false, mine: false }], revisions: 1, digest: "00".repeat(32), open_changes: [] }],
+    declaration: { version: 7, text: "SYNTHETIC DECLARATION TEXT" },
+  };
+  await mountPostGrant(env({ "GET /grants/3/contract": view, "POST /contracts/5/signature": {} }, sent), "/app/grants/3/contract");
+  await new Promise((r) => setTimeout(r, 20));
+  assert(text().includes("SYNTHETIC DECLARATION TEXT"), "the text the cell sent is shown");
+  assert(text().includes("for version 2 of the contract"), "the confirmation names the version");
+  const byId = (id: string): FakeElement => {
+    const e = fakeDocument.getElementById(id);
+    assert(e !== null, `#${id}`);
+    return e;
+  };
+  (byId("contract-sign-route") as unknown as HTMLSelectElement).value = "wallet_qes";
+  const box = byId("contract-sign-declaration") as unknown as HTMLInputElement;
+  byId("contract-sign-form").dispatchEvent(new Event("submit", { cancelable: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  assert(!sent.some((s) => s.path.endsWith("/signature")), "no signature request without the confirmation");
+  assert(text().includes("Confirm the declaration before you sign."), "the person is told why");
+  box.checked = true;
+  byId("contract-sign-form").dispatchEvent(new Event("submit", { cancelable: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  const sign = sent.find((s) => s.path.endsWith("/signature"));
+  assert(sign !== undefined, `the signature is requested: ${JSON.stringify(sent.map((s) => s.path))}`);
+  assert(JSON.stringify(sign.body) === '{"declaration":{"version":2,"wording":7},"route":"wallet_qes"}', JSON.stringify(sign.body));
+});
+
+/** `contracts.md` Declaration at signature: only the lead declares, so the signatory's form has no declaration and sends none. */
+test("r_ct_02_signatory_signs_without_a_declaration", async () => {
+  prepare();
+  const sent: Sent[] = [];
+  const view = {
+    proposal: "3",
+    contract: "5",
+    status: "signed_by_grantee",
+    versions: [{ version: 1, state: "signed_by_grantee", parties: [{ field: "lead", role: "lead", signed: true, mine: false }, { field: "signatory", role: "signatory", signed: false, mine: true }], revisions: 2, digest: "00".repeat(32), open_changes: [] }],
+  };
+  await mountPostGrant(env({ "GET /grants/3/contract": view, "POST /contracts/5/signature": {} }, sent), "/app/grants/3/contract");
+  await new Promise((r) => setTimeout(r, 20));
+  assert(fakeDocument.getElementById("contract-sign-declaration") === null, "no declaration for the signatory");
+  (fakeDocument.getElementById("contract-sign-route") as unknown as HTMLSelectElement).value = "wallet_qes";
+  fakeDocument.getElementById("contract-sign-form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  const sign = sent.find((s) => s.path.endsWith("/signature"));
+  assert(sign !== undefined && JSON.stringify(sign.body) === '{"route":"wallet_qes"}', JSON.stringify(sign?.body));
+});

@@ -280,7 +280,15 @@ fn r_ct_01_contracts_awaiting_me_follow_the_signing_order() {
         LEAD,
         POST,
         &format!("/contracts/{k}/signature"),
-        &obj(vec![("route", s("wallet_qes"))]),
+        // `contracts.md` Declaration at signature: the lead confirms it for
+        // version 1.
+        &obj(vec![
+            ("route", s("wallet_qes")),
+            (
+                "declaration",
+                obj(vec![("version", int(1)), ("wording", int(1))]),
+            ),
+        ]),
     )
     .unwrap();
     assert!(to_sign(&mut seed, LEAD).is_empty(), "signed, yet listed");

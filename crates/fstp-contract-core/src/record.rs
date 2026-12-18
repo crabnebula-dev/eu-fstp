@@ -7,6 +7,7 @@
 //! schema members only, never input content (R-NF-02).
 
 use fstp_domain::id::{AccountId, ContractId, DecisionId, PlanVersionId, ProposalId};
+use fstp_domain::proposal::DeclarationWording;
 use fstp_json::typed::{expect_object, reject_unknown};
 use fstp_json::{Array, FromJson, FromJsonError, Object, ToJson, Value};
 
@@ -75,6 +76,23 @@ pub enum ContractRecord {
         /// The digest of the reason text.
         reason: Digest,
     },
+    /// The lead repeated the applicant declaration on a sent version,
+    /// just before its signature (`contracts.md` Declaration at
+    /// signature).
+    DeclarationConfirmed {
+        /// The contract.
+        contract: ContractId,
+        /// The version.
+        version: u32,
+        /// The party's field.
+        party: String,
+        /// SHA-256 of revision 0 of the version, which binds the
+        /// declaration to it.
+        revision0: Digest,
+        /// The version of the approved wording confirmed, as a submission
+        /// records it (R-SB-05).
+        wording: DeclarationWording,
+    },
     /// A party's validated signature was applied (I-30).
     SignatureApplied {
         /// The contract.
@@ -134,6 +152,7 @@ impl ContractRecord {
             | ContractRecord::ClauseChange { contract, .. }
             | ContractRecord::Sent { contract, .. }
             | ContractRecord::AdvancedApproved { contract, .. }
+            | ContractRecord::DeclarationConfirmed { contract, .. }
             | ContractRecord::SignatureApplied { contract, .. }
             | ContractRecord::Effective { contract, .. }
             | ContractRecord::VersionSuperseded { contract, .. }
@@ -149,6 +168,7 @@ impl ContractRecord {
             ContractRecord::ClauseChange { .. } => "clause_change",
             ContractRecord::Sent { .. } => "contract_sent",
             ContractRecord::AdvancedApproved { .. } => "advanced_approved",
+            ContractRecord::DeclarationConfirmed { .. } => "declaration_confirmed",
             ContractRecord::SignatureApplied { .. } => "signature_applied",
             ContractRecord::Effective { .. } => "contract_effective",
             ContractRecord::VersionSuperseded { .. } => "version_superseded",
@@ -359,6 +379,18 @@ impl ToJson for ContractRecord {
                 o.insert("approver", id(approver.raw()));
                 o.insert("reason", reason.to_json());
             }
+            ContractRecord::DeclarationConfirmed {
+                version,
+                party,
+                revision0,
+                wording,
+                ..
+            } => {
+                o.insert("version", version.to_json());
+                o.insert("party", Value::String(party.clone()));
+                o.insert("revision0", revision0.to_json());
+                o.insert("wording", wording.0.to_json());
+            }
             ContractRecord::SignatureApplied {
                 version,
                 party,
@@ -426,6 +458,14 @@ impl FromJson for ContractRecord {
             ],
             "contract_sent" => &["type", "contract", "version", "revision0"],
             "advanced_approved" => &["type", "contract", "version", "party", "approver", "reason"],
+            "declaration_confirmed" => &[
+                "type",
+                "contract",
+                "version",
+                "party",
+                "revision0",
+                "wording",
+            ],
             "signature_applied" => &[
                 "type",
                 "contract",
@@ -484,6 +524,13 @@ impl FromJson for ContractRecord {
                 party: take(o, "party", field_name)?,
                 approver: AccountId::from_raw(take(o, "approver", take_id)?),
                 reason: take(o, "reason", Digest::from_json)?,
+            },
+            "declaration_confirmed" => ContractRecord::DeclarationConfirmed {
+                contract,
+                version: take(o, "version", u32_of)?,
+                party: take(o, "party", field_name)?,
+                revision0: take(o, "revision0", Digest::from_json)?,
+                wording: DeclarationWording(take(o, "wording", u32_of)?),
             },
             "signature_applied" => ContractRecord::SignatureApplied {
                 contract,
@@ -605,6 +652,7 @@ impl ToJson for crate::decide::ContractCommand {
                 revision,
                 signer_certificate,
                 report,
+                declaration,
                 ..
             } => {
                 o.insert("version", version.to_json());
@@ -614,6 +662,17 @@ impl ToJson for crate::decide::ContractCommand {
                 o.insert("revision", revision.to_json());
                 o.insert("signer_certificate", signer_certificate.to_json());
                 o.insert("report", report.to_json());
+                o.insert(
+                    "declaration",
+                    declaration.map_or(Value::Null, |d| {
+                        let mut dj = Object::new();
+                        dj.insert("contract", id(d.contract.raw()));
+                        dj.insert("version", d.version.to_json());
+                        dj.insert("revision0", d.revision0.to_json());
+                        dj.insert("wording", d.wording.0.to_json());
+                        Value::Object(dj)
+                    }),
+                );
             }
             C::Terminate {
                 reason,

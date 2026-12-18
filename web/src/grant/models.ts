@@ -14,6 +14,7 @@
 // for the numbers. `grant.list_mine` and `contract.awaiting_me` list the
 // caller's grants and the contracts awaiting the caller's signature.
 
+import type { DeclarationWording } from "../applicant/wire.js";
 import { parseAmount } from "../core/money.js";
 
 type Rec = Readonly<Record<string, unknown>>;
@@ -265,6 +266,23 @@ export interface ContractView {
   readonly contract: string | null;
   readonly status: string | null;
   readonly versions: readonly Version[];
+  /**
+   * The applicant declaration a lead who still has to sign must make
+   * (`contracts.md` Declaration at signature), or `undefined` when none is sent.
+   */
+  readonly declaration: DeclarationWording | undefined;
+}
+
+/** `{version, text}`: `undefined` when absent, null when malformed. */
+function declarationWording(v: unknown): DeclarationWording | undefined | null {
+  if (v === undefined) {
+    return undefined;
+  }
+  const o = rec(v);
+  if (o === null || !count(o["version"]) || o["version"] < 1 || !text(o["text"]) || o["text"] === "") {
+    return null;
+  }
+  return Object.freeze({ version: o["version"], text: o["text"] });
 }
 
 const ROLES: readonly string[] = ["lead", "team_member", "guardian", "signatory"];
@@ -310,10 +328,11 @@ export function decodeContract(v: unknown): ContractView | null {
   const contract = nullOr(o["contract"], isIdText);
   const status = nullOr(o["status"], text);
   const versions = each(o["versions"], version);
-  if (contract === undefined || status === undefined || versions === null) {
+  const declaration = declarationWording(o["declaration"]);
+  if (contract === undefined || status === undefined || versions === null || declaration === null) {
     return null;
   }
-  return Object.freeze({ proposal: o["proposal"], contract, status, versions });
+  return Object.freeze({ proposal: o["proposal"], contract, status, versions, declaration });
 }
 
 // ---------------------------------------------------------------------------
@@ -563,9 +582,21 @@ export const ROUTES = ["wallet_qes", "qtsp_remote_qes", "advanced"] as const;
 /** One signature route. */
 export type Route = (typeof ROUTES)[number];
 
-/** `contract.sign`. */
-export function signBody(route: Route): Rec {
-  return { route };
+/**
+ * The applicant declaration a lead makes again when signing: the contract
+ * version it is made for, and the wording version shown (R-SB-05).
+ */
+export interface Declared {
+  readonly version: number;
+  readonly wording: number;
+}
+
+/**
+ * `contract.sign`. A lead passes the declaration they confirmed
+ * (`contracts.md` Declaration at signature); every other party passes `null`.
+ */
+export function signBody(route: Route, declared: Declared | null): Rec {
+  return declared === null ? { route } : { route, declaration: { version: declared.version, wording: declared.wording } };
 }
 
 /** `contract.approve_advanced` (P-30 step 3): the party and a recorded reason. */

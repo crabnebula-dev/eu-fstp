@@ -4358,6 +4358,13 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
           "open_changes": { schema: { kind: "array", items: { kind: "int" } }, optional: false },
         },
       } }, optional: false },
+      "declaration": { schema: {
+        kind: "object",
+        fields: {
+          "version": { schema: { kind: "int" }, optional: false },
+          "text": { schema: { kind: "string" }, optional: false },
+        },
+      }, optional: true },
     },
   },
   "grant.list_mine": { kind: "array", items: {
