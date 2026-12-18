@@ -60,13 +60,14 @@ export const COORDINATOR_LABELS: Readonly<Record<string, string>> = {
   "coord.assign.admitted": "The proposal is admitted to stage 1.",
   "coord.assign.closed": "This proposal takes no further assignment.",
   "coord.board.title": "Close Stage 1 for {call}",
-  "coord.board.summary": "Proposals selected for Stage 2: {selected}. Proposals not selected: {not_selected}.",
+  "coord.board.summary":
+    "Proposals selected for Stage 2: {selected}. Not selected at Stage 1: {not_selected_stage1}. Not selected below the cut-off: {not_selected_cut_off}.",
   "coord.board.pending_one":
     "{count} proposal still waits for its stage 1 close. The counts above cover only the closes recorded so far.",
   "coord.board.pending_other":
     "{count} proposals still wait for their stage 1 close. The counts above cover only the closes recorded so far.",
   "coord.board.summary_note":
-    "A proposal ranked below the cut-off also reads Not selected, so it counts there and not as selected. A withdrawn proposal counts in neither.",
+    "A proposal that passed Stage 1 keeps counting as selected after it moves on. That holds when it is withdrawn and when it falls below the cut-off.",
   "coord.board.caption": "Proposals of the call in review",
   "coord.board.none": "No proposal of the call is in review.",
   "coord.board.close": "Record the stage 1 close of proposal {id}",

@@ -2152,7 +2152,7 @@ async fn read<P: Seams>(call: &Call<'_, P>, op: &Op, kind: ReadKind) -> Result<O
             let knock_out = knock_out_criteria(call, c).await?;
             // The intake holds the proposals awaiting their knock-out, and those
             // its knock-out made INELIGIBLE (R-EV-01).
-            let proposals = proposal_rows(call, c, &clearance, |s| {
+            let proposals = proposal_rows(call, c, &clearance, |s, _| {
                 matches!(
                     s,
                     fstp_domain::StateTag::Submitted | fstp_domain::StateTag::Ineligible
@@ -2178,11 +2178,19 @@ async fn read<P: Seams>(call: &Call<'_, P>, op: &Op, kind: ReadKind) -> Result<O
         }
         ReadKind::GetCallBoard => {
             let c = call_param(call, op)?;
+            let core = &call.state.core;
+            let rows = proposal_rows(call, c, &clearance, on_board).await?;
             ReadModel::Board(
-                proposal_rows(call, c, &clearance, |s| {
-                    !matches!(s, fstp_domain::StateTag::Draft)
-                })
-                .await?,
+                rows.into_iter()
+                    .map(|row| crate::views::BoardRow {
+                        stage1_passed: fstp_domain::view::stage1_passed(
+                            core,
+                            ProposalId::from_raw(row.proposal),
+                        )
+                        .unwrap_or(false),
+                        row,
+                    })
+                    .collect(),
             )
         }
         ReadKind::ListNotifiableConflicts => {
@@ -3938,21 +3946,29 @@ async fn knock_out_criteria<P: Seams>(
     Ok(out)
 }
 
-/// Every proposal of call `c` whose state `keep` admits, in id order,
-/// with its submitted title. A row whose submitted content this core does
-/// not hold fails the read closed (`content.rs`).
+/// Whether a proposal in state `tag` is a row of the call board: every
+/// submitted proposal. A draft is not, and neither is a draft withdrawn
+/// before submission (NOTE 10), which has no submitted title.
+fn on_board(tag: fstp_domain::StateTag, submitted: bool) -> bool {
+    submitted && tag != fstp_domain::StateTag::Draft
+}
+
+/// Every proposal of call `c` that `keep` admits by its state and by
+/// whether it was ever submitted, in id order, with its submitted title.
+/// A row whose submitted content this core does not hold fails the read
+/// closed (`content.rs`).
 async fn proposal_rows<P: Seams>(
     call: &Call<'_, P>,
     c: CallId,
     clearance: &fstp_access::ReadClearance,
-    keep: impl Fn(fstp_domain::StateTag) -> bool,
+    keep: impl Fn(fstp_domain::StateTag, bool) -> bool,
 ) -> Result<Vec<crate::views::ProposalRow>, ApiError> {
     let mut out = Vec::new();
     for p in proposals_of_call(&call.state, c) {
         let Some(tag) = fstp_domain::view::proposal_state(&call.state.core, p) else {
             continue;
         };
-        if !keep(tag) {
+        if !keep(tag, fstp_domain::view::submitted(&call.state.core, p)) {
             continue;
         }
         let title = submitted_content(call, p, clearance).await?.title;
@@ -5086,6 +5102,19 @@ mod tests {
 
     use super::*;
     use fstp_json::ToJson;
+
+    /// R-EV-01, NOTE 3, NOTE 10: the board lists every submitted proposal,
+    /// a withdrawn one included, and no draft, whether withdrawn or not.
+    #[test]
+    fn r_ev_01_note_3_board_rows_are_the_submitted_proposals() {
+        use fstp_domain::StateTag as S;
+        assert!(on_board(S::Withdrawn, true), "withdrawn after submission");
+        assert!(!on_board(S::Withdrawn, false), "withdrawn as a draft");
+        assert!(!on_board(S::Draft, false), "a draft");
+        for s in [S::Stage1, S::Stage2, S::NotSelected, S::Ranked] {
+            assert!(on_board(s, true), "{s:?}");
+        }
+    }
 
     /// M10 F-006, I-17 (ADR-033): a display name is a handle whole and by
     /// each word of two characters or more. A lowercase particle beside a

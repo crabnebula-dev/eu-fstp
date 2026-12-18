@@ -649,11 +649,20 @@ const OWN_ASSIGNMENTS: Shape = Shape::Array(&Shape::Object(&[
 ]));
 
 /// One proposal of a call for its staff: "Proposal" plus its id, its
-/// state and its submitted title (`intake.queue`, `call.board`).
+/// state and its submitted title (`intake.queue`).
 const PROPOSAL_ROW: Shape = Shape::Object(&[
     m("proposal", Shape::Id),
     m("state", Shape::Enum(STATE_NAMES)),
     m("title", Shape::String),
+]);
+
+/// One proposal of the call board: the proposal row and whether its
+/// recorded stage 1 close passed (`call.board`; R-EV-01, NOTE 3).
+const BOARD_ROW: Shape = Shape::Object(&[
+    m("proposal", Shape::Id),
+    m("state", Shape::Enum(STATE_NAMES)),
+    m("title", Shape::String),
+    m("stage1_passed", Shape::Bool),
 ]);
 
 /// One logo slot of `tenant.branding.logos` (ADR-030): `null`, or the
@@ -1412,7 +1421,7 @@ pub const REPLIES: &[(&str, Shape)] = &[
             m("proposals", Shape::Array(&PROPOSAL_ROW)),
         ]),
     ),
-    ("call.board", Shape::Array(&PROPOSAL_ROW)),
+    ("call.board", Shape::Array(&BOARD_ROW)),
     // Q9, R-CF-02: the title and the neutral summary, and nothing else.
     (
         "review.declaration_view",

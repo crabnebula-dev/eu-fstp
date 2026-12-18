@@ -7,6 +7,10 @@
 //! - [`proposal_state`] gives the state of a proposal. The release rule
 //!   of design section 6.5 issues a release ticket only for a proposal in
 //!   NEGOTIATION or later (I-17).
+//! - [`stage1_passed`] gives the recorded stage 1 outcome of a proposal,
+//!   so the call board counts a selection after the proposal moves on
+//!   (R-EV-01, NOTE 3), and [`submitted`] whether it was ever submitted,
+//!   so a draft withdrawn before submission gets no board row (NOTE 10).
 //! - [`plan_version`] gives one recorded plan version of a proposal, so
 //!   the team reads back the plan it recorded (R-SB-01, lane
 //!   m4/author-reads).
@@ -30,6 +34,25 @@ pub fn proposal_state(state: &State, proposal: ProposalId) -> Option<StateTag> {
 /// filter hides such a proposal (I-42).
 pub fn proposal_minor_flagged(state: &State, proposal: ProposalId) -> bool {
     crate::proposal::draft::minor_flagged(state, proposal)
+}
+
+/// Whether the recorded stage 1 close of `proposal` passed P-02 (I-08,
+/// NOTE 3). `None` before a close is recorded and for an unknown
+/// proposal. The record is never cleared, so a proposal that passed keeps
+/// `Some(true)` after it is withdrawn or ranked below the cut-off
+/// (R-EV-01).
+pub fn stage1_passed(state: &State, proposal: ProposalId) -> Option<bool> {
+    crate::proposal::life::facts(state, proposal)?
+        .closed
+        .as_ref()
+        .map(crate::decision::Stage1Closed::passed)
+}
+
+/// Whether `proposal` was ever submitted (R-SB-03). A draft withdrawn
+/// before submission was never in review (NOTE 10). False for an
+/// unknown proposal.
+pub fn submitted(state: &State, proposal: ProposalId) -> bool {
+    crate::proposal::intake::submission(state, proposal).is_some()
 }
 
 /// The plan an amount determination of `proposal` starts from, with its
@@ -93,6 +116,15 @@ mod tests {
     fn i42_unknown_proposal_reads_as_minor_flagged() {
         let state = State::genesis();
         assert!(proposal_minor_flagged(&state, ProposalId::from_raw(1)));
+    }
+
+    /// R-EV-01, NOTE 3: a proposal the state does not know has no
+    /// recorded stage 1 outcome.
+    #[test]
+    fn r_ev_01_note_3_unknown_proposal_has_no_stage1_outcome() {
+        let state = State::genesis();
+        assert_eq!(stage1_passed(&state, ProposalId::from_raw(1)), None);
+        assert!(!submitted(&state, ProposalId::from_raw(1)));
     }
 
     /// R-SB-01 (lane m4/author-reads): a plan the state does not know reads
