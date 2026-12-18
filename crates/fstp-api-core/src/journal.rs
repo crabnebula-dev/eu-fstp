@@ -832,6 +832,9 @@ mod tests {
                 ),
             },
             notice: fstp_domain::proposal::NoticeVersion(1),
+            declaration: Some(fstp_domain::proposal::ApplicantDeclaration {
+                wording: fstp_domain::proposal::DeclarationWording(1),
+            }),
         })
     }
 
@@ -1100,6 +1103,7 @@ mod tests {
                         text: text(1),
                     },
                     notice: fstp_domain::proposal::NoticeVersion(1),
+                    declaration: None,
                 },
             ),
             entry(

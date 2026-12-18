@@ -49,6 +49,7 @@ fn published(policy: PolicyVersionId, seq: u32) -> Record {
         seq: CallSeq::new(NonZeroU32::new(seq).unwrap()),
         config: LlmConfigId::from_raw(1),
         by: PM_A,
+        rules: Some(fstp_domain::record::RulesVersion::CURRENT),
     }
 }
 

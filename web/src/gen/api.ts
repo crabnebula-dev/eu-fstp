@@ -4766,6 +4766,13 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
       "role": { schema: { kind: "enum", values: ["lead", "member", "guardian"] }, optional: false },
       "title": { schema: { kind: "string" }, optional: true },
       "knock_out_reason": { schema: { kind: "string" }, optional: true },
+      "declaration": { schema: {
+        kind: "object",
+        fields: {
+          "version": { schema: { kind: "int" }, optional: false },
+          "text": { schema: { kind: "string" }, optional: false },
+        },
+      }, optional: true },
     },
   },
   "me.assignments": { kind: "array", items: {

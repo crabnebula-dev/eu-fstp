@@ -189,6 +189,10 @@ export const AUI = {
     ethicsNone: '#ethics-none',
     ethicsDeclared: '#ethics-declared',
     ethicsDetails: '#ethics-details',
+    /** R-SB-05: the applicant declaration; the confirm button stays disabled until it is ticked. */
+    declaration: '#submit-declaration',
+    /** The section of the declaration; `data-declaration-version` names the wording version shown. */
+    declarationSection: '#submit-declaration-section',
     confirm: '#submit-confirm',
     /** The error summary, `role="alert"`, with a link to each field. */
     errors: '#submit-errors',
@@ -576,7 +580,7 @@ export async function recordPlan(page: Page, origin: string, proposal: string, a
 
 /**
  * Submits from the submit page: reads the notice, declares no ethics
- * issue and confirms. Returns the notice version the page showed.
+ * issue, makes the applicant declaration and confirms. Returns the notice version the page showed.
  */
 export async function submitDraft(page: Page, origin: string, proposal: string): Promise<{
   readonly version: string;
@@ -589,6 +593,7 @@ export async function submitDraft(page: Page, origin: string, proposal: string):
   if (version === null || version === '') throw new Error('the notice names no version');
   await page.locator(AUI.submit.noticeRead).check();
   await page.locator(AUI.submit.ethicsNone).check();
+  await page.locator(AUI.submit.declaration).check();
   const sent = page.waitForResponse(
     (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === API.submission(proposal),
   );

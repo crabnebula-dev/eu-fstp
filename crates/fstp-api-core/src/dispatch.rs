@@ -2096,6 +2096,11 @@ async fn read<P: Seams>(call: &Call<'_, P>, op: &Op, kind: ReadKind) -> Result<O
             if mine.state == "INELIGIBLE" {
                 mine.knock_out_reason = knock_out_reason(call, p, &clearance).await;
             }
+            // R-SB-05, ADR-036 section 10: the submission names the version
+            // of the text read here.
+            if mine.state == "DRAFT" {
+                mine.declaration = Some(fstp_report::pending_wording::APPLICANT_DECLARATION);
+            }
             // R-AU-01, I-84: the team's read of its own proposal appends a
             // `ContentRead` through every channel (design section 3.8).
             let seq = append_content_read(call, p).await?;
@@ -2591,6 +2596,7 @@ fn own_proposals(
             role,
             title: None,
             knock_out_reason: None,
+            declaration: None,
         });
     }
     out

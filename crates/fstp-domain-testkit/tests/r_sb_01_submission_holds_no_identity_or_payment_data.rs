@@ -11,7 +11,10 @@
 
 use fstp_domain::command::{Actor, Command};
 use fstp_domain::id::{ContentDigest, MilestoneId, PlanVersionId, TextId, TextRef};
-use fstp_domain::proposal::{EthicsDeclaration, Milestone, NoticeVersion, PlanOrigin, Task};
+use fstp_domain::proposal::{
+    ApplicantDeclaration, DeclarationWording, EthicsDeclaration, Milestone, NoticeVersion,
+    PlanOrigin, Task,
+};
 use fstp_domain::record::{PlanVersionRecorded, Record};
 use fstp_domain::rules::{Row, StateTag};
 use fstp_domain_testkit::r#gen::review::{
@@ -60,6 +63,10 @@ fn r_sb_01_submission_types_hold_no_identity_or_payment_fields() {
             text: _,
         },
         notice: NoticeVersion(_),
+        declaration:
+            Some(ApplicantDeclaration {
+                wording: DeclarationWording(_),
+            }),
     } = &step.cmd
     else {
         panic!("not a Submit");
@@ -115,6 +122,7 @@ fn r_sb_01_submission_types_hold_no_identity_or_payment_fields() {
                 text: fstp_domain_testkit::r#gen::policy::text(1),
             },
             notice: NoticeVersion(1),
+            declaration: Some(fstp_domain_testkit::r#gen::review::DECLARATION),
         },
         Record::PlanVersionRecorded(PlanVersionRecorded {
             plan: plan_of(PR4),
@@ -139,6 +147,7 @@ fn r_sb_01_submission_types_hold_no_identity_or_payment_fields() {
                 plan: _,
                 ethics: _,
                 notice: _,
+                declaration: _,
             }
             | Record::PlanVersionRecorded(PlanVersionRecorded {
                 plan: _,

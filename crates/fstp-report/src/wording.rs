@@ -154,7 +154,7 @@ pub struct ApprovedWording {
 }
 
 /// A text file's content without its one trailing newline.
-const fn trim_newline(s: &'static str) -> &'static str {
+pub(crate) const fn trim_newline(s: &'static str) -> &'static str {
     match s.as_bytes().split_last() {
         Some((b'\n', head)) => match std::str::from_utf8(head) {
             Ok(h) => h,

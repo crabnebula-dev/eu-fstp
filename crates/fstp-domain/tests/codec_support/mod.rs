@@ -65,7 +65,8 @@ use fstp_domain::policy::{
     ReviewerAnonymity, SpdxId, TieBreakRule, VotingRules,
 };
 use fstp_domain::proposal::{
-    EthicsDeclaration, Milestone, NoticeVersion, PlanOrigin, ReentryStage, Task,
+    ApplicantDeclaration, DeclarationWording, EthicsDeclaration, Milestone, NoticeVersion,
+    PlanOrigin, ReentryStage, Task,
 };
 use fstp_domain::publicity::{PublicLevel, PublicPhase};
 use fstp_domain::record::{
@@ -1433,6 +1434,14 @@ fn notice(g: &mut Gen) -> NoticeVersion {
     NoticeVersion(g.u32())
 }
 
+/// An applicant declaration, or none as a submission recorded before it
+/// existed (R-SB-05).
+fn declaration(g: &mut Gen) -> Option<ApplicantDeclaration> {
+    g.bool().then(|| ApplicantDeclaration {
+        wording: DeclarationWording(g.u32()),
+    })
+}
+
 fn assignment_kind(g: &mut Gen, d: &mut Draw) -> AssignmentKind {
     match g.u8_in(0..=2) {
         0 => AssignmentKind::Reviewer,
@@ -1769,6 +1778,7 @@ pub(crate) fn command(g: &mut Gen, d: &mut Draw, k: CommandKind) -> G<Command> {
             plan: id(g, d, PlanVersionId::from_raw),
             ethics: ethics(g, d),
             notice: notice(g),
+            declaration: declaration(g),
         },
         CommandKind::DeclareConflict => Command::DeclareConflict {
             subject: if g.bool() {
@@ -2081,6 +2091,7 @@ pub(crate) fn record(g: &mut Gen, d: &mut Draw, t: RecordTag) -> G<Record> {
             seq: call_seq(g)?,
             config: id(g, d, LlmConfigId::from_raw),
             by: id(g, d, AccountId::from_raw),
+            rules: g.bool().then(|| rules(g)),
         },
         RecordTag::BindingGranted => Record::BindingGranted(BindingGranted {
             binding: id(g, d, BindingId::from_raw),
@@ -2156,6 +2167,7 @@ pub(crate) fn record(g: &mut Gen, d: &mut Draw, t: RecordTag) -> G<Record> {
             plan: id(g, d, PlanVersionId::from_raw),
             ethics: ethics(g, d),
             notice: notice(g),
+            declaration: declaration(g),
         },
         RecordTag::Assigned => Record::Assigned(Assigned {
             assignment: id(g, d, AssignmentId::from_raw),

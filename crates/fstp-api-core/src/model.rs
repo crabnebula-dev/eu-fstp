@@ -20,7 +20,8 @@
 use fstp_domain::id::{AssignmentId, CallId, ProgrammeId, ProposalId};
 use fstp_domain::programme::{CallStatus, CallView};
 use fstp_domain::time::Timestamp;
-use fstp_json::{Array, Object, ToJson, Value};
+use fstp_json::{Array, Number, Object, ToJson, Value};
+use fstp_report::pending_wording::PendingWording;
 
 use crate::McpSafe;
 use crate::pending::PendingView;
@@ -530,6 +531,9 @@ pub struct ProposalSummary {
     /// The knock-out reason the FSTP coordinator recorded, for an
     /// INELIGIBLE proposal read through the web (O-54, R-EV-01).
     pub knock_out_reason: Option<String>,
+    /// The applicant declaration its submission must name, for one DRAFT
+    /// proposal read on its own (R-SB-05, ADR-036 section 10).
+    pub declaration: Option<PendingWording>,
 }
 
 impl ToJson for ProposalSummary {
@@ -544,6 +548,12 @@ impl ToJson for ProposalSummary {
         }
         if let Some(r) = &self.knock_out_reason {
             let _ = o.insert("knock_out_reason", Value::from(r.as_str()));
+        }
+        if let Some(w) = &self.declaration {
+            let mut d = Object::new();
+            let _ = d.insert("version", Value::Number(Number::from(w.version())));
+            let _ = d.insert("text", Value::from(w.text()));
+            let _ = o.insert("declaration", Value::Object(d));
         }
         Value::Object(o)
     }
@@ -1454,6 +1464,7 @@ pub(crate) mod reply_shape_tests {
             role: "lead",
             title: title.map(str::to_owned),
             knock_out_reason: None,
+            declaration: None,
         }
     }
 
@@ -2906,6 +2917,11 @@ pub(crate) mod reply_shape_tests {
         let mut unknown = own(None);
         unknown.state = "UNKNOWN".to_owned();
         assert_fits("proposal.view", &ReadModel::OwnProposal(unknown));
+        // R-SB-05: a draft read on its own carries the declaration.
+        let mut draft = own(None);
+        draft.state = "DRAFT".to_owned();
+        draft.declaration = Some(fstp_report::pending_wording::APPLICANT_DECLARATION);
+        assert_fits("proposal.view", &ReadModel::OwnProposal(draft));
     }
 
     /// I-17, R-IR-01, TH-26: the caller's assignments and IRC cases fit

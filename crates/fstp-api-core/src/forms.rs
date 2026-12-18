@@ -351,7 +351,7 @@ pub(crate) fn command_form(kind: CommandKind) -> Option<CmdForm> {
         // recorded plan (the page form, `pageforms.rs`).
         K::Submit => CmdForm {
             params: PROPOSAL,
-            required: &["ethics", "notice"],
+            required: &["ethics", "notice", "declaration"],
             optional: &["plan"],
             texts: &["ethics.text"],
             derive: Derive::LatestPlan,

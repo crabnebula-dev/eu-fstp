@@ -146,6 +146,8 @@ pub fn submit_mcp(
     let mut ethics = Object::new();
     let _ = ethics.insert("issues_declared", Value::Bool(issues_declared));
     let _ = ethics.insert("text", Value::String(ethics_text.to_owned()));
+    let mut declaration = Object::new();
+    let _ = declaration.insert("wording", Value::Number(fstp_json::Number::from(1u32)));
     decode_tool(
         TOOL_SUBMIT_PROPOSAL,
         &body(vec![
@@ -153,6 +155,7 @@ pub fn submit_mcp(
             ("plan", dec(plan.raw())),
             ("ethics", Value::Object(ethics)),
             ("notice", Value::Number(fstp_json::Number::from(1u32))),
+            ("declaration", Value::Object(declaration)),
         ]),
     )
 }

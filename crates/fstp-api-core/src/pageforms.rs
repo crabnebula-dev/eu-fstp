@@ -6,8 +6,8 @@
 //! codec spells the domain's values. Two operations differ:
 //!
 //! - `proposal.submit` sends `{ethics: "none" | "declared",
-//!   ethics_details?, notice_version}`. It becomes `{ethics:
-//!   {issues_declared, text}, notice}`. A declaration of no issue carries
+//!   ethics_details?, notice_version, declaration_version}`. It becomes
+//!   `{ethics: {issues_declared, text}, notice, declaration: {wording}}`. A declaration of no issue carries
 //!   the fixed text [`NO_ETHICS_ISSUE`], and a declared issue needs its
 //!   details (R-SB-05). The submitted plan is the server's: dispatch
 //!   names the proposal's latest recorded plan in the request before the
@@ -26,6 +26,7 @@
 
 use fstp_access::OpSpec;
 use fstp_json::{Array, Number, Object, Value};
+use fstp_report::pending_wording::APPLICANT_DECLARATION;
 
 use crate::ApiError;
 use crate::forms::REQUEST_RULE;
@@ -40,7 +41,10 @@ fn bad() -> ApiError {
 /// Rewrites the page form of `spec` in `request`, if it is one.
 pub(crate) fn rewrite(spec: &OpSpec, request: &mut Object) -> Result<(), ApiError> {
     match spec.name {
-        "proposal.submit" => submission(request),
+        "proposal.submit" => {
+            submission(request)?;
+            known_declaration(request)
+        }
         // R-EV-05 (lane mapp): the stage 2 revision page sends the plan
         // page form, which the revision records and submits in one entry.
         "proposal.record_plan" | "stage2.revise" => plan(request),
@@ -56,6 +60,10 @@ fn submission(request: &mut Object) -> Result<(), ApiError> {
     else {
         return Ok(());
     };
+    // A body in both forms would name two versions, so neither is taken.
+    if request.contains_key("notice") || request.contains_key("declaration") {
+        return Err(bad());
+    }
     let details = request.remove("ethics_details");
     let (issues, text) = match (choice.as_str(), details) {
         ("none", None) => (false, NO_ETHICS_ISSUE.to_owned()),
@@ -70,6 +78,38 @@ fn submission(request: &mut Object) -> Result<(), ApiError> {
         .remove("notice_version")
         .and_then(|v| v.as_str().map(str::to_owned))
         .ok_or_else(bad)?;
+    let _ = request.insert("notice", Value::Number(version_number(&version)?));
+    // R-SB-05: the applicant declaration names the wording version the
+    // page showed, which the lead ticked before the button enabled.
+    let wording = request
+        .remove("declaration_version")
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .ok_or_else(bad)?;
+    let mut declaration = Object::new();
+    let _ = declaration.insert("wording", Value::Number(version_number(&wording)?));
+    let _ = request.insert("declaration", Value::Object(declaration));
+    Ok(())
+}
+
+/// Refuses an applicant declaration that names another wording version than
+/// the one `proposal.view` sends (R-SB-05, ADR-036 section 10), on every
+/// channel. A missing or malformed declaration is left
+/// to the strict check that follows.
+fn known_declaration(request: &Object) -> Result<(), ApiError> {
+    let wording = request
+        .get("declaration")
+        .and_then(Value::as_object)
+        .and_then(|d| d.get("wording"))
+        .and_then(Value::as_i64);
+    match wording {
+        Some(v) if v != i64::from(APPLICANT_DECLARATION.version()) => Err(bad()),
+        _ => Ok(()),
+    }
+}
+
+/// A wording or notice version as the page sends it: a canonical decimal
+/// from 1, at most nine digits, as a JSON number.
+fn version_number(version: &str) -> Result<Number, ApiError> {
     let canonical = !version.is_empty()
         && version.len() <= 9
         && version.bytes().all(|b| b.is_ascii_digit())
@@ -77,9 +117,7 @@ fn submission(request: &mut Object) -> Result<(), ApiError> {
     if !canonical {
         return Err(bad());
     }
-    let n = Number::from_lexeme(&version).map_err(|_| bad())?;
-    let _ = request.insert("notice", Value::Number(n));
-    Ok(())
+    Number::from_lexeme(version).map_err(|_| bad())
 }
 
 fn plan(request: &mut Object) -> Result<(), ApiError> {
@@ -205,7 +243,7 @@ mod tests {
         for (k, v) in members {
             let _ = o.insert(k, v);
         }
-        submission(&mut o).map(|()| o)
+        rewrite(fstp_access::op("proposal.submit").unwrap(), &mut o).map(|()| o)
     }
 
     /// R-SB-05, R-NG-06: a declaration of no issue carries the fixed text,
@@ -216,12 +254,14 @@ mod tests {
         let ok = submit(vec![
             ("ethics", Value::from("none")),
             ("notice_version", Value::from("1")),
+            ("declaration_version", Value::from("1")),
         ]);
         assert!(ok.is_ok());
         assert!(
             submit(vec![
                 ("ethics", Value::from("declared")),
                 ("notice_version", Value::from("1")),
+                ("declaration_version", Value::from("1")),
             ])
             .is_err()
         );
@@ -229,8 +269,39 @@ mod tests {
             submit(vec![
                 ("ethics", Value::from("none")),
                 ("notice_version", Value::from("01")),
+                ("declaration_version", Value::from("1")),
             ])
             .is_err()
         );
+    }
+
+    /// R-SB-05: the page form carries the applicant declaration as the
+    /// wording version shown. It becomes `{declaration: {wording}}`, and a
+    /// form without it or with a non-canonical version is refused.
+    #[test]
+    fn r_sb_05_page_submission_needs_the_declaration_version() {
+        let ok = submit(vec![
+            ("ethics", Value::from("none")),
+            ("notice_version", Value::from("1")),
+            ("declaration_version", Value::from("1")),
+        ])
+        .unwrap();
+        let mut expected = Object::new();
+        let _ = expected.insert("wording", Value::Number(Number::from(1u32)));
+        assert_eq!(ok.get("declaration"), Some(&Value::Object(expected)));
+        assert_eq!(ok.get("declaration_version"), None);
+        let missing = submit(vec![
+            ("ethics", Value::from("none")),
+            ("notice_version", Value::from("1")),
+        ]);
+        assert!(missing.is_err(), "a page form without the declaration");
+        for bad in ["", "0", "01", "1a", "2", "1234567890"] {
+            let r = submit(vec![
+                ("ethics", Value::from("none")),
+                ("notice_version", Value::from("1")),
+                ("declaration_version", Value::from(bad)),
+            ]);
+            assert!(r.is_err(), "declaration version {bad:?} was accepted");
+        }
     }
 }
