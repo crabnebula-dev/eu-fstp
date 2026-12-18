@@ -61,7 +61,7 @@ const TASKS = ["review", "accept", "approve", "release", "confirm"] as const;
  * so the item carries the action: the committee has accepted the deliverables, and the
  * coordinator accepts the milestones against the contract's acceptance criteria.
  */
-function acceptItem(env: PageEnv, t: I18n, f: Frame, r: QueueRow): HTMLElement {
+function acceptItem(env: PageEnv, t: I18n, f: Frame, r: QueueRow, left: () => void): HTMLElement {
   const request = r.request.request;
   const li = h("li", { "data-request": request }, [requestLabel(t, r.request, null), ...rowFacts(t, r)]);
   const b = actionButton(`ops-accept-${request}`, t.label("ops.accept.submit"), f, async () => {
@@ -74,6 +74,7 @@ function acceptItem(env: PageEnv, t: I18n, f: Frame, r: QueueRow): HTMLElement {
     const done = { request, proposal: r.request.proposal };
     li.replaceChildren(t.label("ops.accept.done", done));
     f.status(t.label("ops.accept.done", done));
+    left();
   });
   b.className = "fstp-primary";
   b.setAttribute("aria-describedby", referenceId(request));
@@ -102,24 +103,38 @@ function rowFacts(t: I18n, r: QueueRow): Child[] {
 }
 
 function queueSection(env: PageEnv, t: I18n, f: Frame, rows: readonly QueueRow[]): HTMLElement {
+  const none = (): HTMLElement => h("p", { id: "ops-queue-none" }, [t.label("ops.queue.none")]);
   if (rows.length === 0) {
-    return section("ops-queue", t.label("ops.queue.heading"), [h("p", { id: "ops-queue-none" }, [t.label("ops.queue.none")])]);
+    return section("ops-queue", t.label("ops.queue.heading"), [none()]);
   }
-  const groups: Child[] = [];
+  const root = h("div", {}, []);
+  // R-PR-14: a request leaves the queue when the coordinator accepts it on this page. Its group
+  // counts down, and the empty state shows once nothing is left.
+  let waiting = rows.length;
   for (const task of TASKS) {
     const mine = rows.filter((r) => r.task === task);
     if (mine.length === 0) {
       continue;
     }
-    groups.push(
-      h("h3", {}, [t.label(`ops.queue.task.${task}`), " ", h("span", { class: "text-sm" }, [t.label("ops.queue.count", { n: String(mine.length) })])]),
+    let n = mine.length;
+    const count = h("span", { class: "text-sm" }, [t.label("ops.queue.count", { n: String(n) })]);
+    const left = (): void => {
+      n -= 1;
+      waiting -= 1;
+      count.replaceChildren(t.label("ops.queue.count", { n: String(n) }));
+      if (waiting === 0) {
+        root.replaceChildren(none());
+      }
+    };
+    root.append(
+      h("h3", {}, [t.label(`ops.queue.task.${task}`), " ", count]),
       ...(task === "accept" ? [h("p", { class: "text-sm" }, [t.label("ops.accept.intro")])] : []),
       h(
         "ul",
         { class: "fstp-list", "data-task": task },
         mine.map((r) =>
           task === "accept"
-            ? acceptItem(env, t, f, r)
+            ? acceptItem(env, t, f, r, left)
             : h("li", { "data-request": r.request.request }, [
                 h("a", { href: GRANT_PATHS.payment(r.request.proposal, r.request.request) }, [requestLabel(t, r.request, null)]),
                 ...rowFacts(t, r),
@@ -128,8 +143,9 @@ function queueSection(env: PageEnv, t: I18n, f: Frame, rows: readonly QueueRow[]
       ),
     );
   }
-  return section("ops-queue", t.label("ops.queue.heading"), groups);
+  return section("ops-queue", t.label("ops.queue.heading"), [root]);
 }
+
 
 function openByNumber(env: PageEnv, t: I18n, f: Frame): HTMLFormElement {
   const input = textField("ops-reports-number", t.label("ops.reports.open_label"), { inputmode: "numeric" });

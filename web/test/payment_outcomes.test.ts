@@ -68,7 +68,12 @@ test("r_pr_14_queue_rows_of_one_milestone_are_distinct", async () => {
     { task: "accept", request: request("41", "60.00") },
     { task: "accept", request: request("42", "40.00") },
   ];
-  await open("/app/operations", { "GET /me/payment-queue": queue, "POST /payment-requests/42/milestone-acceptance": {} });
+  await open("/app/operations", {
+    "GET /me/payment-queue": queue,
+    "POST /payment-requests/42/milestone-acceptance": {},
+    "POST /payment-requests/41/milestone-acceptance": {},
+  });
+  assert(text("ops-queue").includes("2 waiting"), text("ops-queue"));
   const rows = fakeDocument.documentElement.descendants().filter((e) => e.localName === "li" && e.getAttribute("data-request") !== null);
   eq(rows.length, 2, "two rows");
   const [a, b] = rows.map((r) => r.textContent ?? "");
@@ -80,6 +85,14 @@ test("r_pr_14_queue_rows_of_one_milestone_are_distinct", async () => {
   button.click();
   await new Promise((r) => setTimeout(r, 20));
   assert(/request 42\b/.test(text("page-status")), `the confirmation: ${text("page-status")}`);
+  // The count follows the queue, and the empty state shows once the last request left it.
+  assert(text("ops-queue").includes("1 waiting") && !text("ops-queue").includes("2 waiting"), text("ops-queue"));
+  eq(fakeDocument.getElementById("ops-queue-none"), null, "one is left");
+  fakeDocument.getElementById("ops-accept-41")?.click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert(/request 41\b/.test(text("page-status")), `the confirmation: ${text("page-status")}`);
+  assert(fakeDocument.getElementById("ops-queue-none") !== null, text("ops-queue"));
+  assert(!/\d waiting/.test(text("ops-queue")), text("ops-queue"));
 });
 
 /** R-PR-14: a queued request that is not accepted yet shows the amounts asked for. */
