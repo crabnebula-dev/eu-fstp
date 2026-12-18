@@ -143,6 +143,8 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
   "pay.reviewer.next.rejected":
     "Your decision is recorded. The deliverables of a milestone were rejected, so this request cannot be paid. The grantee can withdraw it and submit a new one.",
   "pay.reviewer.next.zero": "Your decision is recorded. No line was approved, so nothing is paid on this request. The grantee can submit a new one.",
+  "pay.reviewer.recorded": "Your decision is recorded.",
+  "pay.reviewer.retry": "Load the request again",
   "pay.reviewer.left":
     "This request is no longer waiting for your review. The automated checks may have failed, or the request went back to the grantee. The grantee acts next.",
   "pay.reviewer.location": "Deliverable location",

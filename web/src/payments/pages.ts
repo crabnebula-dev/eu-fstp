@@ -14,7 +14,7 @@
 
 import { h, type Child } from "../core/dom.js";
 import type { I18n, Label } from "../core/i18n.js";
-import { frame, guarded, idRoute, readOp, selectEl, type JudgingPage } from "../reviewer/kit.js";
+import { frame, guarded, idRoute, problemText, readOp, selectEl, type JudgingPage } from "../reviewer/kit.js";
 import {
   GRANT_PATHS,
   act,
@@ -695,6 +695,17 @@ async function reviewerFallback(
   if (view === null) {
     if (seen.request === null) {
       return false;
+    }
+    // R-PR-13: only a refusal says the view closed. A network or response failure says nothing
+    // about who acts next, so the page confirms the decision and offers to read it again.
+    if (!v.ok && v.problem.kind !== "refused") {
+      f.show([
+        ...(seen.step === null ? [] : [h("p", { id: "pay-review-recorded" }, [t.label("pay.reviewer.recorded")])]),
+        h("p", { id: "pay-review-failed", role: "alert" }, [problemText(t, v.problem)]),
+        actionButton("pay-review-retry", t.label("pay.reviewer.retry"), f, reload),
+        back,
+      ]);
+      return true;
     }
     // R-PR-13, R-PR-14: the view closed after the caller's own decision, so name who acts next.
     // I-32: it also closes without one, when the acceptance checks failed or another reviewer

@@ -12,6 +12,9 @@ import { fakeDocument, freshDom, FakeElement } from "./support/fakedom.js";
 
 const g = globalThis as unknown as Record<string, unknown>;
 
+/** A reply that stands for a network failure. */
+const NETWORK = Symbol("network");
+
 function env(replies: Readonly<Record<string, unknown>>): PageEnv {
   const api: ApiClient = {
     async call(op: OperationRef, params, _body, validate): Promise<ApiOutcome> {
@@ -22,6 +25,9 @@ function env(replies: Readonly<Record<string, unknown>>): PageEnv {
       const r = replies[`${op.method} ${path}`];
       if (r === undefined) {
         return { kind: "refused", code: "refused", rule: "test" };
+      }
+      if (r === NETWORK) {
+        return { kind: "failed", reason: "network" };
       }
       return validate(r) ? { kind: "done", body: r } : { kind: "failed", reason: "invalid_response" };
     },
@@ -299,4 +305,26 @@ test("r_pr_13_a_reason_that_did_not_load_can_be_tried_again", async () => {
   await open("/app/grants/3/payments/41", { [path]: row({ reason_failed: false }) });
   assert(!text().includes("could not be loaded") && fakeDocument.getElementById("pay-reason-retry") === null, "an erased reason is silent");
   eq(decodePayments([request("41", null, { deliverables: [d({ reason_failed: 1 })] })]), null, "not a boolean");
+});
+
+/** R-PR-13: a refresh that fails after a decision is no handoff. The decision is confirmed, and the reviewer can load the page again and decide the next milestone. */
+test("r_pr_13_a_failed_refresh_is_not_a_handoff", async () => {
+  const view = (ds: unknown[]): Record<string, unknown> => lineReview({ 7: "60.00", 8: "40.00" }, { deliverables: ds });
+  const replies: Record<string, unknown> = { [REVIEW]: view([open1("7", 0, 1), open1("8", 0, 1)]), [DECIDE]: {} };
+  await open("/app/grants/3/payments/41", replies);
+  replies[REVIEW] = NETWORK;
+  const form = fakeDocument.getElementById("pay-deliverables-form-7");
+  assert(form !== null, "the form of 7");
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }) as never);
+  await new Promise((r) => setTimeout(r, 20));
+  const said = text();
+  assert(said.includes("Your decision is recorded."), said);
+  assert(!said.includes("another assigned reviewer") && !said.includes("no longer waiting"), said);
+  assert(fakeDocument.getElementById("pay-review-next") === null, "no next step is named");
+  replies[REVIEW] = view([{ ...open1("7", 1, 1, true), status: "accepted" }, open1("8", 0, 1)]);
+  const again = fakeDocument.getElementById("pay-review-retry");
+  assert(again !== null, "the retry button");
+  again.click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert(fakeDocument.getElementById("pay-deliverables-form-8") !== null, "milestone 8 can be decided");
 });
