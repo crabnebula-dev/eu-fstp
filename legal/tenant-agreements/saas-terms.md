@@ -1,4 +1,4 @@
-# SaaS terms (CrabNebula Ltd and a tenant organisation)
+# SaaS terms (CrabNebula Ltd. and a tenant organisation)
 
 Status: draft outline for Daniel's review, 2026-11-21. Not approved. Not wired into the product.
 
@@ -12,7 +12,7 @@ Wiring note: the agreement form renders each text as one approved catalogue mess
 
 ## 1. Parties
 
-- CrabNebula Ltd, 27 Triq it-Tramuntana, Birgu BRG1160, Malta, Company Registration Number C 103590 ("CrabNebula").
+- CrabNebula Ltd., 27, Triq it-Tramuntana, Birgu, BRG 1160, Malta, Company Registration Number C 103590 ("CrabNebula").
 - The organisation named at sign-up, with the legal name, billing address and contracting signatory it gave ("the Customer").
 
 ## 2. The service

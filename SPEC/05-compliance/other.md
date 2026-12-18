@@ -11,6 +11,6 @@ The platform build is self-funded by CrabNebula Ltd. Keep build costs in separat
 
 ## Operating entity (O-07)
 
-CrabNebula Ltd operates the SaaS and is the contracting party towards tenants. NIS2 scope for the SaaS depends on CrabNebula's size against the medium-sized enterprise thresholds and on the Maltese transposition. Re-check scope at each annual accounts closing.
+CrabNebula Ltd. operates the SaaS and is the contracting party towards tenants. NIS2 scope for the SaaS depends on CrabNebula's size against the medium-sized enterprise thresholds and on the Maltese transposition. Re-check scope at each annual accounts closing.
 
 Where CrabNebula also runs a programme as tenant operator, as for SuperSAFE, it is controller for that tenant's data. No processor agreement exists for that tenant, but the same cell isolation and break-glass rules apply (SoD-08, TH-18).

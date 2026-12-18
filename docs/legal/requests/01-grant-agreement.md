@@ -1,5 +1,7 @@
 # Request 01: the SuperSAFE grant agreement and the Guide for Applicants
 
+**Basis for all legal content.** CrabNebula Ltd. is established in Malta. Maltese law is the basis for every legal page, disclosure and legal reading in this repository. CrabNebula's German branch has no legal power and must never be used as a basis for any content, disclosure or legal reading. (Instruction recorded by Elizabeth Duck, 2026-12-08.)
+
 Attach before sending:
 - The signed SuperSAFE Model Grant Agreement, including the Data Sheet and Annex 1 (Daniel supplies these).
 - The SuperSAFE Annexe FSTP for call HORIZON-CL4-2026-04-DATA-02 (Daniel supplies it).
@@ -15,9 +17,10 @@ Attach before sending:
 
 You are an expert in EU research funding law. You know the Horizon Europe Model Grant Agreement (MGA), its Annotated Grant Agreement (AGA), and financial support to third parties (FSTP). Please review the attached documents and answer the numbered items below.
 
-**Context.** CrabNebula Ltd ([seat of CrabNebula Ltd]) builds a multi-tenant software platform that runs FSTP programmes for Horizon Europe beneficiaries. The platform runs open calls, staged evaluation, independent review, subgrant contracts and milestone payments. The reference programme is the SuperSAFE Annexe FSTP. The platform's rules are written as numbered policy parameters (P-xx) and invariants (I-xx), defined in the attached specification files. The platform generates a "Guide for Applicants" from a template, filling in values from the programme's parameters.
+**Context.** CrabNebula Ltd. (Birgu, Malta) builds a multi-tenant software platform that runs FSTP programmes for Horizon Europe beneficiaries. The platform runs open calls, staged evaluation, independent review, subgrant contracts and milestone payments. The reference programme is the SuperSAFE Annexe FSTP. The platform's rules are written as numbered policy parameters (P-xx) and invariants (I-xx), defined in the attached specification files. The platform generates a "Guide for Applicants" from a template, filling in values from the programme's parameters.
 
 **Rules for your answer.**
+- Apply Maltese law as the basis wherever national law matters. CrabNebula Ltd. is established in Malta. Do not start from German law or from any German branch: that branch has no legal power.
 - Base each answer on the attached signed agreement and annexes where they speak to it. Quote the clause number you rely on.
 - Cite other law or guidance only where you are sure of the instrument and article. If you are unsure, say so instead of guessing.
 - Where an item asks for wording, give a draft for review by counsel. Mark any value you could not find in the documents as `[to confirm: ...]`.
@@ -44,6 +47,8 @@ G8 (ADR-006). Does the grant agreement or a funder rule fix how a calculated amo
 G9. The Guide for Applicants template has sections marked as needing wording approved against the signed grant agreement. For each such section in `guide-for-applicants.md`, draft the text, or list the facts from the agreement that the text must state.
 
 G10. What electronic signature level does the subgrant contract need for each party (simple, advanced or qualified, under eIDAS)? And does the beneficiary need an electronic seal? Answer from the agreement and the MoU if attached; otherwise give the general position and what to check.
+
+G11 (P-44). The platform names the legal nature of each payment from the funder's instrument (P-44); for SuperSAFE it is financial support to third parties as a grant. Must payment records, contract templates, messages and exports name that legal nature, and in which words? Answer for SuperSAFE, and say what a tenant with a different instrument must supply.
 
 **Answer format.** For each item:
 

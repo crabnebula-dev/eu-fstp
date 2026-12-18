@@ -1,6 +1,6 @@
 {
   "name": "eu-fstp",
-  "owner": { "name": "CrabNebula Ltd" },
+  "owner": { "name": "CrabNebula Ltd." },
   "description": "Claude plugins for EU FSTP cells.",
   "plugins": [
     {

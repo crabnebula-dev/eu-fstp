@@ -24,7 +24,7 @@
 | O-28 | P-43 set to 30 days. |
 | O-02 | Not Annex III; reassessment triggers recorded in `05-compliance/ai-act.md`. |
 | O-03 | Build is self-funded by CrabNebula Ltd. |
-| O-07 | CrabNebula Ltd operates the SaaS; NIS2 scope re-checked annually. |
+| O-07 | CrabNebula Ltd. operates the SaaS; NIS2 scope re-checked annually. |
 | O-08 | Both relying party modes supported (P-45); self-hosted uses tenant registration. |
 | O-13 | No notice period; 30-day retrieval; erasure with confirmation. |
 | O-21 | WhatsApp enabled in v1 for individual notifications after per-tenant assessment. Superseded: WhatsApp is deferred by Daniel on 2026-11-04 (B-03). |
@@ -93,7 +93,7 @@ O-23 is a consortium document change. L-01 to L-17 are legal checks for Daniel.
 | L-13 | Confirm the support programme activities are described as action tasks in Annex 1 | Partner effort on mentoring, presentations, promotion and CRA guidance is eligible only if Annex 1 covers it. |
 | L-14 | Governing law and any external redress for subgrant contracts, and confirmation of the proposed complaint deadlines P-61 to P-64 | Recipients are not parties to the grant agreement; the subgrant contract sets their remedies. |
 | L-15 | Hosting provider due diligence: ownership, sub-processor terms, data centre locations and certifications (ADR-005) | Names the sub-processor in every tenant DPA and supports the Data Act Article 32 assessment. |
-| L-16 | CrabNebula Ltd size category under Recommendation 2003/361/EC, including linked enterprises in the group (DSA Articles 15(2) and 19) | Decides online platform duties and transparency reports. |
+| L-16 | CrabNebula Ltd. size category under Recommendation 2003/361/EC, including linked enterprises in the group (DSA Articles 15(2) and 19) | Decides online platform duties and transparency reports. |
 | L-17 | Whether tenants' programme portals are information society services, making tenants DSA providers towards applicants | Decides tenant tooling scope (G-21). |
 
 ### Legal checks awaiting an L- number
@@ -102,5 +102,6 @@ Raised on 2026-10-28 by the M3 ADR drafts. Daniel assigns each an L- number, and
 
 | Topic | Raised in | Why it matters |
 | --- | --- | --- |
+| Optional per-tenant imprint: a tenant setting, off by default, that shows the imprint link and page only when the tenant administrator turns it on (Daniel, 2026-12-08). Also whether CrabNebula Ltd., as platform operator, must appear on a tenant's imprint at all | `docs/adr/ADR-037-tenant-legal-details-and-legal-pages.md` open question 10; `legal/README.md` item 44 | Decides whether the operator section of `legal/06-imprint.md` stays, and what a tenant like a Dutch or German operator must be able to show |
 | Legal basis for short-lived in-memory rate limiting on client IP addresses at the edge and in the cell | `docs/adr/ADR-009-cell-boundary.md` Edge and tunnel (design Q19) | Decides whether client addresses may be held in memory for rate limits at all. |
 | Legal basis for storing reviewers' relatives, and the minimum attributes that conflict matching needs | `docs/adr/ADR-009-cell-boundary.md` Write kinds, `ReviewerDeclaration` (design Q31) | The platform would hold third parties' data that they did not declare themselves. |

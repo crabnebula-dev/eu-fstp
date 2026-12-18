@@ -113,7 +113,7 @@ Interim, pending Daniel: a v1 programme that never gets another policy version k
 | Topic | Decision |
 | --- | --- |
 | Programme | The demo cell seeds ELFA (grant agreement 101298715, acronym "ELFA") as a second active programme of the same CrabNebula tenant, beside SuperSAFE, in every scene that seeds SuperSAFE |
-| Funding card | Saved before activation through `creator.save_fields`: the name "ELFA", the grant agreement number 101298715, the acronym "ELFA", the coordinator "CrabNebula Ltd" and the contact "privacy@crabnebula.dev". Its card shows the acknowledgement |
+| Funding card | Saved before activation through `creator.save_fields`: the name "ELFA", the grant agreement number 101298715, the acronym "ELFA", the coordinator "CrabNebula Ltd." and the contact "privacy@crabnebula.dev". Its card shows the acknowledgement |
 | Public slug | `elfa`, so its public pages sit beside `/p/supersafe/` |
 | Call | One published call, "ELFA open call 2026", on the SuperSAFE call's dates |
 | Staff | Two staff accounts of its own: an ELFA programme manager and an ELFA call drafter. The demo personas keep only their SuperSAFE roles, so each still reaches their work by clicking from sign-in as before |

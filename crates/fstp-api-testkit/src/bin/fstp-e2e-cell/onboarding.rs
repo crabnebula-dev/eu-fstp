@@ -62,18 +62,18 @@ pub(crate) fn provision(
         .map_err(|e| format!("the provisioning record: {e:?}"))
 }
 
-/// The demo tenant's legal details (ADR-037 section 5): CrabNebula Ltd's
+/// The demo tenant's legal details (ADR-037 section 5): CrabNebula Ltd.'s
 /// values, supplied by Daniel on 2026-11-22 for the demo cell. Shared code
 /// holds no value. The accessibility contact and response time came on
 /// 2026-11-23. The DPO name is an explicit exception to the synthetic
-/// fixtures rule: CrabNebula Ltd's public company contact, kept by
+/// fixtures rule: CrabNebula Ltd.'s public company contact, kept by
 /// Daniel's decision of 2026-11-23 (ADR-037 section 7).
 pub(crate) const DEMO_LEGAL_DETAILS: &[(&str, &str)] = &[
-    ("legal_name", "CrabNebula Ltd"),
-    ("address", "27 Triq it-Tramuntana, Birgu BRG1160, Malta"),
+    ("legal_name", "CrabNebula Ltd."),
+    ("address", "27, Triq it-Tramuntana, Birgu, BRG 1160, Malta"),
     (
         "registered_address",
-        "27 Triq it-Tramuntana, Birgu BRG1160, Malta",
+        "27, Triq it-Tramuntana, Birgu, BRG 1160, Malta",
     ),
     ("privacy_contact", "privacy@crabnebula.dev"),
     ("dpo_name", "Daniel Thompson-Yvetot"),
@@ -118,13 +118,13 @@ pub(crate) fn provision_two_admins(
         // An organisation and a role address, never a person.
         fstp_tenant::TenantRecord::FundingDefaultsSet {
             defaults: fstp_brand::funding::FundingDefaults::new(
-                "CrabNebula Ltd",
+                "CrabNebula Ltd.",
                 "privacy@crabnebula.dev",
             )
             .ok_or("the funding card defaults")?,
             by: first_admin,
         },
-        // ADR-037: the demo tenant's legal details, CrabNebula Ltd's
+        // ADR-037: the demo tenant's legal details, CrabNebula Ltd.'s
         // values as Daniel supplied them on 2026-11-22 and 2026-11-23.
         fstp_tenant::TenantRecord::LegalDetailsSet {
             details: fstp_brand::legal::LegalDetails::from_pairs(DEMO_LEGAL_DETAILS)
@@ -277,7 +277,7 @@ mod legal_tests {
         assert!(d.is_some(), "the demo values are plain text");
         let html = page_html("/legal/imprint", d.as_ref(), None).unwrap_or_default();
         for v in [
-            "CrabNebula Ltd",
+            "CrabNebula Ltd.",
             "C 103590",
             "MT29710913",
             "3419964101239-38",

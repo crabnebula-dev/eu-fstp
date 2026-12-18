@@ -27,7 +27,7 @@ The number: ADR-035 is on `main`. Lane L35 (`prod/legal-wording`) works in paral
 | Why no step-up | No row of the high-risk table in `authentication.md` names the legal details, and no invariant asks for a step-up here. I-78 binds only the actions that table names. The ledger record `LegalDetailsSet` stays, so every change keeps its author and time. The step-up came from the strict reading of tenant settings, which Daniel dropped for this setting on 2026-11-23 |
 | Read | `GET /legal/details`: a JSON object of the set values, sent with `no-store` and no session needed. Every value is shown on the public legal pages anyway. The branding page reads it to fill the form |
 | Where | A "Legal details" section on the admin branding page (`/app/admin/branding`), after "Funding card". Plain labels, one short hint per field, one save button |
-| Demo | The demo cell seeds CrabNebula Ltd's values, supplied by Daniel on 2026-11-22 (section 5). Shared code holds no value |
+| Demo | The demo cell seeds CrabNebula Ltd.'s values, supplied by Daniel on 2026-11-22 (section 5). Shared code holds no value |
 
 | Field key | Form label | Placeholders it fills |
 | --- | --- | --- |
@@ -97,9 +97,9 @@ Supplied by Daniel on 2026-11-22, for the demo cell only:
 
 | Field | Value |
 | --- | --- |
-| Legal name | CrabNebula Ltd |
-| Postal address | 27 Triq it-Tramuntana, Birgu BRG1160, Malta |
-| Registered address | 27 Triq it-Tramuntana, Birgu BRG1160, Malta |
+| Legal name | CrabNebula Ltd. |
+| Postal address | 27, Triq it-Tramuntana, Birgu, BRG 1160, Malta |
+| Registered address | 27, Triq it-Tramuntana, Birgu, BRG 1160, Malta |
 | Privacy contact | privacy@crabnebula.dev |
 | DPO | Daniel Thompson-Yvetot |
 | DPO contact | privacy@crabnebula.dev |
@@ -122,7 +122,7 @@ Supplied by Daniel on 2026-11-22, for the demo cell only:
 | Governing law | Gone from the imprint and from the legal details. It stays in the terms of use (section 12 of `legal/04-terms-of-use.md`), which state it in their own text |
 | Accessibility response time | A new plain-text field `accessibility_response_time`, as the others (I-68). It fills `{{tenant.accessibility_response_time}}` in the accessibility statement |
 | Demo accessibility values | Contact privacy@crabnebula.dev, response time "15 working days". Both come from Daniel. No other legal fact was added |
-| DPO name in the demo seed | The demo seed names Daniel Thompson-Yvetot as DPO. This is an explicit exception to the synthetic-fixtures rule of CLAUDE.md: the name is CrabNebula Ltd's public company contact, and Daniel keeps it there by his decision of 2026-11-23. The exception covers this seed value only |
+| DPO name in the demo seed | The demo seed names Daniel Thompson-Yvetot as DPO. This is an explicit exception to the synthetic-fixtures rule of CLAUDE.md: the name is CrabNebula Ltd.'s public company contact, and Daniel keeps it there by his decision of 2026-11-23. The exception covers this seed value only |
 | Controller reading | `controller.*` and `tenant.*` read the same values, as built. Decided |
 | Pages before activation | Served, as built. Decided ("yes, fine") |
 | Approval by digest | As built (section 3). Decided |
@@ -143,4 +143,5 @@ Supplied by Daniel on 2026-11-22, for the demo cell only:
 6. Decided 2026-11-23: the imprint names no governing law; the terms of use keep it (section 7).
 7. Decided 2026-11-23: the accessibility response time is a field (section 7).
 8. Interim, pending Daniel: a tenant with its own privacy notice (`01-privacy-notice.md` section 3) has no setting to link it yet. The platform notice shows.
-9. Interim, pending Daniel: `legal/07-accessibility-statement.md` still holds "TODO(legal): accessibility contact email" for CrabNebula Ltd as platform operator. Lane L40 did not fill it with privacy@crabnebula.dev, since the value was given for the demo seed. Say whether the platform line takes the same address.
+9. Answered 2026-12-08 (Elizabeth Duck): the platform operator's accessibility contact is info@crabnebula.dev. The demo seed keeps privacy@crabnebula.dev for the tenant.
+10. Decided in principle 2026-12-08 (Daniel, in chat with Elizabeth Duck), not built: the imprint becomes optional per tenant. The tenant administrator turns it on when the tenant's law needs it, it is off by default, and its content comes from the tenant's legal details. CrabNebula Ltd. will not populate it for its own portals, so the hard-coded operator section at the top of `legal/06-imprint.md` needs a decision: remove it, or make it placeholders. Until the switch is built, the imprint link shows on every portal as before. Building the switch is a separate lane that Daniel authorises.

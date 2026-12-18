@@ -2,7 +2,7 @@
 
 A multi-tenant platform for running Financial Support to Third Parties (FSTP) programmes: periodic open calls, staged evaluation, independent review, grant agreements and milestone payments. The reference process is the SuperSAFE Annexe FSTP (call HORIZON-CL4-2026-04-DATA-02). Other programmes run the same process with their own policy parameters.
 
-CrabNebula Ltd operates the hosted service. The same codebase also builds a self-hosted single-tenant deployment.
+CrabNebula Ltd. operates the hosted service. The same codebase also builds a self-hosted single-tenant deployment.
 
 ## Status
 

@@ -1,6 +1,5 @@
 // The English labels of the operations pages (R-NF-04; lane L-UI2). Every
-// id starts with `ops.`. TODO(legal): the support channel description and
-// the wording of the report approval.
+// id starts with `ops.`. TODO(legal): the wording of the report approval.
 
 export const OPERATIONS_LABELS: Readonly<Record<string, string>> = {
   "ops.title": "Operations",
@@ -62,7 +61,7 @@ export const OPERATIONS_LABELS: Readonly<Record<string, string>> = {
   "ops.reports.failure.body":
     "Generation fails when a figure does not match the recorded contracts, payments and payment requests (I-44). Correct the records and generate again.",
   "ops.reports.failure.support": "Contact support",
-  "ops.reports.failure.support_note": "TODO(legal): the support channel description.",
+  "ops.reports.failure.support_note": "Write to info@crabnebula.dev with the programme id and the time of the failure. Do not send personal data or proposal content.",
   "ops.profile.heading": "Funder profile",
   "ops.profile.pinned": "This programme reports under the funder profile {id}, version {version}.",
   "ops.profile.digest": "Profile file hash (SHA-256)",

@@ -2,7 +2,7 @@
 
 ## Position
 
-The SaaS offering is a data processing service. The switching obligations in Chapter VI apply to CrabNebula Ltd as provider towards tenant customers.
+The SaaS offering is a data processing service. The switching obligations in Chapter VI apply to CrabNebula Ltd. as provider towards tenant customers.
 
 ## Design outcomes
 
