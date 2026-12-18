@@ -173,7 +173,7 @@ pub const FROZEN_OPAQUE: [ParamId; 17] = [
 
 /// The live programme parameters without a typed `LiveValues` field, as
 /// `base_version` fills them.
-pub const LIVE_OPAQUE: [ParamId; 28] = [
+pub const LIVE_OPAQUE: [ParamId; 29] = [
     ParamId::P06,
     ParamId::P18,
     ParamId::P19,
@@ -202,6 +202,7 @@ pub const LIVE_OPAQUE: [ParamId; 28] = [
     ParamId::P67,
     ParamId::P76,
     ParamId::P79,
+    ParamId::P81,
 ];
 
 // ---------------------------------------------------------------------------
@@ -276,6 +277,13 @@ pub fn base_version(
     live_opaque.insert(
         ParamId::P36,
         OpaqueValue::from_value(&p36).map_err(|e| format!("P-36: {e:?}"))?,
+    );
+    // P-81 at zero months sets no minimum open period, so generated calls
+    // publish at any instant (issue #102). Its own suite sets other values.
+    let p81 = fstp_json::parse(br#"{"months":0}"#).map_err(|e| format!("P-81: {e:?}"))?;
+    live_opaque.insert(
+        ParamId::P81,
+        OpaqueValue::from_value(&p81).map_err(|e| format!("P-81: {e:?}"))?,
     );
     let p04 =
         AmountRange::new(eur(500_000)?, eur(10_000_000)?).map_err(|e| format!("P-04: {e:?}"))?;

@@ -5258,6 +5258,34 @@ mod tests {
         assert_eq!(e.to_json(), fstp_json::Value::Object(want));
     }
 
+    /// P-81, issue #102: the refusal of a minimum open period that does not
+    /// read differs in its JSON body from the refusal of a short period.
+    #[test]
+    fn p81_api_refusal_tells_each_cause_apart() {
+        let rule = RuleRef::Param(fstp_domain::rules::ParamId::P81);
+        let short = refusal(Refusal::new(rule, fstp_domain::RefusalReason::GuardFailed));
+        let unreadable = refusal(
+            Refusal::new(rule, fstp_domain::RefusalReason::InvalidValue)
+                .naming(fstp_domain::RefusalDetail::MinimumOpenPeriodUnreadable),
+        );
+        assert_eq!(
+            fstp_json::to_canonical(&short.to_json()).unwrap(),
+            r#"{"code":"refused","rule":"P-81"}"#
+        );
+        assert_eq!(
+            fstp_json::to_canonical(&unreadable.to_json()).unwrap(),
+            r#"{"code":"refused","rule":"P-81","values":{"P-81":"unreadable"}}"#
+        );
+        let below = refusal(
+            Refusal::new(rule, fstp_domain::RefusalReason::InvalidValue)
+                .naming(fstp_domain::RefusalDetail::MinimumOpenPeriodBelowProfile),
+        );
+        assert_eq!(
+            fstp_json::to_canonical(&below.to_json()).unwrap(),
+            r#"{"code":"refused","rule":"P-81","values":{"P-81":"below_profile"}}"#
+        );
+    }
+
     /// R-EV-08, TH-26, change D5: dispatch answers `committee.open_round`
     /// with the round it drew and nothing else, and that body fits the
     /// reply shape of `fstp_access::REPLIES`.

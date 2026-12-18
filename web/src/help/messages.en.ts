@@ -118,6 +118,8 @@ const LABELS: Readonly<Record<string, string>> = {
     "Whether reviewers' AI agents may read full proposal content through the platform (P-75). Typical value: off. When on, proposal content goes to each reviewer's own AI provider, outside this organisation's cell. The Guide and the reviewer terms say so.",
   "help.field.evaluation.p77_mcp_binding_actions":
     "Whether AI agents may complete binding actions, or only draft them for a person to confirm (P-77). Typical value: draft only. Allowing them needs an acknowledgement in the review. TODO(legal): explain the AI Act position.",
+  "help.field.evaluation.p81_min_open_period":
+    "The least number of calendar months each call stays open (P-81). It counts from publication or the opening date, whichever is later, to the deadline. The funder profile sets the shortest time allowed: 2 months under Horizon Europe. You can set a longer time, not a shorter one. A call with a shorter open period cannot be published.",
 
   // Step 6, money.
   "help.field.money.amount_criteria":

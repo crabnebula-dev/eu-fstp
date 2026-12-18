@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { CREATOR_STEPS, type Report, type ReportResult, type ProposalRow } from "../src/creator/model.js";
+import { refusedText } from "../src/creator/ops.js";
 import { readMyRoles, type MyRoles } from "../src/home/model.js";
 import {
   STUDIOS,
@@ -471,4 +472,21 @@ test("r_pg_01_creator_bundle_reads_only_the_generated_operation_table", () => {
   }
   assert(seen.has(join(src, "studio", "pages.ts")), "the walk reaches the studio pages");
   eq(extra, [], "generated names beyond OPERATIONS in the creator bundle");
+});
+
+// ---------------------------------------------------------------------------
+// The refusal of a short open period (P-81, issue #102)
+// ---------------------------------------------------------------------------
+
+test("r_pc_03_p81_refused_publication_says_why_in_words", () => {
+  const said = refusedText("P-81", undefined);
+  assert(said.includes("open for less time than the programme requires"), "the reason in words");
+  assert(!said.includes("P-81"), "no spec id in the message");
+  const unreadable = refusedText("P-81", { "P-81": "unreadable" });
+  assert(unreadable.includes("could not be read"), "an unreadable minimum says so");
+  assert(!unreadable.includes("less time"), "a later deadline would not help");
+  const below = refusedText("P-81", { "P-81": "below_profile" });
+  assert(below.includes("funder profile") && below.includes("2 months"), "a save says what the profile allows");
+  assert(!below.includes("P-81"), "no spec id in the message");
+  assert(refusedText("R-PC-03", undefined).includes("R-PC-03"), "any other rule keeps its name");
 });

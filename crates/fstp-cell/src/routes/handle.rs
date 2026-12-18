@@ -287,12 +287,22 @@ pub(crate) fn exec_failed(e: &ExecError) -> Reply {
             if let Some(id) = r.rule.spec_id() {
                 o.insert("rule", Value::String(id.to_owned()));
             }
-            if let Some(fstp_domain::RefusalDetail::CapAboveCeiling { p05, p58 }) = r.detail {
-                // I-50 at save names both values as ADR-006 strings
-                // (Daniel's answer of 2026-10-31, M4 design section 15.0).
+            if let Some(detail) = r.detail {
                 let mut v = Object::with_capacity(2);
-                v.insert("P-05", Value::String(p05.amount().to_string()));
-                v.insert("P-58", Value::String(p58.amount().to_string()));
+                match detail {
+                    // I-50 at save names both values as ADR-006 strings
+                    // (Daniel's answer of 2026-10-31, M4 design section 15.0).
+                    fstp_domain::RefusalDetail::CapAboveCeiling { p05, p58 } => {
+                        v.insert("P-05", Value::String(p05.amount().to_string()));
+                        v.insert("P-58", Value::String(p58.amount().to_string()));
+                    }
+                    fstp_domain::RefusalDetail::MinimumOpenPeriodUnreadable => {
+                        v.insert("P-81", Value::String("unreadable".to_owned()));
+                    }
+                    fstp_domain::RefusalDetail::MinimumOpenPeriodBelowProfile => {
+                        v.insert("P-81", Value::String("below_profile".to_owned()));
+                    }
+                }
                 o.insert("values", Value::Object(v));
             }
             Reply {

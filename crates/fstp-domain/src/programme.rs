@@ -24,6 +24,10 @@
 //!   sequence number of the programme and pins the LLM configuration. Its
 //!   model must equal the frozen P-21 primary (R-LA-05, P-21 NOTE 10). The
 //!   call budget is fixed from then on and is display-only (Q14 A).
+//! - `PublishCall` is refused under P-81 when the call would stay open
+//!   for less than P-81 calendar months, from the later of publication
+//!   and `opens` to `deadline` (issue #102). P-81 is live and opaque, so
+//!   stored policy versions without it stay readable and set no minimum.
 //! - Each published call keeps an effective-limits record of P-05 and
 //!   P-13: the publication snapshot plus one numbered tightening per later
 //!   policy edit that lowers the effective P-05 or adds an effective P-13
@@ -50,13 +54,14 @@ use crate::id::{
 };
 use crate::oracle::{Answers, Query};
 use crate::policy::{
-    ExclusionClasses, FrozenPolicy, LiveSnapshot, PolicyVersion, actor_account, require_holder,
+    ExclusionClasses, FrozenPolicy, LiveSnapshot, ParamId, PolicyVersion, actor_account,
+    min_open_period, require_holder,
 };
 use crate::record::{Record, RulesVersion};
 use crate::refusal::{Refusal, RefusalReason, RuleRef};
 use crate::roles::Role;
 use crate::state::{State, UsedId};
-use crate::time::{Timestamp, ZoneName};
+use crate::time::{Timestamp, ZoneName, add_months};
 
 /// The programme states (M4 change D1, interim, pending Daniel).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -633,6 +638,38 @@ fn check_call_fields(
     Ok(())
 }
 
+/// The refusal of a publication whose open period is shorter than P-81.
+const fn p81_refused() -> Refusal {
+    Refusal::new(RuleRef::Param(ParamId::P81), RefusalReason::GuardFailed)
+}
+
+/// Checks P-81 for a publication at `now` of a call with `opens` and
+/// `deadline`: the open period runs from the later of `now` and `opens`
+/// to `deadline`, and lasts at least P-81 calendar months. The exact
+/// boundary passes. Zero checks nothing, and a policy without a readable
+/// P-81 publishes nothing (issue #102; David, 2026-12-17).
+/// TODO(legal): cite the source rule of the minimum open period. Daniel
+/// to confirm the rule, its unit and its value for Horizon Europe.
+fn check_open_period(
+    head: &PolicyVersion,
+    now: Timestamp,
+    opens: Timestamp,
+    deadline: Timestamp,
+) -> Result<(), Refusal> {
+    let months = min_open_period(head)?;
+    // Zero: no minimum, and no check at all, so a call may still publish
+    // after its deadline.
+    if months.get() == 0 {
+        return Ok(());
+    }
+    let start = now.max(opens);
+    let end = add_months(start, months).ok_or_else(p81_refused)?;
+    if deadline < end {
+        return Err(p81_refused());
+    }
+    Ok(())
+}
+
 /// The unpublished call `id` and its programme, or the refusal.
 fn unpublished(state: &State, id: CallId) -> Result<&CallView, Refusal> {
     let view = state.calls.get(id).ok_or_else(unknown)?;
@@ -744,6 +781,7 @@ fn check(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, Refusal
             if *config_model != head.frozen.p21.primary {
                 return Err(Refusal::new(RuleRef::Rla05, RefusalReason::GuardFailed));
             }
+            check_open_period(head, ctx.now, view.opens, view.deadline)?;
             let seq = match state.calls.latest_published_seq(view.programme) {
                 None => CallSeq::FIRST,
                 Some(s) => s

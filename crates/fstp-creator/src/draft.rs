@@ -33,8 +33,8 @@ use fstp_domain::state::{State, UsedId};
 use fstp_guide::StoredTexts;
 use fstp_programme::kinds::{Keyed, KnockOut};
 use fstp_programme::{
-    CompileIds, FIELDS, Field, FieldId, FieldKind, FieldValue, FunderProfile, Narrative,
-    ProgrammeSpec, StoredText, Template, compile,
+    CompileError, CompileIds, FIELDS, Field, FieldId, FieldKind, FieldValue, FunderProfile,
+    Narrative, OpenPeriodRefusal, ProgrammeSpec, StoredText, Template, check_open_period, compile,
 };
 
 use crate::decide::CreatorRefusal;
@@ -265,7 +265,15 @@ fn next_version(
         profile,
         CompileIds::new(head.programme, version, Some(head.id)),
     )
-    .map_err(|_| CreatorRefusal::NothingToSave)?;
+    .map_err(|e| match e {
+        CompileError::OpenPeriodBelowProfile => {
+            CreatorRefusal::OpenPeriod(OpenPeriodRefusal::BelowProfile)
+        }
+        CompileError::CurrencyNotInProfile
+        | CompileError::ProfileMismatch
+        | CompileError::NoPlaceholder(_)
+        | CompileError::Invalid(_) => CreatorRefusal::NothingToSave,
+    })?;
     if !compiled.ledger_ready() {
         return Err(CreatorRefusal::NothingToSave);
     }
@@ -337,6 +345,8 @@ pub(crate) fn start_policy(
             if s.currency != head.currency || !same_profile {
                 return Err(CreatorRefusal::NothingToSave);
             }
+            // P-81 NOTE 11: before a restart could fill a source's gap.
+            check_open_period(s).map_err(CreatorRefusal::OpenPeriod)?;
             let saved_policy = draft
                 .fields()
                 .keys()

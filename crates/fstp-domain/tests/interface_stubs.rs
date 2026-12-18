@@ -718,6 +718,16 @@ fn pos(minor: i64) -> PosAmount {
     clippy::panic,
     reason = "a fixed synthetic fixture that cannot be built fails the test"
 )]
+fn no_minimum() -> OpaqueValue {
+    let v = fstp_json::parse_str(r#"{"months":0}"#).unwrap_or_else(|e| panic!("{e:?}"));
+    OpaqueValue::from_value(&v).unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+/// The text `s` as an opaque value.
+#[allow(
+    clippy::panic,
+    reason = "a fixed synthetic fixture that cannot be built fails the test"
+)]
 fn opaque(s: &str) -> OpaqueValue {
     OpaqueValue::from_value(&fstp_json::Value::String(s.to_owned()))
         .unwrap_or_else(|e| panic!("opaque value: {e:?}"))
@@ -848,6 +858,7 @@ fn policy_version(id: u128, programme: ProgrammeId, p77: McpBindingActions) -> P
             opaque: LIVE_OPAQUE
                 .iter()
                 .map(|p| (*p, opaque(&format!("synthetic {}", p.spec_id()))))
+                .chain([(ParamId::P81, no_minimum())])
                 .collect(),
         },
     }

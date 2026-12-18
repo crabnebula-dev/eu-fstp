@@ -111,10 +111,11 @@ const ELFA_KNOCK_OUTS: [&str; 3] = [
 const SECOND: i64 = 1_000_000;
 /// One day, in microseconds.
 const DAY: i64 = 86_400 * SECOND;
-/// 2026-09-01T08:00:00Z: the programme and its people.
-const T_SETUP: i64 = 1_788_249_600 * SECOND;
-/// 2026-09-15T00:00:00Z: the call opens.
-const CALL_OPENS: i64 = 1_789_430_400 * SECOND;
+/// 2026-08-20T08:00:00Z: the programme and its people.
+const T_SETUP: i64 = 1_787_212_800 * SECOND;
+/// 2026-08-25T00:00:00Z: the call opens, more than the two months of P-81
+/// before [`DEADLINE`].
+const CALL_OPENS: i64 = 1_787_616_000 * SECOND;
 /// 2026-10-29T11:00:00Z, noon in Brussels: the call deadline.
 const DEADLINE: i64 = 1_793_271_600 * SECOND;
 /// 2026-10-01T09:00:00Z: the drafts.

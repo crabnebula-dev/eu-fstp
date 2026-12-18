@@ -137,6 +137,10 @@ pub struct Template {
     pub spec: ProgrammeSpec,
 }
 
+/// The version of the SuperSAFE template. Version 1 set no P-81 and no
+/// longer ships (issue #102; David, 2026-12-17).
+const SUPERSAFE_VERSION: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
+
 /// The templates shipped with the platform.
 pub fn shipped_templates() -> Result<Vec<Template>, DecodeError> {
     let fixture = supersafe_fixture()?;
@@ -146,7 +150,7 @@ pub fn shipped_templates() -> Result<Vec<Template>, DecodeError> {
     }
     Ok(vec![Template {
         id: SUPERSAFE_TEMPLATE,
-        version: NonZeroU32::MIN,
+        version: SUPERSAFE_VERSION,
         name: "SuperSAFE",
         publisher: Publisher::Platform,
         profile: FunderProfile::horizon_europe().reference(),
@@ -187,7 +191,7 @@ mod tests {
             Err(e) => panic!("{e}"),
         };
         let [t] = templates.as_slice() else {
-            panic!("expected one shipped template");
+            panic!("expected one template");
         };
         let want: BTreeSet<FieldId> = fixture.synthetic.keys().copied().collect();
         assert!(!want.is_empty());

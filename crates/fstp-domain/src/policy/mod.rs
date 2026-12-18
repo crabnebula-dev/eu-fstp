@@ -50,7 +50,7 @@ use crate::refusal::{Refusal, RefusalReason, RuleRef};
 use crate::roles::{CoolingOff, Role};
 use crate::scoring::Criteria;
 use crate::state::{State, UsedId};
-use crate::time::{Days, Timestamp};
+use crate::time::{Days, Months, Timestamp};
 
 pub mod activation;
 
@@ -433,7 +433,8 @@ fn same_currency(a: NonNegAmount, c: Currency, p: ParamId) -> Result<(), Refusal
 /// - a repeated P-09 criterion;
 /// - P-05 above P-58 (I-50);
 /// - a frozen parameter missing from the snapshot, or a key in either
-///   opaque map that does not belong there (I-12).
+///   opaque map that does not belong there (I-12);
+/// - P-81 missing or not readable (issue #102; David, 2026-12-17).
 pub fn validate(v: &PolicyVersion) -> Result<Vec<ValidationWarning>, Refusal> {
     let f = &v.frozen;
     let l = &v.live;
@@ -488,6 +489,7 @@ pub fn validate(v: &PolicyVersion) -> Result<Vec<ValidationWarning>, Refusal> {
     if l.opaque.keys().any(|k| !is_live_opaque(*k)) {
         return Err(Refusal::new(RuleRef::I12, RefusalReason::InvalidValue));
     }
+    let _ = min_open_period(v)?;
 
     let mut warnings = Vec::new();
     if above(f.p04.max(), l.p05, ParamId::P04)? {
@@ -497,6 +499,27 @@ pub fn validate(v: &PolicyVersion) -> Result<Vec<ValidationWarning>, Refusal> {
         warnings.push(ValidationWarning::P39AboveP03);
     }
     Ok(warnings)
+}
+
+/// The P-81 minimum call open period of `v`, from its live value
+/// `{"months":N}` as `fstp-programme` records it. A missing value and one
+/// that does not read are refused alike (issue #102).
+pub(crate) fn min_open_period(v: &PolicyVersion) -> Result<Months, Refusal> {
+    v.live
+        .opaque
+        .get(&ParamId::P81)
+        .and_then(|value| fstp_json::parse_str(value.as_str()).ok())
+        .as_ref()
+        .and_then(fstp_json::Value::as_object)
+        .filter(|o| o.len() == 1)
+        .and_then(|o| o.get("months"))
+        .and_then(fstp_json::Value::as_u64)
+        .and_then(|m| u8::try_from(m).ok())
+        .map(Months::new)
+        .ok_or(
+            invalid(ParamId::P81)
+                .naming(crate::refusal::RefusalDetail::MinimumOpenPeriodUnreadable),
+        )
 }
 
 // ---------------------------------------------------------------------------

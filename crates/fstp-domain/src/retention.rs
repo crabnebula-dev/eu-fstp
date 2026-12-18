@@ -155,7 +155,7 @@ pub fn add_years(t: Timestamp, years: NonZeroU8) -> Option<Timestamp> {
 }
 
 /// Whether `y` is a leap year of the Gregorian calendar.
-fn leap(y: i64) -> bool {
+pub(crate) fn leap(y: i64) -> bool {
     y.rem_euclid(4) == 0 && (y.rem_euclid(100) != 0 || y.rem_euclid(400) == 0)
 }
 

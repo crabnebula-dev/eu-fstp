@@ -57,6 +57,13 @@ fn text_ref(n: u128) -> TextRef {
     TextRef::new(TextId::from_raw(n), ContentDigest::from_bytes(d))
 }
 
+/// P-81 at zero months: no minimum open period.
+fn no_minimum() -> OpaqueValue {
+    let v = fstp_json::parse_str(r#"{"months":0}"#).unwrap_or_else(|e| panic!("{e:?}"));
+    OpaqueValue::from_value(&v).unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+/// The text `s` as an opaque value.
 fn opaque(s: &str) -> OpaqueValue {
     OpaqueValue::from_value(&fstp_json::Value::String(s.to_owned())).unwrap()
 }
@@ -172,6 +179,7 @@ fn first_version() -> PolicyVersion {
             opaque: LIVE_OPAQUE
                 .iter()
                 .map(|p| (*p, opaque(&format!("synthetic {}", p.spec_id()))))
+                .chain([(ParamId::P81, no_minimum())])
                 .collect(),
         },
     }

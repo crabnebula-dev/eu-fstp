@@ -313,16 +313,17 @@ const OPENS: i64 = 11 * DAY;
 const T_DRAFT: i64 = 12 * DAY;
 /// The cell clock of a world whose call is still open.
 const NOW_OPEN: i64 = 13 * DAY;
-/// The call deadline.
-const DEADLINE: i64 = 14 * DAY;
+/// The call deadline: over two months after the opening, the minimum of the
+/// Horizon Europe profile (P-81).
+const DEADLINE: i64 = 74 * DAY;
 /// The evaluation, after the deadline.
-const T_EVAL: i64 = 15 * DAY;
+const T_EVAL: i64 = 75 * DAY;
 /// The cell clock of a world whose call is closed.
-const NOW_CLOSED: i64 = 18 * DAY;
+const NOW_CLOSED: i64 = 78 * DAY;
 /// The first milestone start of every plan.
-const MILESTONE_START: i64 = 20 * DAY;
+const MILESTONE_START: i64 = 80 * DAY;
 /// The cell clock once execution started.
-const NOW_EXECUTING: i64 = 21 * DAY;
+const NOW_EXECUTING: i64 = 81 * DAY;
 /// The deadline of the future call of NOTE 7.
 const FUTURE_DEADLINE: i64 = 400 * DAY;
 
@@ -2027,7 +2028,7 @@ fn pending_narratives(seed: &Seeder, p: ProgrammeId) -> Result<Vec<String>, Stri
     let template = fstp_programme::shipped_templates()
         .map_err(|e| format!("templates: {e:?}"))?
         .into_iter()
-        .find(|t| t.id == fstp_programme::SUPERSAFE_TEMPLATE && t.version.get() == 1)
+        .find(|t| t.id == fstp_programme::SUPERSAFE_TEMPLATE)
         .ok_or("no SuperSAFE template")?;
     let state = seed.ports.engine.state();
     let d = state
@@ -4999,7 +5000,7 @@ mod tests {
     fn t_authz_matrix_harness_days_are_calendar_days() {
         assert_eq!(day_of(0), "1970-01-01");
         assert_eq!(day_of(31 * DAY), "1970-02-01");
-        assert_eq!(day_of(MILESTONE_START), "1970-01-21");
+        assert_eq!(day_of(MILESTONE_START), "1970-03-22");
     }
 
     /// I-87, R-PB-04, M4 design section 3.10 "Routes": the web channels

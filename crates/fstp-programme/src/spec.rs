@@ -20,7 +20,7 @@ use fstp_domain::policy::{EffectiveScoreRule, McpBindingActions, ReadAccess, Rev
 use fstp_domain::refusal::RuleRef;
 use fstp_domain::roles::CoolingOff;
 use fstp_domain::rules::ParamId;
-use fstp_domain::time::Days;
+use fstp_domain::time::{Days, Months};
 use fstp_json::{FromJsonError, FromJsonErrorKind, ParseError, Value};
 use fstp_money::{AmountRange, Currency, NonNegAmount, Percent};
 
@@ -140,9 +140,12 @@ fn missing(key: &'static str) -> FromJsonError {
 
 /// The step members added after specs were first stored, as
 /// `(step, member)`. A spec or template text written before one existed
-/// lacks it, and it decodes as a gap (ADR-034 section 3). Every other
+/// lacks it, and it decodes as a gap (ADR-034 section 3, issue #102). Every other
 /// member stays required.
-const ADDED_LATER: &[(&str, &str)] = &[("funder", "coordinator_contact")];
+const ADDED_LATER: &[(&str, &str)] = &[
+    ("funder", "coordinator_contact"),
+    ("evaluation", "p81_min_open_period"),
+];
 
 /// Decodes the step member `key` of the step object `o` of step `step`:
 /// `null` is a gap, and so is a missing member of [`ADDED_LATER`].
@@ -445,7 +448,7 @@ programme_fields! {
         p26_licences: P26(SortedSet<Licence>), Policy, [P26], importable true, bound [];
     }
     /// Step 5, evaluation: P-01 to P-03, P-06 to P-11, P-14 to P-16, P-21,
-    /// P-23, P-24, P-28, P-39, P-42, P-75, P-77.
+    /// P-23, P-24, P-28, P-39, P-42, P-75, P-77, P-81.
     evaluation: EvaluationStep = Evaluation(5) {
         #[doc = "P-01: criteria, weights and score scale."]
         p01_criteria: P01(ScoringCriteria), Policy, [P01], importable true, bound [I08, Rev03];
@@ -487,6 +490,8 @@ programme_fields! {
         p75_agent_content_reads: P75(bool), Policy, [P75], importable false, bound [];
         #[doc = "P-77: binding actions through MCP."]
         p77_mcp_binding_actions: P77(McpBindingActions), Policy, [P77], importable false, bound [Rmc05];
+        #[doc = "P-81: minimum call open period in calendar months, checked at publication."]
+        p81_min_open_period: P81(Months), Policy, [P81], importable true, bound [];
     }
     /// Step 6, money: P-04, P-05, P-27, P-34, P-36, P-59, P-65 to P-67,
     /// the amount criteria.

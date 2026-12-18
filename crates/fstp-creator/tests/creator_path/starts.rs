@@ -24,7 +24,7 @@ const Q: ProgrammeId = ProgrammeId::from_raw(8);
 fn supersafe_start() -> StartingPoint {
     StartingPoint::Template {
         template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
-        version: 1,
+        version: 2,
     }
 }
 
@@ -292,7 +292,7 @@ fn r_pg_02_adr007_p09_template_wording_is_accepted_as_stored_texts() {
         accepted.provenance,
         Provenance::Template {
             template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
-            version: 1,
+            version: 2,
         }
     );
 
@@ -503,4 +503,23 @@ fn r_pg_02_restart_keeps_accepted_narrative_where_it_still_exists() {
     assert!(unset(&cell, FieldId::ProgrammeNarrative));
     assert!(!unset(&cell, FieldId::ProgrammeScope), "the save is kept");
     assert!(unset(&cell, FieldId::P01), "the template's P-01 goes");
+}
+
+/// R-PG-02, P-81: version 1 of the SuperSAFE template, which set no P-81,
+/// no longer ships, so no draft starts from it.
+#[test]
+fn r_pg_02_p81_template_version_1_is_refused() {
+    let mut cell = forged();
+    let entries = cell.entries.len();
+    let cmd = CreatorCommand::ApplyStart {
+        programme: P,
+        base: cell.head(),
+        start: StartingPoint::Template {
+            template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
+            version: 1,
+        },
+    };
+    let got = cell.run(&cmd, M1);
+    assert_eq!(got, Err(Fail::Creator(CreatorRefusal::UnknownSource)));
+    assert_eq!(cell.entries.len(), entries);
 }

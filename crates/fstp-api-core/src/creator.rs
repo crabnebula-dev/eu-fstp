@@ -111,7 +111,7 @@ pub(crate) const PREVIEWS: [&str; 3] = ["guide", "public", "contract"];
 
 /// The shipped template catalogue: id, version and name, as
 /// `fstp_programme::shipped_templates` holds it (module documentation).
-pub(crate) const SHIPPED_TEMPLATES: &[(u128, u32, &str)] = &[(1, 1, "SuperSAFE")];
+pub(crate) const SHIPPED_TEMPLATES: &[(u128, u32, &str)] = &[(1, 2, "SuperSAFE")];
 
 /// One creator, bridge or import operation that a person sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

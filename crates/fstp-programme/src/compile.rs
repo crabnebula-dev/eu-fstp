@@ -33,7 +33,7 @@ use crate::kinds::{
     ActivityType, ExclusionClass, Inference, Keyed, KnockOut, NamedCriterion, ProximityEntry,
     ProximityLists, ScoringCriteria,
 };
-use crate::profile::FunderProfile;
+use crate::profile::{FunderProfile, TENANT_PREFIX};
 use crate::spec::{FIELDS, Field, FieldId, FieldKind, FieldValue, ProgrammeSpec, canonical};
 use crate::value::{
     Codec, INLINE_TEXT, Licence, ModelName, Narrative, ReviewerMinimum, SortedSet, Token,
@@ -176,6 +176,8 @@ pub enum CompileError {
     /// The field's value does not fit the policy. Decoding prevents this,
     /// so it signals a value built outside the decoders.
     Invalid(FieldId),
+    /// P-81 is below the minimum open period of the profile (NOTE 11).
+    OpenPeriodBelowProfile,
 }
 
 impl core::fmt::Display for CompileError {
@@ -185,6 +187,9 @@ impl core::fmt::Display for CompileError {
             CompileError::ProfileMismatch => f.write_str("P-53 names another funder profile"),
             CompileError::NoPlaceholder(id) => write!(f, "no placeholder for {id:?}"),
             CompileError::Invalid(id) => write!(f, "{id:?} does not fit the policy"),
+            CompileError::OpenPeriodBelowProfile => {
+                f.write_str("P-81 is below the minimum of the funder profile")
+            }
         }
     }
 }
@@ -206,12 +211,16 @@ pub fn compile(
         // Daniel, 2026-11-15 (late): a programme may pin a tenant-owned
         // copy. Its id starts with `tenant-`, so it never names a shipped
         // profile, and the readers resolve it in the tenant fold.
-        && !p.profile.as_str().starts_with("tenant-")
+        && !p.profile.as_str().starts_with(TENANT_PREFIX)
         // ADR-036 section 8 (Daniel, 2026-11-23): a pin of a version this
         // profile replaces compiles, and moves to this profile below.
         && !profile.replaces(p)
     {
         return Err(CompileError::ProfileMismatch);
+    }
+    if matches!(spec.get(FieldId::P81), Field::Set(FieldValue::P81(m)) if m < profile.min_open_period())
+    {
+        return Err(CompileError::OpenPeriodBelowProfile);
     }
     let mut spec = std::borrow::Cow::Borrowed(spec);
     if let Field::Set(p) = &spec.funder.p53_funder_profile
