@@ -156,7 +156,8 @@ pub fn shipped_templates() -> Result<Vec<Template>, DecodeError> {
 ///
 /// - Version 1 set no P-81 and no longer ships (issue #102; David,
 ///   2026-12-17).
-/// - Version 2: SuperSAFE with P-81, before P-80.
+/// - Version 2: SuperSAFE with P-81, before P-80. It only replays the starts
+///   recorded from it: a new start takes version 3.
 /// - Version 3: adds P-80 (decided 2026-12-16).
 pub fn shipped_template_versions() -> Result<Vec<Template>, DecodeError> {
     let fixture = supersafe_fixture()?;

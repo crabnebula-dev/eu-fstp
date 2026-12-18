@@ -75,6 +75,15 @@ pub(crate) fn shipped_template(template: TemplateId, version: u32) -> Option<Tem
         .find(|t| t.id.raw() == template.raw() && t.version.get() == version)
 }
 
+/// Whether the catalogue offers `template` at `version` to a new start.
+/// Only the current version of a shipped template is offered.
+pub(crate) fn is_offered(template: TemplateId, version: u32) -> bool {
+    fstp_programme::shipped_templates().is_ok_and(|ts| {
+        ts.iter()
+            .any(|t| t.id.raw() == template.raw() && t.version.get() == version)
+    })
+}
+
 /// Whether `template` names a shipped template at any version, so a
 /// tenant-private template cannot take its id.
 pub(crate) fn is_shipped(template: TemplateId) -> bool {

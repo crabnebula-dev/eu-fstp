@@ -260,6 +260,15 @@ pub(crate) fn decide_with<F: ReadFacts + ?Sized>(
             {
                 return Err(CreatorRefusal::UnknownSource);
             }
+            // R-PG-02: a new start takes a shipped template at the version the
+            // catalogue offers. An older version only replays the starts the
+            // ledger recorded from it.
+            if let StartingPoint::Template { template, version } = start
+                && draft::is_shipped(*template)
+                && !draft::is_offered(*template, *version)
+            {
+                return Err(CreatorRefusal::UnknownSource);
+            }
             // A start writes the whole draft policy in one core
             // `EditPolicy` (design 3.2).
             let head =

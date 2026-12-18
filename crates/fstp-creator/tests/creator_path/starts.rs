@@ -28,26 +28,57 @@ fn supersafe_start() -> StartingPoint {
     }
 }
 
-/// R-PG-02, P-80: a start recorded from version 2 of the SuperSAFE
-/// template replays as it was recorded. It set no P-80, since the template
-/// had none then. A start from the current version sets it.
+/// The SuperSAFE template start at `version`.
+fn supersafe_at(version: u32) -> StartingPoint {
+    StartingPoint::Template {
+        template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
+        version,
+    }
+}
+
+/// R-PG-02, P-80: a new start from version 2 of the SuperSAFE template is
+/// refused, since only version 3 is offered, and nothing is appended.
+#[test]
+fn r_pg_02_p80_a_new_start_from_template_version_2_is_refused() {
+    let mut cell = forged();
+    let entries = cell.entries.len();
+    let cmd = CreatorCommand::ApplyStart {
+        programme: P,
+        base: cell.head(),
+        start: supersafe_at(2),
+    };
+    assert_eq!(
+        cell.run(&cmd, M1),
+        Err(Fail::Creator(CreatorRefusal::UnknownSource))
+    );
+    assert_eq!(cell.entries.len(), entries);
+}
+
+/// R-PG-02, P-80: a start recorded in the ledger from version 2 of the
+/// SuperSAFE template replays as it was recorded. It set no P-80, since
+/// the template had none then. A start from the current version sets it.
 #[test]
 fn r_pg_02_p80_recorded_start_replays_at_its_own_template_version() {
-    let started = |version: u32| {
-        let mut cell = forged();
-        let cmd = CreatorCommand::ApplyStart {
-            programme: P,
-            base: cell.head(),
-            start: StartingPoint::Template {
-                template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
-                version,
-            },
-        };
-        cell.run(&cmd, M1).unwrap_or_else(|f| panic!("{f:?}"));
-        cell.creator.draft(P).unwrap().set_fields()
+    let mut older = forged();
+    let recorded = CreatorRecord::StartApplied {
+        programme: P,
+        revision: older.head(),
+        start: supersafe_at(2),
+        by: M1,
     };
-    let (older, current) = (started(2), started(3));
+    let at = older.ctx(M1).now;
+    older.append(&[Rec::Creator(recorded)], at);
+    let older = older.creator.draft(P).unwrap().set_fields();
+    let mut cell = forged();
+    let cmd = CreatorCommand::ApplyStart {
+        programme: P,
+        base: cell.head(),
+        start: supersafe_at(3),
+    };
+    cell.run(&cmd, M1).unwrap_or_else(|f| panic!("{f:?}"));
+    let current = cell.creator.draft(P).unwrap().set_fields();
     assert!(!older.contains(&FieldId::P80), "version 2 had no P-80");
+    assert!(older.contains(&FieldId::P81), "version 2 sets P-81");
     assert!(current.contains(&FieldId::P80));
     let mut without = current;
     without.remove(&FieldId::P80);
