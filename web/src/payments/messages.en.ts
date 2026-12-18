@@ -174,6 +174,8 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
   "pay.deliverables.submit": "Record the decision for milestone {m}",
   "pay.deliverables.err": "Give a reason when you ask for changes or reject.",
   "pay.deliverables.done": "The decision on the deliverables is recorded.",
+  "pay.deliverables.rejected_finance":
+    "The deliverables of a milestone were rejected, so this request cannot be paid. The grantee can withdraw it, or the programme manager can close it.",
   "pay.deliverables.waits":
     "The payment can be approved once the committee has accepted the deliverables of every approved line. You cannot approve a payment whose deliverables you accepted.",
   // R-PR-14: the FSTP coordinator accepts the milestones before finance approves.

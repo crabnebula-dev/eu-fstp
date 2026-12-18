@@ -328,3 +328,20 @@ test("r_pr_13_a_failed_refresh_is_not_a_handoff", async () => {
   await new Promise((r) => setTimeout(r, 20));
   assert(fakeDocument.getElementById("pay-deliverables-form-8") !== null, "milestone 8 can be decided");
 });
+
+/** R-PR-13, I-98: finance reads that a request with rejected deliverables cannot be paid, never that it waits, also when the rejected milestone ended at zero. */
+test("r_pr_13_finance_reads_that_a_rejected_request_cannot_be_paid", async () => {
+  const rejected = { milestone: "7", status: "rejected", acceptances: 0, needed: 1, accepted_by_me: false, reason: null, reason_failed: false };
+  for (const approved of ["60.00", "0.00"]) {
+    await open("/app/grants/3/payments/41", {
+      "GET /grants/3/payment-requests": [request("41", approved, { deliverables: [rejected] })],
+    });
+    const callout = fakeDocument.getElementById("pay-approve-waits");
+    assert(callout !== null, "the finance callout");
+    eq(callout.getAttribute("data-callout"), "deliverables-rejected", approved);
+    const said = callout.textContent ?? "";
+    assert(said.includes("cannot be paid") && said.includes("withdraw") && said.includes("close"), said);
+    assert(!said.includes("can be approved once"), said);
+    assert(fakeDocument.getElementById("pay-approve-submit") === null, "no approval");
+  }
+});

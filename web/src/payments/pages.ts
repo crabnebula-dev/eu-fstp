@@ -635,9 +635,12 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
     }
     if (r.status === "ACCEPTED" && can(roles, "finance_approver")) {
       // I-98, I-99: the approval opens once the committee accepted the deliverables and the
-      // FSTP coordinator then accepted the milestones (R-PR-14).
+      // FSTP coordinator then accepted the milestones (R-PR-14). Rejected deliverables close it
+      // for good, so finance reads why instead of a wait (R-PR-13).
       body.push(
-        !deliverablesReady(r)
+        deliverablesRejected(r)
+          ? h("p", { id: "pay-approve-waits", "data-callout": "deliverables-rejected" }, [t.label("pay.deliverables.rejected_finance")])
+          : !deliverablesReady(r)
           ? h("p", { id: "pay-approve-waits", "data-callout": "deliverables-open" }, [t.label("pay.deliverables.waits")])
           : !r.milestones_accepted
             ? h("p", { id: "pay-approve-waits", "data-callout": "milestones-open" }, [t.label("pay.milestones.waits")])
