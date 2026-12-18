@@ -142,7 +142,7 @@ mod tests {
             assert!(y.starts_with(SYNTHETIC_MARKER), "{y}");
             replaced += 1;
         }
-        assert_eq!(replaced, 2);
+        assert_eq!(replaced, 3);
         assert!(!shipped.guide_template().contains(SYNTHETIC_MARKER));
     }
 
