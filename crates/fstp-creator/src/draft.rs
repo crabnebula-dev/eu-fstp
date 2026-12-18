@@ -66,12 +66,22 @@ pub(crate) fn kind(field: FieldId) -> Option<FieldKind> {
     field.spec().map(|s| s.kind)
 }
 
-/// The shipped template `template` at `version`, if one ships.
+/// The shipped template `template` at `version`, if one ever shipped. A
+/// start in the ledger may name an older version.
 pub(crate) fn shipped_template(template: TemplateId, version: u32) -> Option<Template> {
-    fstp_programme::shipped_templates()
+    fstp_programme::shipped_template_versions()
         .ok()?
         .into_iter()
         .find(|t| t.id.raw() == template.raw() && t.version.get() == version)
+}
+
+/// Whether the catalogue offers `template` at `version` to a new start.
+/// Only the current version of a shipped template is offered.
+pub(crate) fn is_offered(template: TemplateId, version: u32) -> bool {
+    fstp_programme::shipped_templates().is_ok_and(|ts| {
+        ts.iter()
+            .any(|t| t.id.raw() == template.raw() && t.version.get() == version)
+    })
 }
 
 /// Whether `template` names a shipped template at any version, so a

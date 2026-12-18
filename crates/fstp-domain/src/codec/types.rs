@@ -36,7 +36,9 @@ use crate::id::{
     TeamInvitationId, TextId, TextRef, VaultEpoch,
 };
 use crate::oracle::QueryKind;
-use crate::payment::{CheckKind, CheckPhase, CheckResult, LineEvidence, PaymentKind, PaymentLine};
+use crate::payment::{
+    CheckKind, CheckPhase, CheckResult, DeliverableOutcome, LineEvidence, PaymentKind, PaymentLine,
+};
 use crate::policy::activation::ReportDigest;
 use crate::policy::{
     AgentContentAccess, EffectiveScoreRule, ExclusionClasses, FunderProfileRef, InferenceBinding,
@@ -670,7 +672,8 @@ every! {
         P17, P18, P19, P20, P21, P22, P23, P24, P25, P26, P27, P28, P29, P30, P31, P32,
         P33, P34, P35, P36, P37, P38, P39, P40, P41, P42, P43, P44, P45, P46, P47, P48,
         P49, P50, P51, P52, P53, P54, P55, P56, P57, P58, P59, P60, P61, P62, P63, P64,
-        P65, P66, P67, P68, P69, P70, P71, P72, P73, P74, P75, P76, P77, P78, P79, P81,
+        P65, P66, P67, P68, P69, P70, P71, P72, P73, P74, P75, P76, P77, P78, P79, P80,
+        P81,
     }
 }
 
@@ -678,8 +681,8 @@ every! {
     /// Every rule except `Param`, whose rules are `PARAMS`.
     FIXED_RULES: [RuleRef; RuleRef::ALL_FIXED] by rule_name {
         I01, I02, I03, I04, I05, I06, I07, I08, I09, I10, I11, I12, I13, I14, I15, I18,
-        I23, I31, I32, I33, I34, I35, I36, I37, I41, I42, I50, I52, I64, I65, I66, I67, I78, I84, I85,
-        Sod01, Sod02, Sod03, Sod04, Sod05, Sod06, Sod07, Sod09, Sod10, Sod11, Sod12,
+        I23, I31, I32, I33, I34, I35, I36, I37, I41, I42, I50, I52, I64, I65, I66, I67, I78, I84, I85, I98, I99,
+        Sod01, Sod02, Sod03, Sod04, Sod05, Sod06, Sod07, Sod09, Sod10, Sod11, Sod12, Sod19, Sod20,
         Rpc01, Rpc02, Rpc03, Rsb01, Rsb02, Rsb03, Rsb04, Rsb05,
         Rev01, Rev02, Rev03, Rev05, Rev06, Rev07, Rev08, Rev09, Rir01, Rir02, Rir04,
         Rng02, Rng03, Rng05, Rng06, Rcf02, Rcf04, Rac01, Ran01, Rla03, Rla05, Rex04, Rpr04, Rmc05,
@@ -805,6 +808,8 @@ const fn rule_name(r: RuleRef) -> &'static str {
         | RuleRef::I78
         | RuleRef::I84
         | RuleRef::I85
+        | RuleRef::I98
+        | RuleRef::I99
         | RuleRef::Sod01
         | RuleRef::Sod02
         | RuleRef::Sod03
@@ -816,6 +821,8 @@ const fn rule_name(r: RuleRef) -> &'static str {
         | RuleRef::Sod10
         | RuleRef::Sod11
         | RuleRef::Sod12
+        | RuleRef::Sod19
+        | RuleRef::Sod20
         | RuleRef::Rpc01
         | RuleRef::Rpc02
         | RuleRef::Rpc03
@@ -927,6 +934,15 @@ tagged_enum! {
     fields { Milestone {} }
     money {}
     tuple { Hardship(evidence) }
+    flat {}
+    flat_money {}
+}
+
+tagged_enum! {
+    DeliverableOutcome;
+    fields { Accepted {} }
+    money {}
+    tuple { ChangesRequested(reason), Rejected(reason) }
     flat {}
     flat_money {}
 }

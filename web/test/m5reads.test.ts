@@ -188,6 +188,7 @@ const LINE_REVIEW = {
   kind: "milestone",
   submission_checks: true,
   acceptance_checks: false,
+  deliverables: [{ milestone: "7", status: "open", acceptances: 0, needed: 1, accepted_by_me: false, reason: null, reason_failed: false }],
   lines: [
     {
       line: "11",
@@ -225,6 +226,8 @@ test("r_pr_08_reviewer_reaches_the_line_review_by_clicking", async () => {
   assert(t.includes("https://forge.example/synthetic/repo") && t.includes("MIT") && t.includes("SYNTHETIC DELIVERY REPORT"), "the evidence");
   assert(t.includes("Line review"), "the line review section");
   assert(fakeDocument.getElementById("pay-review-form-11") !== null, "the decision form of line 11");
+  assert(fakeDocument.getElementById("pay-deliverables-form-7") !== null, "R-PR-13: the deliverables decision of milestone 7");
+  assert(t.includes("Waiting for review: 0 of 1 acceptances"), "R-PR-13: the deliverables status in words");
   assert(t.includes("Back to Operations"), "the way back is Operations, not the payments list");
   assert(!/bank|iban|payee/i.test(t), "I-86: nothing about bank details");
 });

@@ -137,26 +137,49 @@ pub struct Template {
     pub spec: ProgrammeSpec,
 }
 
-/// The version of the SuperSAFE template. Version 1 set no P-81 and no
-/// longer ships (issue #102; David, 2026-12-17).
-const SUPERSAFE_VERSION: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
-
-/// The templates shipped with the platform.
+/// The templates shipped with the platform, each at its current version.
 pub fn shipped_templates() -> Result<Vec<Template>, DecodeError> {
+    let mut out: Vec<Template> = Vec::new();
+    for t in shipped_template_versions()? {
+        out.retain(|x| x.id != t.id);
+        out.push(t);
+    }
+    Ok(out)
+}
+
+/// Every version of every template the platform shipped, oldest first.
+///
+/// A shipped version never changes: a ledger may hold a start from it, and
+/// the creator replays that start from the version it names. A new field in
+/// the SuperSAFE fixture therefore comes with a new version here, and the
+/// older versions leave it unset.
+///
+/// - Version 1 set no P-81 and no longer ships (issue #102; David,
+///   2026-12-17).
+/// - Version 2: SuperSAFE with P-81, before P-80. It only replays the starts
+///   recorded from it: a new start takes version 3.
+/// - Version 3: adds P-80 (decided 2026-12-16).
+pub fn shipped_template_versions() -> Result<Vec<Template>, DecodeError> {
     let fixture = supersafe_fixture()?;
     let mut spec = fixture.spec;
     for f in fixture.synthetic.keys() {
         spec.unset(*f);
     }
-    Ok(vec![Template {
+    let version = |version: NonZeroU32, spec: ProgrammeSpec| Template {
         id: SUPERSAFE_TEMPLATE,
-        version: SUPERSAFE_VERSION,
+        version,
         name: "SuperSAFE",
         publisher: Publisher::Platform,
         profile: FunderProfile::horizon_europe().reference(),
         licence: None,
         spec,
-    }])
+    };
+    let mut before_p80 = spec.clone();
+    before_p80.unset(FieldId::P80);
+    Ok(vec![
+        version(NonZeroU32::MIN.saturating_add(1), before_p80),
+        version(NonZeroU32::MIN.saturating_add(2), spec),
+    ])
 }
 
 /// The canonical text of a template's spec, for its content digest.

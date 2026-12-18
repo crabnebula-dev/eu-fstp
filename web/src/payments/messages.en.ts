@@ -22,6 +22,8 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
   "pay.request.plain": "Payment request",
   "pay.request.hardship": "Hardship request",
   "pay.request.ref": "Reference {id}",
+  "pay.request.line_approved": "Milestone {m}: {amount} EUR approved",
+  "pay.request.line_requested": "Milestone {m}: {amount} EUR requested",
   "pay.kind.milestone": "Milestone claim",
   "pay.kind.hardship": "Hardship contribution",
   "pay.lines": "{n} lines",
@@ -87,7 +89,7 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
     "The grantee acts next: they correct the evidence and resubmit, or withdraw the request. If the deliverable is on a forge the platform does not reach yet, the platform operator adds that forge first.",
   "pay.detail.edit": "Edit and resubmit",
   "pay.withdraw.heading": "Withdraw the request",
-  "pay.withdraw.intro": "You can withdraw a request until it is accepted. A new request needs new evidence.",
+  "pay.withdraw.intro": "You can withdraw a request until its payment is released. Its amounts become available again, and a new request needs new evidence.",
   "pay.withdraw.submit": "Withdraw the request",
   "pay.withdraw.done": "The request is withdrawn.",
   "pay.review.heading": "Line review",
@@ -133,11 +135,50 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
   "pay.reviewer.back": "Back to Operations",
   "pay.reviewer.grant": "Grant overview of proposal {id}",
   "pay.reviewer.intro": "You are an assigned reviewer of this grant. Check the evidence of each line, then record a decision per line.",
-  "pay.reviewer.complete": "The line review of this request is complete. It now waits for the finance approver.",
+  "pay.reviewer.next.coordinator":
+    "Your decision is recorded. The committee review of this request is complete. The FSTP coordinator accepts its milestones next.",
+  "pay.reviewer.next.reviewer":
+    "Your decision is recorded. The deliverables of this request still need the acceptance of another assigned reviewer, who acts next.",
+  "pay.reviewer.next.grantee": "Your decision is recorded. The request went back to the grantee with your reason. The grantee acts next.",
+  "pay.reviewer.next.rejected":
+    "Your decision is recorded. The deliverables of a milestone were rejected, so this request cannot be paid. The grantee can withdraw it and submit a new one.",
+  "pay.reviewer.next.zero": "Your decision is recorded. No line was approved, so nothing is paid on this request. The grantee can submit a new one.",
+  "pay.reviewer.recorded": "Your decision is recorded.",
+  "pay.reviewer.retry": "Load the request again",
   "pay.reviewer.left":
     "This request is no longer waiting for your review. The automated checks may have failed, or the request went back to the grantee. The grantee acts next.",
   "pay.reviewer.location": "Deliverable location",
   "pay.reviewer.release": "Release",
   "pay.reviewer.licence": "Licence",
   "pay.reviewer.report": "Report",
+  // R-PR-13: the committee outcome on the deliverables of each milestone.
+  "pay.deliverables.caption": "Deliverables",
+  "pay.deliverables.col_status": "Committee review",
+  "pay.deliverables.open": "Waiting for review: {n} of {of} acceptances",
+  "pay.deliverables.accepted": "Accepted: {n} of {of} acceptances",
+  "pay.deliverables.not_required": "No review needed. No amount was approved for this milestone.",
+  "pay.deliverables.unknown": "The platform cannot show the outcome of this review. Ask the programme team.",
+  "pay.deliverables.changes_requested": "Changes requested. Correct the evidence and resubmit the request.",
+  "pay.deliverables.because": "Reason: {reason}",
+  "pay.deliverables.reason_failed": "The reason could not be loaded. You can try again.",
+  "pay.deliverables.retry": "Load the reason again",
+  "pay.deliverables.rejected": "Rejected. This request cannot be paid. Withdraw it and submit a new one.",
+  "pay.deliverables.heading": "Review the deliverables",
+  "pay.deliverables.intro":
+    "Check the deliverables of each milestone against what the grant promised. Accept them, ask for changes, or reject them. Asking for changes sends the request back to the grantee. A rejection is final for this request.",
+  "pay.deliverables.choice": "Milestone {m}: your decision",
+  "pay.deliverables.accept": "Accept the deliverables",
+  "pay.deliverables.changes": "Ask for changes",
+  "pay.deliverables.reject": "Reject the deliverables",
+  "pay.deliverables.reason": "Milestone {m}: reason (needed to ask for changes or to reject)",
+  "pay.deliverables.submit": "Record the decision for milestone {m}",
+  "pay.deliverables.err": "Give a reason when you ask for changes or reject.",
+  "pay.deliverables.done": "The decision on the deliverables is recorded.",
+  "pay.deliverables.rejected_finance":
+    "The deliverables of a milestone were rejected, so this request cannot be paid. The grantee can withdraw it, or the programme manager can close it.",
+  "pay.deliverables.waits":
+    "The payment can be approved once the committee has accepted the deliverables of every approved line. You cannot approve a payment whose deliverables you accepted.",
+  // R-PR-14: the FSTP coordinator accepts the milestones before finance approves.
+  "pay.milestones.waits":
+    "The committee has accepted the deliverables. The payment can be approved once the FSTP coordinator has accepted the milestones. You cannot approve a payment whose milestones you accepted.",
 };

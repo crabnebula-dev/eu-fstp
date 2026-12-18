@@ -89,6 +89,8 @@ tagged_enum! {
         WithdrawTeamInvitation { proposal, invitation },
         AcceptTeamInvitation { proposal, invitation, binding },
         DeclineTeamInvitation { proposal, invitation },
+        DecideDeliverables { request, milestone, outcome },
+        AcceptMilestones { request },
     }
     money {
         DraftCall { call, programme, opens, deadline, deadline_zone, budget, text },

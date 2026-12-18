@@ -14,7 +14,7 @@
 
 import { h, type Child } from "../core/dom.js";
 import type { I18n, Label } from "../core/i18n.js";
-import { frame, guarded, idRoute, readOp, selectEl, type JudgingPage } from "../reviewer/kit.js";
+import { frame, guarded, idRoute, problemText, readOp, selectEl, type JudgingPage } from "../reviewer/kit.js";
 import {
   GRANT_PATHS,
   act,
@@ -41,16 +41,21 @@ import {
   decodePayments,
   decodeLineReview,
   decodeRedirect,
+  deliverablesBody,
+  deliverablesReady,
   isAmountText,
   lineBody,
   paymentBody,
   reviewBody,
+  reviewerNext,
+  type DeliverableRow,
   type LineBody,
   type LineEvidence,
   type LineReviewView,
   type MilestoneInfo,
   type Overview,
   type RequestRow,
+  type ReviewerStep,
 } from "../grant/models.js";
 
 /** The state badge of a request: the plain label with the formal state beside it (I-96). */
@@ -83,6 +88,16 @@ export function requestLabel(t: I18n, r: RequestRow, ordinal: number | null): La
 /** The muted reference line of a request, for a person who needs the number. */
 function requestReference(t: I18n, r: RequestRow): HTMLElement {
   return h("p", { class: "text-sm", id: "pay-reference" }, [t.label("pay.request.ref", { id: r.request })]);
+}
+
+/**
+ * The amount of each line, as the cell wrote it: the approved one once the line is decided, or
+ * the requested one before. The browser adds nothing up (ADR-006).
+ */
+export function lineAmounts(t: I18n, r: RequestRow): Label[] {
+  return r.lines.map((l) =>
+    l.approved === null ? t.label("pay.request.line_requested", { m: l.milestone, amount: l.requested }) : t.label("pay.request.line_approved", { m: l.milestone, amount: l.approved }),
+  );
 }
 
 /** The position (from 1) of `request` among `rows`, ordered by reference. */
@@ -346,7 +361,10 @@ function simple(
   return section(`pay-${key}`, t.label(`pay.${key}.heading`), [h("p", {}, [t.label(`pay.${key}.intro`)]), b]);
 }
 
-function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: () => Promise<void>): HTMLElement {
+/** Shows the request again, after the reviewer's decision `step` if one was recorded. */
+type Recorded = (step?: ReviewerStep) => Promise<void>;
+
+function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: Recorded): HTMLElement {
   const forms = r.lines.map((l, i) => {
     const n = { line: String(i + 1), m: l.milestone };
     const approved = textField(`pay-review-amount-${l.line}`, t.label("pay.review.approved", n), { inputmode: "decimal", value: l.requested });
@@ -373,7 +391,7 @@ function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: (
         f.problem(a.problem);
         return;
       }
-      await reload();
+      await reload({ type: "line", line: l.line, approved: v });
       f.status(t.label("pay.review.done"));
     });
     return form;
@@ -393,7 +411,7 @@ function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: (
       f.problem(a.problem);
       return;
     }
-    await reload();
+    await reload({ type: "changes" });
     f.status(t.label("pay.changes.done"));
   });
   // I-32: while the acceptance run is not recorded, say so in plain words, and offer to look again.
@@ -404,6 +422,85 @@ function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: (
         actionButton("pay-review-recheck", t.label("pay.review.recheck"), f, reload),
       ];
   return section("pay-review", t.label("pay.review.heading"), [h("p", {}, [t.label("pay.review.intro")]), ...running, ...forms,h("h3", {}, [t.label("pay.changes.heading")]), changes]);
+}
+
+/** R-PR-13: the committee outcome on the deliverables of each milestone of the request, in words. */
+function deliverablesTable(t: I18n, r: RequestRow): HTMLElement {
+  return h("table", { id: "pay-deliverables-table" }, [
+    h("caption", {}, [t.label("pay.deliverables.caption")]),
+    h("thead", {}, [
+      h("tr", {}, [
+        h("th", { scope: "col" }, [t.label("pay.detail.line_milestone")]),
+        h("th", { scope: "col" }, [t.label("pay.deliverables.col_status")]),
+      ]),
+    ]),
+    h(
+      "tbody",
+      {},
+      r.deliverables.map((d) =>
+        h("tr", { "data-milestone": d.milestone, "data-deliverables": d.status }, [
+          h("th", { scope: "row" }, [d.milestone]),
+          h("td", {}, [
+            d.status === "open" || d.status === "accepted"
+              ? t.label(`pay.deliverables.${d.status}`, { n: String(d.acceptances), of: String(d.needed) })
+              : t.label(`pay.deliverables.${d.status}`),
+            // R-PR-13: the cell sends the reason to the grantee's team.
+            ...(d.reason === null ? [] : [h("p", { "data-reason": "" }, [t.label("pay.deliverables.because", { reason: d.reason })])]),
+            ...(d.reason_failed ? [h("p", { "data-reason-failed": "" }, [t.label("pay.deliverables.reason_failed")])] : []),
+          ]),
+        ]),
+      ),
+    ),
+  ]);
+}
+
+/**
+ * R-PR-13: the assigned reviewer's committee outcome on each milestone whose deliverables are
+ * still open: accept them, ask for changes, or reject them, with a reason for the last two.
+ * A milestone the caller accepted already offers nothing more (P-80).
+ */
+function deliverablesSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: Recorded): HTMLElement {
+  const forms = decidable(r).map((d) => {
+    const m = { m: d.milestone };
+    const id = `pay-deliverables-choice-${d.milestone}`;
+    const choice = selectEl({ id, name: "choice" }, [
+      h("option", { value: "accept" }, [t.label("pay.deliverables.accept")]),
+      h("option", { value: "changes" }, [t.label("pay.deliverables.changes")]),
+      h("option", { value: "reject" }, [t.label("pay.deliverables.reject")]),
+    ]);
+    const pick = h("div", { class: "fstp-field" }, [h("label", { for: id }, [t.label("pay.deliverables.choice", m)]), choice]);
+    const reason = textField(`pay-deliverables-reason-${d.milestone}`, t.label("pay.deliverables.reason", m));
+    const submit = buttonEl(`pay-deliverables-submit-${d.milestone}`, "submit", t.label("pay.deliverables.submit", m));
+    const form = formEl(`pay-deliverables-form-${d.milestone}`, [pick, reason.root, submit]);
+    onSubmit(f, form, submit, async () => {
+      f.clearAlert();
+      const c = choice.value === "changes" || choice.value === "reject" ? choice.value : "accept";
+      const b = deliverablesBody(c, reason.control.value);
+      if (b === null) {
+        f.alert(t.label("pay.deliverables.err"));
+        return;
+      }
+      const a = await act(env, "payment.decide_deliverables", { request: r.request, milestone: d.milestone }, b, anyObject);
+      if (!a.ok) {
+        f.problem(a.problem);
+        return;
+      }
+      await reload({ type: "deliverables", milestone: d.milestone, choice: c });
+      f.status(t.label("pay.deliverables.done"));
+    });
+    return form;
+  });
+  return section("pay-deliverables", t.label("pay.deliverables.heading"), [h("p", {}, [t.label("pay.deliverables.intro")]), ...forms]);
+}
+
+/** The milestones of `r` whose deliverables the caller can still decide: none once the FSTP coordinator accepted them (I-99). */
+function decidable(r: RequestRow): readonly DeliverableRow[] {
+  return r.milestones_accepted ? [] : r.deliverables.filter((d) => d.status === "open" && !d.accepted_by_me);
+}
+
+/** Whether the deliverables of a milestone of `r` were rejected, so the request can only close. */
+function deliverablesRejected(r: RequestRow): boolean {
+  return r.deliverables.some((d) => d.status === "rejected");
 }
 
 function payeeSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow): HTMLElement {
@@ -445,13 +542,24 @@ function closeSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: ()
   return section("pay-close", t.label("pay.close.heading"), [form]);
 }
 
+/** Whether the lead can withdraw a request in `status`: every waiting status, until its release (`payment-requests.md` States). */
+export function withdrawable(status: RequestRow["status"]): boolean {
+  return ["SUBMITTED", "CHECKS_FAILED", "UNDER_REVIEW", "CHANGES_REQUESTED", "ACCEPTED", "PAYMENT_APPROVED"].includes(status);
+}
+
+/** What the assigned reviewer last read of the request on this page, and what they recorded since. */
+interface Seen {
+  request: RequestRow | null;
+  step: ReviewerStep | null;
+}
+
 async function mountRequest(env: PageEnv, params: Readonly<Record<string, string>>): Promise<void> {
   const t = labels(env);
   const proposal = params["proposal"] ?? "";
   const id = params["request"] ?? "";
   const f = frame(env, t, t.label("pay.detail.title"));
-  // R-PR-08: whether this page showed the assigned reviewer's line review view.
-  const seen = { review: false, lastOpen: 0, acceptance: false };
+  // R-PR-08: the assigned reviewer's line review view, if this page showed it.
+  const seen: Seen = { request: null, step: null };
   const render = async (): Promise<void> => {
     const res = await readOp(env, "payment.status", { proposal }, (v): v is readonly RequestRow[] => decodePayments(v) !== null);
     if (!res.ok) {
@@ -499,6 +607,8 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
           ),
         ),
       ]),
+      ...(r.deliverables.length > 0 ? [deliverablesTable(t, r)] : []),
+      ...(r.deliverables.some((d) => d.reason_failed) ? [actionButton("pay-reason-retry", t.label("pay.deliverables.retry"), f, render)] : []),
       h("p", { class: "text-sm" }, [t.label("pay.sod")]),
     ];
     if (r.status === "CHECKS_FAILED") {
@@ -514,14 +624,28 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
     if (lead && (r.status === "CHECKS_FAILED" || r.status === "CHANGES_REQUESTED")) {
       body.push(h("p", {}, [h("a", { id: "pay-resubmit", href: GRANT_PATHS.resubmit(proposal, r.request) }, [t.label("pay.detail.edit")])]));
     }
-    if (lead && ["SUBMITTED", "CHECKS_FAILED", "UNDER_REVIEW", "CHANGES_REQUESTED", "DRAFT"].includes(r.status)) {
+    if (lead && withdrawable(r.status)) {
       body.push(simple(env, t, f, "withdraw", "payment.withdraw", r, render));
     }
     if (r.status === "UNDER_REVIEW" && can(roles, "committee_member")) {
       body.push(reviewSection(env, t, f, r, render));
     }
+    if (["UNDER_REVIEW", "ACCEPTED"].includes(r.status) && can(roles, "committee_member") && decidable(r).length > 0) {
+      body.push(deliverablesSection(env, t, f, r, render));
+    }
     if (r.status === "ACCEPTED" && can(roles, "finance_approver")) {
-      body.push(simple(env, t, f, "approve", "payment.approve", r, render));
+      // I-98, I-99: the approval opens once the committee accepted the deliverables and the
+      // FSTP coordinator then accepted the milestones (R-PR-14). Rejected deliverables close it
+      // for good, so finance reads why instead of a wait (R-PR-13).
+      body.push(
+        deliverablesRejected(r)
+          ? h("p", { id: "pay-approve-waits", "data-callout": "deliverables-rejected" }, [t.label("pay.deliverables.rejected_finance")])
+          : !deliverablesReady(r)
+          ? h("p", { id: "pay-approve-waits", "data-callout": "deliverables-open" }, [t.label("pay.deliverables.waits")])
+          : !r.milestones_accepted
+            ? h("p", { id: "pay-approve-waits", "data-callout": "milestones-open" }, [t.label("pay.milestones.waits")])
+            : simple(env, t, f, "approve", "payment.approve", r, render),
+      );
     }
     if (r.status === "PAYMENT_APPROVED" && can(roles, "payment_releaser")) {
       body.push(simple(env, t, f, "release", "payment.release", r, render));
@@ -532,7 +656,8 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
     if (r.status === "RELEASED" && can(roles, "finance_approver")) {
       body.push(simple(env, t, f, "paid", "payment.confirm_paid", r, render));
     }
-    if (["PAID", "REJECTED", "WITHDRAWN"].includes(r.status) && can(roles, "programme_manager")) {
+    const blocked = ["UNDER_REVIEW", "ACCEPTED"].includes(r.status) && deliverablesRejected(r);
+    if ((blocked || ["PAID", "REJECTED", "WITHDRAWN"].includes(r.status)) && can(roles, "programme_manager")) {
       body.push(closeSection(env, t, f, r, render));
     }
     f.show(body);
@@ -543,10 +668,11 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
 /**
  * The assigned reviewer's request page (R-PR-08, lane m5/polish-access). A committee member
  * reads no `payment.status`, so the page reads `payment.line_review_view`, which the cell
- * serves to the declared, conflict-free assigned reviewer while the request is UNDER_REVIEW.
- * It shows the request with the same labels and chips as the full page, each line with its
- * evidence, and the line review forms. Once the last line is decided the view closes, and the
- * page says the review is complete. `true` when it rendered the page.
+ * serves to the declared, conflict-free assigned reviewer while the request is UNDER_REVIEW,
+ * or ACCEPTED while a milestone's deliverables wait for the committee (R-PR-13). It shows the
+ * request with the same labels and chips as the full page, each line with its evidence, the
+ * line review forms and the deliverables forms. Once the last decision is recorded the view
+ * closes, and the page names who acts next. `true` when it rendered the page.
  */
 async function reviewerFallback(
   env: PageEnv,
@@ -554,7 +680,7 @@ async function reviewerFallback(
   f: Frame,
   proposal: string,
   id: string,
-  seen: { review: boolean; lastOpen: number; acceptance: boolean },
+  seen: Seen,
   reload: () => Promise<void>,
 ): Promise<boolean> {
   const roles = await rolesOrNull();
@@ -570,22 +696,39 @@ async function reviewerFallback(
   const v = await readOp(env, "payment.line_review_view", { proposal, request: id }, (x): x is LineReviewView => decodeLineReview(x) !== null);
   const view = v.ok ? decodeLineReview(v.data) : null;
   if (view === null) {
-    if (!seen.review) {
+    if (seen.request === null) {
       return false;
     }
-    // I-32: the view closes when the review completes, and also when the acceptance checks
-    // failed or the request went back to the grantee. Only the first follows a ready last line.
-    const done = seen.lastOpen <= 1 && seen.acceptance;
+    // R-PR-13: only a refusal says the view closed. A network or response failure says nothing
+    // about who acts next, so the page confirms the decision and offers to read it again.
+    if (!v.ok && v.problem.kind !== "refused") {
+      f.show([
+        ...(seen.step === null ? [] : [h("p", { id: "pay-review-recorded" }, [t.label("pay.reviewer.recorded")])]),
+        h("p", { id: "pay-review-failed", role: "alert" }, [problemText(t, v.problem)]),
+        actionButton("pay-review-retry", t.label("pay.reviewer.retry"), f, reload),
+        back,
+      ]);
+      return true;
+    }
+    // R-PR-13, R-PR-14: the view closed after the caller's own decision, so name who acts next.
+    // I-32: it also closes without one, when the acceptance checks failed or another reviewer
+    // returned the request.
+    const next = seen.step === null ? null : reviewerNext(seen.request, seen.step);
     f.show([
-      done ? h("p", { id: "pay-review-complete" }, [t.label("pay.reviewer.complete")]) : h("p", { id: "pay-review-left" }, [t.label("pay.reviewer.left")]),
+      next === null
+        ? h("p", { id: "pay-review-left" }, [t.label("pay.reviewer.left")])
+        : h("p", { id: "pay-review-next", "data-next": next }, [t.label(`pay.reviewer.next.${next}`)]),
       back,
     ]);
     return true;
   }
-  seen.review = true;
   const r = view.request;
-  seen.lastOpen = r.lines.filter((l) => l.approved === null).length;
-  seen.acceptance = r.acceptance_checks;
+  seen.request = r;
+  seen.step = null;
+  const recorded: Recorded = (step) => {
+    seen.step = step ?? null;
+    return reload();
+  };
   f.retitle(requestLabel(t, r, null));
   const ev = (line: string): LineEvidence | undefined => view.evidence.find((e) => e.line === line);
   const cell = (s: string | null | undefined): string => (s === null || s === undefined || s === "" ? "-" : s);
@@ -629,7 +772,9 @@ async function reviewerFallback(
       ),
     ]),
     h("p", { class: "text-sm" }, [t.label("pay.sod")]),
-    reviewSection(env, t, f, r, reload),
+    ...(r.deliverables.length > 0 ? [deliverablesTable(t, r)] : []),
+    ...(r.status === "UNDER_REVIEW" ? [reviewSection(env, t, f, r, recorded)] : []),
+    ...(decidable(r).length > 0 ? [deliverablesSection(env, t, f, r, recorded)] : []),
   ]);
   return true;
 }

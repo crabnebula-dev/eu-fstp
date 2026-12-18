@@ -491,20 +491,56 @@ fn payments<P: Seams>(call: &Call<'_, P>, account: AccountId, out: &mut Vec<Mail
         .collect();
     let finance = programmes_of(call, account, &[Role::FinanceApprover]);
     let releaser = programmes_of(call, account, &[Role::PaymentReleaser]);
+    let coordinator = programmes_of(call, account, &[Role::FstpCoordinator]);
     let payments = core.payments();
     for s in payments.summaries() {
         let programme = super::grant::programme_of(state, s.grant);
         let holds = |set: &BTreeSet<ProgrammeId>| programme.is_some_and(|p| set.contains(&p));
+        // R-PR-13, I-98, SoD-19: finance sees an accepted request once its
+        // deliverables are accepted, unless it accepted some of them. While a
+        // milestone waits for outcomes the request stays with the reviewers
+        // who can still act, as the line review view and the queue have it. A rejection sends
+        // it to neither.
+        let ready = fstp_domain::payment::deliverables_ready(core, s.request);
+        let open = fstp_domain::payment::deliverables_wait_for(core, s.request, account);
+        let delivered_by_me = payments.deliverable_acceptors(s.request).contains(&account);
+        // R-PR-14, I-99, SoD-20: then the coordinator accepts the milestones,
+        // unless they decided a line or deliverable of the request. Finance
+        // sees the request after that acceptance, and the accepting
+        // coordinator neither approves nor releases it.
+        let waiting = fstp_domain::payment::milestones_waiting(core, s.request);
+        let accepted_by = payments.milestone_acceptor(s.request);
+        let coordinated_by_me = accepted_by == Some(account);
         let kind = match s.status {
             RequestStatus::UnderReview if reviews.contains(&s.grant) => MailKind::PaymentReview,
-            RequestStatus::Accepted if holds(&finance) => MailKind::PaymentApprove,
+            RequestStatus::Accepted if open && reviews.contains(&s.grant) => {
+                MailKind::PaymentReview
+            }
+            RequestStatus::Accepted
+                if waiting && holds(&coordinator) && !payments.decided_by(s.request, account) =>
+            {
+                MailKind::PaymentAccept
+            }
+            RequestStatus::Accepted
+                if ready
+                    && accepted_by.is_some()
+                    && holds(&finance)
+                    && !delivered_by_me
+                    && !coordinated_by_me =>
+            {
+                MailKind::PaymentApprove
+            }
             RequestStatus::PaymentApproved if holds(&releaser) => {
                 let accepted = s
                     .lines
                     .iter()
                     .filter_map(|l| l.decision)
                     .any(|(by, a)| by == account && a.amount().minor() > 0);
-                if accepted || payments.approver(s.request) == Some(account) {
+                if accepted
+                    || delivered_by_me
+                    || coordinated_by_me
+                    || payments.approver(s.request) == Some(account)
+                {
                     continue;
                 }
                 MailKind::PaymentRelease

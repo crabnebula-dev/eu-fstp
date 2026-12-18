@@ -20,14 +20,15 @@ fn p81_fixture_written_before_it_decodes_with_a_gap() {
     assert_eq!(old.spec.get(FieldId::P81), Field::Unset);
 }
 
-/// R-PG-02, P-81: one template ships, version 2, and it sets two months.
+/// R-PG-02, P-81: one template is offered, version 3 since P-80, and it
+/// sets two months.
 #[test]
-fn r_pg_02_p81_version_2_is_the_only_template() {
+fn r_pg_02_p81_version_3_is_the_only_template() {
     let shipped = shipped_templates().unwrap();
     let [t] = shipped.as_slice() else {
         panic!("expected one template");
     };
-    assert_eq!((t.id, t.version.get()), (SUPERSAFE_TEMPLATE, 2));
+    assert_eq!((t.id, t.version.get()), (SUPERSAFE_TEMPLATE, 3));
     assert_eq!(
         t.spec.get(FieldId::P81),
         Field::Set(FieldValue::P81(Months::new(2)))

@@ -352,9 +352,9 @@ export function showRoles(roles: MyRoles): void {
 }
 
 /**
- * Marks that the caller has payment lines to review (R-PR-08, lane m5/polish-access), so
- * every site navigation of the page, and every one built later, links Operations for an
- * assigned reviewer who holds no Operations role.
+ * Marks that the caller has payment lines to review (R-PR-08, lane m5/polish-access) or
+ * milestones to accept (R-PR-14), so every site navigation of the page, and every one built
+ * later, links Operations for an assigned reviewer or coordinator who holds no Operations role.
  */
 export function showReviewWork(): void {
   reviewWork = true;

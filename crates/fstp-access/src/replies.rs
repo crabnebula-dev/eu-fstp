@@ -281,6 +281,7 @@ pub const MAILBOX_KINDS: &[&str] = &[
     "admin.override_activation",
     "contract.sign",
     "payment.review",
+    "payment.accept",
     "payment.approve",
     "payment.release",
     "payment.confirm",
@@ -841,6 +842,31 @@ const REQUEST_STATES: &[&str] = &[
     "CLOSED",
 ];
 
+/// The committee outcome on each milestone's deliverables of a payment
+/// request (R-PR-13). It names no reviewer.
+const DELIVERABLES: Shape = Shape::Array(&Shape::Object(&[
+    m("milestone", Shape::Id),
+    m(
+        "status",
+        Shape::Enum(&[
+            "open",
+            "accepted",
+            "not_required",
+            "changes_requested",
+            "rejected",
+            "unknown",
+        ]),
+    ),
+    m("acceptances", Shape::Int),
+    m("needed", Shape::Int),
+    m("accepted_by_me", Shape::Bool),
+    // The reason of a return or a rejection, for the grantee's team on
+    // the web only (I-86).
+    m("reason", Shape::Nullable(&Shape::String)),
+    // Whether the text store could not give that reason now.
+    m("reason_failed", Shape::Bool),
+]));
+
 /// One payment request with its lines (M5 lane L-API).
 const PAYMENT_REQUEST: Shape = Shape::Object(&[
     m("request", Shape::Id),
@@ -849,6 +875,8 @@ const PAYMENT_REQUEST: Shape = Shape::Object(&[
     m("kind", Shape::Enum(&["milestone", "hardship"])),
     m("submission_checks", Shape::Bool),
     m("acceptance_checks", Shape::Bool),
+    m("deliverables", DELIVERABLES),
+    m("milestones_accepted", Shape::Bool),
     m(
         "lines",
         Shape::Array(&Shape::Object(&[
@@ -1053,6 +1081,7 @@ pub const REPLIES: &[(&str, Shape)] = &[
             m("kind", Shape::Enum(&["milestone", "hardship"])),
             m("submission_checks", Shape::Bool),
             m("acceptance_checks", Shape::Bool),
+            m("deliverables", DELIVERABLES),
             m(
                 "lines",
                 Shape::Array(&Shape::Object(&[
@@ -1073,7 +1102,7 @@ pub const REPLIES: &[(&str, Shape)] = &[
         Shape::Array(&Shape::Object(&[
             m(
                 "task",
-                Shape::Enum(&["review", "approve", "release", "confirm"]),
+                Shape::Enum(&["review", "accept", "approve", "release", "confirm"]),
             ),
             m("request", PAYMENT_REQUEST),
         ])),

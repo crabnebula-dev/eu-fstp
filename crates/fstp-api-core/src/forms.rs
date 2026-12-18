@@ -514,10 +514,12 @@ pub(crate) fn command_form(kind: CommandKind) -> Option<CmdForm> {
             derive: Derive::PaymentLines,
             ..form(kind)
         },
-        K::WithdrawPaymentRequest | K::ApprovePayment | K::ConfirmPaid => CmdForm {
-            params: REQUEST,
-            ..form(kind)
-        },
+        K::WithdrawPaymentRequest | K::ApprovePayment | K::ConfirmPaid | K::AcceptMilestones => {
+            CmdForm {
+                params: REQUEST,
+                ..form(kind)
+            }
+        }
         K::ReleasePayment => CmdForm {
             params: REQUEST,
             derive: Derive::RecordFile,
@@ -534,6 +536,17 @@ pub(crate) fn command_form(kind: CommandKind) -> Option<CmdForm> {
             params: REQUEST,
             required: &["reason"],
             texts: &["reason"],
+            ..form(kind)
+        },
+        // R-PR-13: a return or a rejection carries its reason, which the
+        // server stores like every other free text.
+        K::DecideDeliverables => CmdForm {
+            params: &[
+                ("request", Some("request")),
+                ("milestone", Some("milestone")),
+            ],
+            required: &["outcome"],
+            texts: &["outcome.reason"],
             ..form(kind)
         },
         K::ProposeAmendment => CmdForm {
@@ -920,6 +933,14 @@ fn check_command(f: &CmdForm, request: &Object, members: Vec<&str>) -> Result<()
             None if in_other_variant(request, path) => {}
             _ => return Err(bad()),
         }
+    }
+    // R-PR-13: a returned or rejected deliverable names its reason. The
+    // grantee reads it, so a blank one is refused before it is stored.
+    if f.kind == CommandKind::DecideDeliverables
+        && let Some(Value::String(reason)) = at(request, "outcome.reason")
+        && reason.trim().is_empty()
+    {
+        return Err(bad());
     }
     if let Some(v) = request.get("approval")
         && !v.is_null()

@@ -8,7 +8,7 @@ Roles bind a tenant account to a programme with a start date and an optional end
 | --- | --- | --- |
 | Programme manager | Drafting | Sets policy parameters, approves call publication. |
 | Call drafter | Drafting | Writes call text and knock-out criteria. |
-| FSTP coordinator | Judging | Runs the knock-out check (Annexe 5.b). May unmask any party of the own programme, with a purpose and a step-up (I-17 as amended 2026-11-15, ADR-023). NOTE: Tenant admins and the FSTP coordinator of a programme read its audit log read-only (Daniel, 2026-11-15). The entries show text references only (ADR-007), so no proposal content is exposed. |
+| FSTP coordinator | Judging | Runs the knock-out check (Annexe 5.b). Accepts the milestones of payment requests against the contract's acceptance criteria (R-PR-14). May unmask any party of the own programme, with a purpose and a step-up (I-17 as amended 2026-11-15, ADR-023). NOTE: Tenant admins and the FSTP coordinator of a programme read its audit log read-only (Daniel, 2026-11-15). The entries show text references only (ADR-007), so no proposal content is exposed. |
 | Committee member | Judging | Votes on committee decisions. |
 | Committee chair | Judging | Casting vote on ties (Annexe 5.a). |
 | Assigned reviewer | Judging | Committee member assigned to a proposal for one call. |
@@ -17,7 +17,7 @@ Roles bind a tenant account to a programme with a start date and an optional end
 | Applicant team member | Receiving | Contributor on a proposal. |
 | Guardian | Receiving | Consents on behalf of a minor applicant. |
 | Tenant admin | Operations | Tenant configuration. No proposal content access by default. NOTE: A tenant admin may take every programme set-up action of the programme manager and the call drafter on the own tenant's programmes, without a Drafting binding, and then counts as a builder for I-67 (Daniel, 2026-11-15, SA-12). NOTE: Tenant admins and the FSTP coordinator of a programme read its audit log read-only (Daniel, 2026-11-15). The entries show text references only (ADR-007), so no proposal content is exposed. |
-| Finance approver | Operations | Accepts milestones for payment. |
+| Finance approver | Operations | Approves payment of milestones the FSTP coordinator accepted, and confirms payments as paid. |
 | Payment releaser | Operations | Releases approved payments. |
 | Contract signatory | Operations | Signs contracts for the funder side, with signing authority (`02-domain/contracts.md`). |
 | Financial signatory | Operations | Approves payment instructions and financial commitments for the organisation. Tenant-wide, not bound to a programme (decided by Daniel 2026-11-01). |
@@ -61,6 +61,8 @@ A later Operations role, "identity verifier", replaces the tenant admin as recor
 - **SoD-17** Removing the last holder of Financial signatory or Legal signatory is refused while the organisation is active (decided by Daniel 2026-11-01).
 - **SoD-18** Organisation activation needs approval by a tenant admin other than the one who requested it, by analogy with I-67 (decided by Daniel 2026-11-01).
   NOTE: The tenant admin override of I-67 (ADR-022, 2026-11-15) covers programme activation only. It does not apply to SoD-18.
+- **SoD-19** An assigned reviewer who accepted the deliverables of a payment request is neither its finance approver nor its payment releaser (decided 2026-12-16, `02-domain/payment-requests.md` Deliverable acceptance).
+- **SoD-20** The FSTP coordinator who accepted the milestones of a payment request decided none of its lines or deliverables, and is neither its finance approver nor its payment releaser (decided at the FSTP discussion of 2026-12-16, `02-domain/payment-requests.md` Milestone acceptance).
 - **SoD-09** Drafting and Judging bindings require a verified identity at binding time. At negotiation, the vault checks the applicant's verified identity against those bindings.
 
 NOTE 5: Financial signatory and Legal signatory act for the whole organisation. They differ from the programme-bound Contract signatory, who signs each grant contract. Granting either to one's own account falls under SoD-07. They need no verified identity at binding time, since SoD-09 covers Drafting and Judging only (decided by Daniel 2026-11-01).

@@ -88,6 +88,10 @@ pub enum RuleRef {
     I84,
     /// I-85: high-risk actions cannot complete through MCP.
     I85,
+    /// I-98: finance approval needs accepted deliverables for every approved line.
+    I98,
+    /// I-99: finance approval needs the coordinator's milestone acceptance.
+    I99,
     /// SoD-01: one of Drafting, Judging and Receiving per programme.
     Sod01,
     /// SoD-02: an IRC member holds no other Judging role.
@@ -110,6 +114,11 @@ pub enum RuleRef {
     Sod11,
     /// SoD-12: mentors' Judging roles towards their grantees.
     Sod12,
+    /// SoD-19: a deliverable acceptor neither approves nor releases the payment.
+    Sod19,
+    /// SoD-20: the coordinator who accepted the milestones decided no line
+    /// or deliverable, and neither approves nor releases the payment.
+    Sod20,
     /// R-PC-01: several programmes with their own policy.
     Rpc01,
     /// R-PC-02: a published call carries a frozen policy version.
@@ -197,7 +206,7 @@ pub enum RuleRef {
 impl RuleRef {
     /// Every variant except `Param`, in declaration order.
     /// `Param` variants are covered by `crate::rules::CATALOGUE`.
-    pub const ALL_FIXED: [RuleRef; 86] = [
+    pub const ALL_FIXED: [RuleRef; 90] = [
         RuleRef::I01,
         RuleRef::I02,
         RuleRef::I03,
@@ -233,6 +242,8 @@ impl RuleRef {
         RuleRef::I78,
         RuleRef::I84,
         RuleRef::I85,
+        RuleRef::I98,
+        RuleRef::I99,
         RuleRef::Sod01,
         RuleRef::Sod02,
         RuleRef::Sod03,
@@ -244,6 +255,8 @@ impl RuleRef {
         RuleRef::Sod10,
         RuleRef::Sod11,
         RuleRef::Sod12,
+        RuleRef::Sod19,
+        RuleRef::Sod20,
         RuleRef::Rpc01,
         RuleRef::Rpc02,
         RuleRef::Rpc03,
@@ -325,6 +338,8 @@ impl RuleRef {
             RuleRef::I78 => "I-78",
             RuleRef::I84 => "I-84",
             RuleRef::I85 => "I-85",
+            RuleRef::I98 => "I-98",
+            RuleRef::I99 => "I-99",
             RuleRef::Sod01 => "SoD-01",
             RuleRef::Sod02 => "SoD-02",
             RuleRef::Sod03 => "SoD-03",
@@ -336,6 +351,8 @@ impl RuleRef {
             RuleRef::Sod10 => "SoD-10",
             RuleRef::Sod11 => "SoD-11",
             RuleRef::Sod12 => "SoD-12",
+            RuleRef::Sod19 => "SoD-19",
+            RuleRef::Sod20 => "SoD-20",
             RuleRef::Rpc01 => "R-PC-01",
             RuleRef::Rpc02 => "R-PC-02",
             RuleRef::Rpc03 => "R-PC-03",

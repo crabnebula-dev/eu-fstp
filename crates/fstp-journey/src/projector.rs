@@ -63,6 +63,7 @@ use std::collections::BTreeMap;
 use fstp_domain::StateTag;
 use fstp_domain::assignment::ReleaseCause;
 use fstp_domain::id::{AssignmentId, CallId, ProposalId, RequestId, TextRef};
+use fstp_domain::payment::DeliverableOutcome;
 use fstp_domain::record::{Declared, OutboxEvent, Record as CoreRecord};
 use fstp_domain::roles::{BindingScope, Role};
 use fstp_engine::Record;
@@ -798,6 +799,30 @@ impl Projector {
                 S::PaymentChangesRequested,
             )
             .texts([*reason]),
+            // R-PR-13: the grantee sees each committee outcome on the
+            // deliverables, with the reason of a return or a rejection as a
+            // text reference resolved at read time (I-97).
+            CoreRecord::DeliverablesDecided {
+                request, outcome, ..
+            } => match outcome {
+                DeliverableOutcome::Accepted => {
+                    Derived::new(pay(*request), K::MilestonePayment, S::DeliverablesAccepted)
+                }
+                DeliverableOutcome::ChangesRequested(reason) => Derived::new(
+                    pay(*request),
+                    K::MilestonePayment,
+                    S::DeliverablesChangesRequested,
+                )
+                .texts([*reason]),
+                DeliverableOutcome::Rejected(reason) => {
+                    Derived::new(pay(*request), K::MilestonePayment, S::DeliverablesRejected)
+                        .texts([*reason])
+                }
+            },
+            // R-PR-14: the grantee sees the coordinator's milestone acceptance.
+            CoreRecord::MilestonesAccepted { request, .. } => {
+                Derived::new(pay(*request), K::MilestonePayment, S::MilestonesAccepted)
+            }
             CoreRecord::PaymentRequestClosed {
                 request, reason, ..
             } => {
