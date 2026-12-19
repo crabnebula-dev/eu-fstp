@@ -50,6 +50,20 @@ pub struct SessionRow {
     pub credential: Option<Vec<u8>>,
 }
 
+impl SessionRow {
+    /// The session as the gate reads it.
+    #[must_use]
+    pub fn view(&self) -> fstp_auth::SessionView {
+        fstp_auth::SessionView {
+            id: self.id,
+            account: self.account,
+            method: self.method,
+            started: self.started,
+            last_used: self.last_used,
+        }
+    }
+}
+
 /// The purpose a challenge is bound to (ADR-008 "Challenges").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChallengePurpose {

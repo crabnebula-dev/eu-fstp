@@ -1,5 +1,5 @@
 //! The witness link over mutual TLS (design section 1.3, ADR-010
-//! "Witnesses", R-NF-09). Lane int5.
+//! "Witnesses", R-NF-09).
 //!
 //! [`TlsWitnessLink`] opens one TCP connection to the witness and runs a
 //! TLS 1.3 handshake with the cell's `cell-witness` client certificate.
@@ -9,10 +9,9 @@
 //! digest of that CA's SubjectPublicKeyInfo, which the caller computed
 //! when it pinned the CA.
 //!
-//! The link frames each message with `fstp_witness::wire`. It holds its
-//! connection under an async lock, so one exchange runs at a time. A
-//! failed exchange drops the connection: the next `peer_issuer` call
-//! opens and checks a new one, and the failed call reports
+//! The link runs one `fstp_witness::client` exchange at a time, under an
+//! async lock. A failed exchange drops the connection: the next call opens
+//! and checks a new one, and the failed call reports
 //! [`WitnessFault::Unreachable`].
 
 use std::net::SocketAddr;
@@ -22,10 +21,9 @@ use fstp_audit::anchorer::WitnessFault;
 use fstp_audit::witness::WitnessRecord;
 use fstp_audit::{CellId, ChainId, Link};
 use fstp_rt::Runtime;
+use fstp_witness::client::{ClientConn, ClientFault, Limits, REUSE_IDLE};
 use fstp_witness::lock::AsyncMutex;
-use fstp_witness::wire::{
-    WireReply, WireRequest, decode_reply, encode_request, read_frame, write_frame,
-};
+use fstp_witness::wire::{WireReply, WireRequest};
 
 use super::{WitnessLink, WitnessMessage, WitnessReply};
 
@@ -34,6 +32,13 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long one exchange may take.
 pub const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The time limits of the link's connection.
+const LIMITS: Limits = Limits {
+    connect: CONNECT_TIMEOUT,
+    exchange: EXCHANGE_TIMEOUT,
+    reuse_idle: REUSE_IDLE,
+};
 
 /// Where and how a cell reaches its witness.
 #[derive(Clone, Debug)]
@@ -49,24 +54,13 @@ pub struct WitnessEndpoint {
     pub ca_digest: [u8; 32],
 }
 
-/// The connection state of a link.
-struct Conn<R: Runtime> {
-    stream: Option<fstp_tls::TlsStream<R::Tcp>>,
-}
-
-impl<R: Runtime> Default for Conn<R> {
-    fn default() -> Self {
-        Conn { stream: None }
-    }
-}
-
 /// A witness link over mutual TLS (module documentation).
 pub struct TlsWitnessLink<R: Runtime> {
     rt: R,
     endpoint: WitnessEndpoint,
     cell: CellId,
     chain: ChainId,
-    conn: AsyncMutex<Conn<R>>,
+    conn: AsyncMutex<ClientConn<fstp_tls::TlsStream<R::Tcp>>>,
 }
 
 impl<R: Runtime> std::fmt::Debug for TlsWitnessLink<R> {
@@ -91,57 +85,40 @@ impl<R: Runtime> TlsWitnessLink<R> {
             endpoint,
             cell,
             chain,
-            conn: AsyncMutex::new(Conn::default()),
+            conn: AsyncMutex::new(ClientConn::default()),
         }
     }
 
-    async fn connect(&self) -> Result<fstp_tls::TlsStream<R::Tcp>, WitnessFault> {
-        let open = async {
-            let tcp = self.rt.connect_tcp(self.endpoint.addr).await?;
-            fstp_tls::connect(&self.endpoint.tls, &self.endpoint.server_name, tcp).await
-        };
-        match fstp_rt::timeout(&self.rt, CONNECT_TIMEOUT, open).await {
-            Ok(Ok(stream)) => Ok(stream),
-            _ => Err(WitnessFault::Unreachable),
-        }
+    async fn connect(&self) -> std::io::Result<fstp_tls::TlsStream<R::Tcp>> {
+        let tcp = self.rt.connect_tcp(self.endpoint.addr).await?;
+        fstp_tls::connect(&self.endpoint.tls, &self.endpoint.server_name, tcp).await
     }
 
-    /// One exchange over the current connection. A failure drops it.
+    /// One exchange through the connection. A lost or garbled answer
+    /// reads as [`WitnessFault::Unreachable`]: the caller treats the
+    /// message as unanswered.
     async fn exchange(&self, req: &WireRequest) -> Result<WireReply, WitnessFault> {
-        let bytes = encode_request(req).map_err(|_| WitnessFault::Refused)?;
         let mut conn = self.conn.lock().await;
-        if conn.stream.is_none() {
-            conn.stream = Some(self.connect().await?);
-        }
-        let Some(stream) = conn.stream.as_mut() else {
-            return Err(WitnessFault::Unreachable);
-        };
-        let run = async {
-            write_frame(stream, &bytes).await?;
-            read_frame(stream).await
-        };
-        let reply = match fstp_rt::timeout(&self.rt, EXCHANGE_TIMEOUT, run).await {
-            Ok(Ok(Some(frame))) => decode_reply(&frame).map_err(|_| ()),
-            _ => Err(()),
-        };
-        match reply {
-            Ok(r) => Ok(r),
-            Err(()) => {
-                // The answer is lost or garbled: the connection goes, and
-                // the caller treats the message as unanswered.
-                conn.stream = None;
-                Err(WitnessFault::Unreachable)
-            }
-        }
+        conn.exchange(&self.rt, &LIMITS, req, || self.connect())
+            .await
+            .map_err(fault)
+    }
+}
+
+/// The fault a client fault reports to the anchorer.
+fn fault(f: ClientFault) -> WitnessFault {
+    match f {
+        ClientFault::Encode => WitnessFault::Refused,
+        ClientFault::Unreachable => WitnessFault::Unreachable,
     }
 }
 
 impl<R: Runtime> WitnessLink for TlsWitnessLink<R> {
     async fn peer_issuer(&self) -> Result<[u8; 32], WitnessFault> {
         let mut conn = self.conn.lock().await;
-        if conn.stream.is_none() {
-            conn.stream = Some(self.connect().await?);
-        }
+        conn.connected(&self.rt, &LIMITS, || self.connect())
+            .await
+            .map_err(fault)?;
         // The configuration trusts the witness CA alone, so a completed
         // handshake was verified under it.
         Ok(self.endpoint.ca_digest)

@@ -33,22 +33,13 @@ use fstp_auth::session::SessionLogin;
 use fstp_cell_core::gate::{self, Action};
 use fstp_cell_core::{CellCommand, CellState, SessionRows};
 use fstp_domain::id::AccountId;
+use fstp_domain::time::Timestamp;
 use fstp_rt::Runtime;
 
 use super::session::POLICY;
 use super::{Inner, login_method, session_bytes, session_id};
 use crate::engine::VaultClient;
-use crate::routes::{Backend, SessionRow};
-
-fn view_of(row: &SessionRow) -> SessionView {
-    SessionView {
-        id: row.id,
-        account: row.account,
-        method: row.method,
-        started: row.started,
-        last_used: row.last_used,
-    }
-}
+use crate::routes::{Backend, BackendFault, SessionRow};
 
 fn session_rows(rows: &[SessionRow]) -> SessionRows {
     let logins = rows
@@ -60,7 +51,7 @@ fn session_rows(rows: &[SessionRow]) -> SessionRows {
             })
         })
         .collect();
-    SessionRows::new(rows.iter().map(view_of).collect(), logins)
+    SessionRows::new(rows.iter().map(SessionRow::view).collect(), logins)
 }
 
 /// The live sessions of `a` on `s`, by id, as `GET /auth/sessions` lists
@@ -70,16 +61,20 @@ async fn live_rows<R: Runtime, V>(
     s: &CellState,
     a: AccountId,
 ) -> Result<Vec<SessionRow>, PortError> {
-    let now = inner.now();
-    let holdings = crate::routes::holds(s, a, now);
-    let mut rows = inner
-        .backend
-        .sessions_of(a)
-        .await
-        .map_err(|_| PortError::Unavailable)?;
-    rows.retain(|r| r.account == a && crate::routes::live_session(s, r, holdings, now));
-    rows.sort_by_key(|r| r.id);
-    Ok(rows)
+    let read = inner.backend.sessions_of(a).await;
+    port_rows(s, a, read, || inner.now())
+}
+
+/// The live rows of `a` on `s` in the backend's finished `read`, as
+/// [`crate::routes::live_after`] lists them. A failed read is
+/// unavailable, never an empty list.
+fn port_rows(
+    s: &CellState,
+    a: AccountId,
+    read: Result<Vec<SessionRow>, BackendFault>,
+    clock: impl FnOnce() -> Timestamp,
+) -> Result<Vec<SessionRow>, PortError> {
+    crate::routes::live_after(s, a, read, clock).map_err(|_| PortError::Unavailable)
 }
 
 /// The sessions admin port.
@@ -103,7 +98,7 @@ impl<R: Runtime, V: VaultClient> SessionsAdmin for CellSessionsAdmin<R, V> {
         let id = session_bytes(s);
         let state = self.0.engine.state();
         let rows = live_rows(&self.0, &state, a).await?;
-        let views: Vec<SessionView> = rows.iter().map(view_of).collect();
+        let views: Vec<SessionView> = rows.iter().map(SessionRow::view).collect();
         // R-LG-04: only the session's own account ends it.
         if !fstp_auth::session::may_end_session(&views, a, id) {
             return Err(PortError::Refused);
@@ -113,7 +108,7 @@ impl<R: Runtime, V: VaultClient> SessionsAdmin for CellSessionsAdmin<R, V> {
         let command_id = fstp_crypto::random_array::<16>().map_err(|_| PortError::Unavailable)?;
         let admitted = gate::admit_command(
             &state,
-            &view_of(row),
+            &row.view(),
             Action::Command(command),
             command_id,
             None,
@@ -173,7 +168,7 @@ impl<R: Runtime, V: VaultClient> Recovery for CellRecovery<R, V> {
         let command_id = fstp_crypto::random_array::<16>().map_err(|_| PortError::Unavailable)?;
         let admitted = gate::admit_api_command(
             &state,
-            &view_of(row),
+            &row.view(),
             Action::Command(command),
             command_id,
             proof.action.0,
@@ -192,5 +187,80 @@ impl<R: Runtime, V: VaultClient> Recovery for CellRecovery<R, V> {
             Err(crate::engine::EngineError::Exec(_)) => Err(PortError::Refused),
             Err(_) => Err(PortError::Unavailable),
         }
+    }
+}
+
+#[cfg(test)]
+mod live_rows_tests {
+    use super::*;
+    use fstp_auth::Method;
+    use std::cell::Cell;
+
+    const MIN: i64 = 60_000_000;
+    const T: i64 = 100 * MIN;
+
+    fn row(id: u8, account: u128, last_used: i64) -> SessionRow {
+        SessionRow {
+            id: [id; 16],
+            account: AccountId::from_raw(account),
+            method: Method::Passkey,
+            started: Timestamp::from_micros(T - 5 * MIN),
+            last_used: Timestamp::from_micros(last_used),
+            credential: None,
+        }
+    }
+
+    /// Lists `rows` for account 7. The clock reads `T` until the read
+    /// ends, then `after`, as when a concurrent request touches a
+    /// session during the read.
+    fn listed(rows: Vec<SessionRow>, after: i64) -> Result<Vec<[u8; 16]>, PortError> {
+        let s = CellState::genesis();
+        let clock = Cell::new(T);
+        let read = {
+            clock.set(after);
+            Ok(rows)
+        };
+        let live = port_rows(&s, AccountId::from_raw(7), read, || {
+            Timestamp::from_micros(clock.get())
+        })?;
+        Ok(live.iter().map(|r| r.id).collect())
+    }
+
+    /// P-72, R-LG-04: a session a concurrent request touched during the
+    /// read is still listed, since the clock is read after the rows.
+    #[test]
+    fn p72_admin_list_keeps_a_session_touched_during_the_read() {
+        assert_eq!(
+            listed(vec![row(1, 7, T + 1_000_000)], T + 1_000_000),
+            Ok(vec![[1; 16]])
+        );
+    }
+
+    /// R-LG-04: only the account's own live sessions are listed, by id.
+    #[test]
+    fn rlg04_admin_list_keeps_the_accounts_live_sessions_by_id() {
+        let rows = vec![row(3, 7, T), row(2, 8, T), row(1, 7, T - MIN)];
+        assert_eq!(listed(rows, T), Ok(vec![[1; 16], [3; 16]]));
+        assert_eq!(listed(Vec::new(), T), Ok(Vec::new()));
+    }
+
+    /// P-72: a session idle past its lifetime at the clock is not listed.
+    #[test]
+    fn p72_admin_list_drops_an_idle_session() {
+        assert_eq!(listed(vec![row(1, 7, T - 31 * MIN)], T), Ok(Vec::new()));
+    }
+
+    /// R-LG-04: a backend read that fails is unavailable at the port,
+    /// never an empty list.
+    #[test]
+    fn rlg04_admin_list_reports_a_failed_read() {
+        let s = CellState::genesis();
+        let r = port_rows(
+            &s,
+            AccountId::from_raw(7),
+            Err(BackendFault::Unavailable),
+            || Timestamp::from_micros(T),
+        );
+        assert_eq!(r.map(|v| v.len()), Err(PortError::Unavailable));
     }
 }

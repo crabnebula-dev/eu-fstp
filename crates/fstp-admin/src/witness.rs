@@ -80,8 +80,12 @@ pub fn init_keys(layout: &Layout, public: &Path) -> Result<bool, WitnessFail> {
         Some(0) => {}
         code => return Err(WitnessFail::Keys(code)),
     }
-    let bytes = std::fs::read(tmp.join("receipt.pub")).map_err(|_| WitnessFail::Io)?;
-    crate::state::write_atomic(&out, &bytes, 0o644).map_err(|_| WitnessFail::Io)?;
+    crate::setup::publish_key(
+        &tmp.join("receipt.pub"),
+        &out,
+        crate::setup::StagedKey::Composite,
+    )
+    .map_err(|_| WitnessFail::Io)?;
     let _ = std::fs::remove_dir_all(&tmp);
     Ok(true)
 }

@@ -923,9 +923,14 @@ impl<S: CellStore, V: VaultClient, R: Runtime> EngineTask<S, V, R> {
                         self.store.append_events_with(at, events, own),
                     )
                     .await
-                    .unwrap_or(Err(CellAppendError::Ledger(AppendError::Store(
-                        StoreError::Unavailable,
-                    ))))
+                    .unwrap_or_else(|_| {
+                        let _ = fstp_obs::log_to_stderr(&fstp_obs::LogEvent::StoreFault {
+                            class: "fault.append.timeout",
+                        });
+                        Err(CellAppendError::Ledger(AppendError::Store(
+                            StoreError::Unavailable,
+                        )))
+                    })
                     .map_err(|e| {
                         EngineError::Exec(ExecError::Store(match e {
                             CellAppendError::Ledger(AppendError::Store(s)) => s,

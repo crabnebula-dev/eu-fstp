@@ -112,13 +112,20 @@ fn sa09_unknown_public_path_answers_as_the_web_adapter() {
 }
 
 /// SA-09: home `/app/`, where the redirects land, answers the styled
-/// "Page not found" page with 404, the platform sheets and no script.
-/// Another unknown path keeps its answers: 404 to a script, 303 home to
-/// a browser.
+/// "Page not found" page with 404, the platform sheets and no script,
+/// with or without a live session. Another unknown path keeps its
+/// answers: 404 to a script, 303 home to a browser.
 #[test]
 fn sa09_home_answers_the_styled_not_found_page() {
     let c = cell();
-    for req in [get("/app/"), navigate("/app/")] {
+    let session = c.admin_session().unwrap();
+    let signed_in = |r: Request| r.try_with_header("cookie", session.clone()).unwrap();
+    for req in [
+        get("/app/"),
+        navigate("/app/"),
+        signed_in(get("/app/")),
+        signed_in(navigate("/app/")),
+    ] {
         let r = c.serve(req);
         assert_eq!(r.status.as_u16(), 404);
         let html = body(&r);

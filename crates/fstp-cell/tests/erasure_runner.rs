@@ -1330,7 +1330,7 @@ fn run_snapshots(tamper: bool, daily: bool) -> Result<SnapRun, &'static str> {
 #[test]
 fn i81_app_old_epoch_dies_only_after_a_fetched_snapshot_opens() {
     let r = run_snapshots(false, false).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(first_of_each(&r.ops), design_order(0));
+    assert_eq!(first_of_each(&r.ops), design_order(erasure::ROOT_EPOCH));
     assert_eq!(r.failures, 0);
     assert_eq!(r.objects, 1, "one snapshot per batch");
     assert!(
@@ -1338,7 +1338,10 @@ fn i81_app_old_epoch_dies_only_after_a_fetched_snapshot_opens() {
         "step 6 ran before step 5 fetched the snapshot"
     );
     assert!(r.pointer_ok, "the pointer does not name the snapshot");
-    assert_eq!(r.roots_after, r.roots_before, "R(0) outlived step 6");
+    assert_eq!(
+        r.roots_after, r.roots_before,
+        "the first root outlived step 6"
+    );
     assert!(
         r.opens_live_not_erased,
         "I-81: the snapshot opens the wrong texts"
@@ -1351,10 +1354,10 @@ fn i81_app_old_epoch_dies_only_after_a_fetched_snapshot_opens() {
 #[test]
 fn i81_app_tampered_snapshot_blocks_destroy() {
     let r = run_snapshots(true, false).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(first_of_each(&r.ops), design_order(0));
+    assert_eq!(first_of_each(&r.ops), design_order(erasure::ROOT_EPOCH));
     assert_eq!(r.failures, 1, "a changed snapshot verified");
-    // Before the batch: R(0) and the snapshot root. During the failure,
-    // R(1) too. After it, R(0) is gone.
+    // Before the batch: R(1) and the snapshot root. During the failure,
+    // R(2) too. After it, R(1) is gone.
     assert_eq!(
         r.roots_at_failure,
         vec![r.roots_before + 1],

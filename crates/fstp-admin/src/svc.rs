@@ -232,6 +232,19 @@ impl Manager {
         if let Some(u) = &s.user {
             t.push_str(&format!("User={u}\n"));
         }
+        // Release builds refuse to start without a mode, and units are
+        // written only on production hosts (ADR-028 "Services").
+        let sets_mode = s
+            .env
+            .iter()
+            .any(|(k, _)| k == fstp_obs::assurance::MODE_ENV);
+        if !sets_mode {
+            t.push_str(&format!(
+                "Environment={}={}\n",
+                fstp_obs::assurance::MODE_ENV,
+                fstp_obs::assurance::DeploymentMode::Production.as_str()
+            ));
+        }
         for (k, v) in &s.env {
             t.push_str(&format!("Environment={k}={}\n", v.to_string_lossy()));
         }
@@ -374,6 +387,46 @@ impl Manager {
                 self.pid(&s.name).is_some_and(Self::alive)
             }
         }
+    }
+
+    /// The services of `all` that run now, in order.
+    #[must_use]
+    pub fn running_of(&self, all: Vec<Service>) -> Vec<Service> {
+        all.into_iter().filter(|s| self.running(s)).collect()
+    }
+
+    /// Starts each of `services` in order, trying every one even after a
+    /// failure.
+    ///
+    /// # Errors
+    ///
+    /// The first [`RunFail`] of a service that did not start.
+    pub fn start_all(&self, services: &[Service]) -> Result<(), RunFail> {
+        let mut first = None;
+        for s in services {
+            if let Err(e) = self.ensure(s) {
+                first.get_or_insert(e);
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
+
+    /// Restarts each of `restart`, then starts every service of `before`.
+    /// Stopping a key service makes systemd stop the units that need it,
+    /// and starting it again brings back only itself.
+    ///
+    /// # Errors
+    ///
+    /// The first [`RunFail`], of a restart or of a start.
+    pub fn restart_keeping(&self, restart: &[Service], before: &[Service]) -> Result<(), RunFail> {
+        let mut first = None;
+        for s in restart {
+            if let Err(e) = self.stop(s).and_then(|()| self.ensure(s).map(|_| ())) {
+                first.get_or_insert(e);
+            }
+        }
+        let again = self.start_all(before);
+        first.map_or(again, Err)
     }
 
     /// Stops `s` and waits until it is gone.
@@ -542,6 +595,31 @@ mod tests {
         assert!(t.contains("ExecStart=/usr/local/bin/fstp-cell\n"));
         assert!(t.contains("After=fstp-vault.service\n"));
         assert!(t.contains("Restart=on-failure\n"));
+        assert!(t.contains("Environment=FSTP_DEPLOYMENT_MODE=production\n"));
+    }
+
+    #[test]
+    fn adr028_unit_text_sets_the_deployment_mode_once() {
+        let mut s = Service {
+            name: "fstp-keyd-cell".into(),
+            what: "key custody",
+            program: "/usr/local/bin/fstp-keyd".into(),
+            args: vec![],
+            env: vec![],
+            user: Some("fstp-keyd".into()),
+            unit_lines: vec![],
+            direct_credentials: None,
+            hold_stdin: false,
+            ready: Ready::Started,
+            after: vec![],
+        };
+        let t = Manager::unit_text(&s);
+        assert_eq!(t.matches("FSTP_DEPLOYMENT_MODE=").count(), 1);
+        assert!(t.contains("Environment=FSTP_DEPLOYMENT_MODE=production\n"));
+        s.env = vec![("FSTP_DEPLOYMENT_MODE".into(), "development".into())];
+        let t = Manager::unit_text(&s);
+        assert_eq!(t.matches("FSTP_DEPLOYMENT_MODE=").count(), 1);
+        assert!(t.contains("Environment=FSTP_DEPLOYMENT_MODE=development\n"));
     }
 
     /// ADR-005 record of lane m10/store-reconnect, row "Direct stop": in
@@ -584,6 +662,100 @@ mod tests {
         let took = begun.elapsed();
         assert!(!m.running(&s));
         assert!(took < Duration::from_secs(10), "the stop took {took:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn direct_manager(tag: &str) -> (PathBuf, Manager) {
+        let dir = std::env::temp_dir().join(format!(
+            "fstp-admin-svc-{tag}-{}-{}",
+            std::process::id(),
+            crate::pki::now()
+        ));
+        for sub in ["logs", "pids"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap_or_else(|_| panic!("{sub}"));
+        }
+        let m = Manager {
+            mode: Services::Direct,
+            admin: dir.clone(),
+            unit_dir: dir.clone(),
+        };
+        (dir, m)
+    }
+
+    fn sleeper(name: &str, program: &str) -> Service {
+        Service {
+            name: name.into(),
+            what: "sleeper",
+            program: program.into(),
+            args: vec!["60".into()],
+            env: vec![],
+            user: None,
+            unit_lines: vec![],
+            direct_credentials: None,
+            hold_stdin: false,
+            ready: Ready::Started,
+            after: vec![],
+        }
+    }
+
+    #[test]
+    fn adr028_services_that_ran_before_start_again() {
+        let (dir, m) = direct_manager("again");
+        let up = sleeper("fstp-test-up", "/bin/sleep");
+        let down = sleeper("fstp-test-down", "/bin/sleep");
+        let later = sleeper("fstp-test-later", "/bin/sleep");
+        m.ensure(&up).unwrap_or_else(|e| panic!("{e:?}"));
+        m.ensure(&later).unwrap_or_else(|e| panic!("{e:?}"));
+
+        let before = m.running_of(vec![up.clone(), down.clone(), later.clone()]);
+        let names: Vec<&str> = before.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["fstp-test-up", "fstp-test-later"]);
+
+        m.stop(&up).unwrap_or_else(|e| panic!("{e:?}"));
+        m.stop(&later).unwrap_or_else(|e| panic!("{e:?}"));
+        m.start_all(&before).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(m.running(&up));
+        assert!(m.running(&later));
+        assert!(!m.running(&down));
+
+        m.stop(&later).unwrap_or_else(|e| panic!("{e:?}"));
+        let broken = sleeper("fstp-test-broken", "/nonexistent/fstp-test");
+        assert!(m.start_all(&[broken, later.clone()]).is_err());
+        assert!(m.running(&later));
+
+        m.start_all(&[]).unwrap_or_else(|e| panic!("{e:?}"));
+        for s in [&up, &later] {
+            m.stop(s).unwrap_or_else(|e| panic!("{e:?}"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adr028_renew_keeps_the_services_that_ran_before() {
+        let (dir, m) = direct_manager("renew");
+        let keyd = sleeper("fstp-test-keyd", "/bin/sleep");
+        let cell = sleeper("fstp-test-cell", "/bin/sleep");
+        let idle = sleeper("fstp-test-idle", "/bin/sleep");
+        m.ensure(&keyd).unwrap_or_else(|e| panic!("{e:?}"));
+        m.ensure(&cell).unwrap_or_else(|e| panic!("{e:?}"));
+        let before = m.running_of(vec![keyd.clone(), cell.clone(), idle.clone()]);
+
+        // systemd stops a unit that needs the stopped key service.
+        m.stop(&cell).unwrap_or_else(|e| panic!("{e:?}"));
+        m.restart_keeping(std::slice::from_ref(&keyd), &before)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(m.running(&keyd));
+        assert!(m.running(&cell));
+        assert!(!m.running(&idle));
+
+        m.stop(&cell).unwrap_or_else(|e| panic!("{e:?}"));
+        let broken = sleeper("fstp-test-broken-keyd", "/nonexistent/fstp-test");
+        assert!(m.restart_keeping(&[broken], &before).is_err());
+        assert!(m.running(&cell));
+
+        for s in [&keyd, &cell] {
+            m.stop(s).unwrap_or_else(|e| panic!("{e:?}"));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

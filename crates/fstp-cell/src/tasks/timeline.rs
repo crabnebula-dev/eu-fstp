@@ -48,7 +48,7 @@
 //! tick tries again. The gate refuses those sessions from the end instant
 //! on in any case (design section 5.4 step 2).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
@@ -174,6 +174,57 @@ pub const ID_LABEL: &[u8] = b"fstp-timeline-v1";
 /// How often the timeline looks for due commands.
 pub const TICK: Duration = Duration::from_secs(1);
 
+/// The first wait before an open verification request is asked about
+/// again. Each ask that leaves the request open doubles the wait, up to
+/// [`VERIFY_MAX_WAIT`].
+pub const VERIFY_FIRST_WAIT: Duration = Duration::from_secs(1);
+
+/// The longest wait between two asks about one open verification
+/// request. Every ask is logged and anchored in the vault (I-24).
+pub const VERIFY_MAX_WAIT: Duration = Duration::from_secs(60);
+
+/// When each open verification request is next asked about. A cell start
+/// begins empty, so it asks about every open request at once.
+#[derive(Debug, Default)]
+pub struct VerifyPolls {
+    /// The next instant and the current wait of each account, in µs.
+    next: BTreeMap<AccountId, (i64, i64)>,
+}
+
+impl VerifyPolls {
+    /// No request asked about yet.
+    #[must_use]
+    pub fn new() -> VerifyPolls {
+        VerifyPolls::default()
+    }
+
+    /// The accounts of `open` to ask about at `now`. A request seen for
+    /// the first time is due at once. A due request waits twice as long
+    /// before its next ask, up to [`VERIFY_MAX_WAIT`]. Requests no longer
+    /// open are forgotten.
+    pub fn due(&mut self, open: impl Iterator<Item = AccountId>, now: i64) -> Vec<AccountId> {
+        let open: BTreeSet<AccountId> = open.collect();
+        self.next.retain(|a, _| open.contains(a));
+        let first = wait_us(VERIFY_FIRST_WAIT);
+        let max = wait_us(VERIFY_MAX_WAIT);
+        let mut due = Vec::new();
+        for account in open {
+            let (next, wait) = self.next.entry(account).or_insert((now, first));
+            if now >= *next {
+                due.push(account);
+                *next = now.saturating_add(*wait);
+                *wait = wait.saturating_mul(2).min(max);
+            }
+        }
+        due
+    }
+}
+
+/// `d` in µs, saturating.
+fn wait_us(d: Duration) -> i64 {
+    i64::try_from(d.as_micros()).unwrap_or(i64::MAX)
+}
+
 /// The system command id of occurrence `occurrence` of `cmd` in the cell
 /// `cell`, bound to `instant` for a session end.
 ///
@@ -285,6 +336,32 @@ pub async fn tick<S: SessionSource + ?Sized>(
     sessions: &S,
     now: Timestamp,
 ) -> Vec<TickItem> {
+    let mut out = tick_scheduled(engine, sessions, now).await;
+    out.extend(close_verification_requests(engine, now).await);
+    out
+}
+
+/// [`tick`] for the timeline task: open verification requests are asked
+/// about when `polls` says they are due, not at every tick.
+pub async fn tick_polled<S: SessionSource + ?Sized>(
+    engine: &CellEngine,
+    sessions: &S,
+    polls: &mut VerifyPolls,
+    now: Timestamp,
+) -> Vec<TickItem> {
+    let mut out = tick_scheduled(engine, sessions, now).await;
+    let state = engine.state();
+    let due = polls.due(state.verification_requests(), now.micros());
+    out.extend(close_verification_requests_of(engine, due, now).await);
+    out
+}
+
+/// The due commands and the timeline step of a tick.
+async fn tick_scheduled<S: SessionSource + ?Sized>(
+    engine: &CellEngine,
+    sessions: &S,
+    now: Timestamp,
+) -> Vec<TickItem> {
     let due = due_commands(engine.cell(), &engine.state(), now);
     let mut out = Vec::with_capacity(due.len());
     for (command, id) in due {
@@ -305,7 +382,6 @@ pub async fn tick<S: SessionSource + ?Sized>(
         });
     }
     out.extend(timeline_step(engine, now).await);
-    out.extend(close_verification_requests(engine, now).await);
     out
 }
 
@@ -315,9 +391,19 @@ pub async fn tick<S: SessionSource + ?Sized>(
 /// when it is. A refusal leaves the request open for the next tick. An
 /// issued but unused ticket closes nothing.
 pub async fn close_verification_requests(engine: &CellEngine, now: Timestamp) -> Vec<TickItem> {
+    let accounts: Vec<AccountId> = engine.state().verification_requests().collect();
+    close_verification_requests_of(engine, accounts, now).await
+}
+
+/// [`close_verification_requests`] for the requests of `accounts` only.
+async fn close_verification_requests_of(
+    engine: &CellEngine,
+    accounts: Vec<AccountId>,
+    now: Timestamp,
+) -> Vec<TickItem> {
     let state = engine.state();
     let mut out = Vec::new();
-    for account in state.verification_requests() {
+    for account in accounts {
         let command = CellCommand::Release(
             fstp_cell_core::release::ReleaseCommand::CloseVerificationRequest { account },
         );
@@ -450,14 +536,52 @@ pub async fn run<C: Clock, S: SessionSource + ?Sized>(
     stop: &ShutdownSignal,
 ) {
     let _ = abandon_reruns_at_start(engine, Timestamp::from_micros(clock.now())).await;
-    let step = i64::try_from(TICK.as_micros()).unwrap_or(i64::MAX);
+    let step = wait_us(TICK);
+    let mut polls = VerifyPolls::new();
     loop {
         let now = clock.now();
-        let _ = tick(engine, sessions, Timestamp::from_micros(now)).await;
+        let _ = tick_polled(engine, sessions, &mut polls, Timestamp::from_micros(now)).await;
         let next = now.saturating_add(step);
         match race(stop.notified(), clock.sleep_until(next)).await {
             Either::Left(()) => return,
             Either::Right(()) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod verify_poll_tests {
+    use super::*;
+
+    fn account(n: u8) -> AccountId {
+        AccountId::from_raw(u128::from(n))
+    }
+
+    #[test]
+    fn adr026_an_open_request_is_asked_with_a_growing_wait() {
+        let mut p = VerifyPolls::new();
+        let s = 1_000_000;
+        let mut asked = Vec::new();
+        for t in 0..400 {
+            if !p.due([account(1)].into_iter(), t * s).is_empty() {
+                asked.push(t);
+            }
+        }
+        assert_eq!(&asked[..7], &[0, 1, 3, 7, 15, 31, 63]);
+        assert!(asked.windows(2).skip(6).all(|w| w[1] - w[0] == 60));
+        assert!(asked.len() < 15);
+    }
+
+    #[test]
+    fn adr026_a_new_request_is_asked_at_once_and_a_closed_one_is_forgotten() {
+        let mut p = VerifyPolls::new();
+        assert_eq!(p.due([account(1)].into_iter(), 0), vec![account(1)]);
+        assert!(p.due([account(1)].into_iter(), 500_000).is_empty());
+        assert_eq!(
+            p.due([account(1), account(2)].into_iter(), 600_000),
+            vec![account(2)]
+        );
+        assert!(p.due(std::iter::empty(), 700_000).is_empty());
+        assert_eq!(p.due([account(1)].into_iter(), 800_000), vec![account(1)]);
     }
 }

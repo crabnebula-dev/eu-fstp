@@ -13,7 +13,8 @@
 //! mistyped members are refused, and amounts sent as JSON numbers are
 //! refused (ADR-006). Errors name no request content.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
 
 use fstp_access::{OPS, OpKind, OpSpec};
 use fstp_json::{Object, ParseLimits, Value};
@@ -231,6 +232,23 @@ pub(crate) fn finish(
 /// `/p`, outside the API, so no public operation matches here.
 pub fn decode_route(method: Method, path: &str, body: &[u8]) -> Result<Op, ApiError> {
     decode_route_in(OPS, method, path, body)
+}
+
+/// The route template of `op` as the web serves it, such as
+/// `/api/v1/calls/{call}`: a constant, so a request log may name it.
+#[must_use]
+pub fn api_template(op: &Op) -> Option<&'static str> {
+    static TEMPLATES: OnceLock<HashMap<&'static str, String>> = OnceLock::new();
+    let (_, pattern) = op.spec.route?;
+    TEMPLATES
+        .get_or_init(|| {
+            OPS.iter()
+                .filter_map(|spec| spec.route)
+                .map(|(_, p)| (p, format!("/api/v1{p}")))
+                .collect()
+        })
+        .get(pattern)
+        .map(String::as_str)
 }
 
 /// [`decode_route`] over the operation table `ops`.

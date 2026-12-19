@@ -49,6 +49,7 @@ let pending: {
 function failureText(code: FailureCode): Label {
   switch (code) {
     case "cancelled":
+    case "not_saved":
       return t.label("stepup.error.cancelled");
     case "unsupported":
       return t.label("stepup.error.unsupported");

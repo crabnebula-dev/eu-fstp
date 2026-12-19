@@ -149,6 +149,7 @@ export function frame(title: AuthMessageId, alertId: string): Frame {
 
 const FAILURE_MESSAGES: Readonly<Record<FailureCode, AuthMessageId>> = {
   cancelled: 'error.cancelled',
+  not_saved: 'error.not_saved',
   unsupported: 'error.unsupported',
   refused: 'error.refused',
   session: 'error.session',
