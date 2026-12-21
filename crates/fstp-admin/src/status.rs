@@ -248,7 +248,7 @@ fn next_text(n: Next) -> &'static str {
 
 /// The next step for a changed backup key file (ADR-012 record of lane
 /// m10/key-pin-reason, row "What the operator does").
-pub const BACKUP_KEY_NEXT: &str = "the backup key files of a database changed outside fstp-admin, so its backups stopped and nothing more was uploaded. If nobody here changed them, treat the host as broken into. To go on with new backup keys, move cluster-backup.key and cluster-backup-writer.key out of that database's backup credentials directory, named above, then run fstp-admin setup and fstp-admin backup.";
+pub const BACKUP_KEY_NEXT: &str = "the backup key files of a database changed outside fstp-admin, so its backups stopped and nothing more was uploaded. If nobody here changed them, treat the host as broken into. To go on with new backup keys, run fstp-admin rekey-backup with the database named above, app or vault. It keeps the old keys in a dated folder beside the new ones.";
 
 fn min_days(layout: &Layout) -> Option<i64> {
     let now = crate::pki::now();
@@ -971,8 +971,8 @@ mod tests {
         f.custodian = Some(crate::custodian::Link::Unreachable);
         assert_eq!(next(&f), Next::BackupKey);
         let t = next_text(Next::BackupKey);
-        assert!(t.contains("cluster-backup.key"), "{t}");
-        assert!(t.contains("fstp-admin setup"), "{t}");
+        // ADR-012 "Decisions of 2026-12-21", item 6.
+        assert!(t.contains("fstp-admin rekey-backup"), "{t}");
         let s = host_status(&f, Parts::RUNNING, Some(1), None, Snapshots::default(), 2);
         assert_eq!(s.next, HostNext::BackupKey);
         assert_eq!(

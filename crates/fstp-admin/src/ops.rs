@@ -131,7 +131,6 @@ pub fn setup_backups(
         // no writer key, so `upgrade-keys` binds one, and a base backup
         // follows at once, so a restore never needs an older container.
         let mut fresh_base = false;
-        let key_files = [KEY_FILE, WRITER_FILE];
         if !dir.join(KEY_FILE).is_file() {
             let mut cmd = Command::new(layout.bin("fstp-backup"));
             let (k, v) = backup_env(layout, c);
@@ -150,18 +149,7 @@ pub fn setup_backups(
         // `upgrade-keys` pin the key file themselves. A host set up before
         // the pin gets it here, once.
         pin_key(layout, m, c);
-        if layout.cfg.services == Services::Systemd {
-            // archive_command runs as postgres and signs with the writer
-            // key: both files are root:postgres, mode 0640.
-            for name in key_files {
-                let mut g = Command::new("chown");
-                g.arg("root:postgres").arg(dir.join(name));
-                run_ok(&mut g, &m.log()).map_err(|e| Fail::Step(step, e.into()))?;
-                let mut g = Command::new("chmod");
-                g.arg("0640").arg(dir.join(name));
-                run_ok(&mut g, &m.log()).map_err(|e| Fail::Step(step, e.into()))?;
-            }
-        }
+        own_key_files(layout, m, c, step)?;
         if crate::pg::enable_archive(layout, c, &backup_env(layout, c).1)
             .map_err(|e| Fail::Step(step, e.into()))?
         {
@@ -283,6 +271,128 @@ pub fn backup(layout: &Layout) -> Result<(), Fail> {
         ]);
         publish_key_if_owed(layout, &m, c);
     }
+    Ok(())
+}
+
+/// Gives both backup key files of `c` to `root:postgres` with mode 0640
+/// on a systemd host: `archive_command` runs as postgres and signs with
+/// the writer key.
+fn own_key_files(layout: &Layout, m: &Manager, c: Cluster, step: &'static str) -> Result<(), Fail> {
+    if layout.cfg.services != Services::Systemd {
+        return Ok(());
+    }
+    let dir = layout.creds(&format!("backup-{}", c.name()));
+    for name in [KEY_FILE, WRITER_FILE] {
+        let mut g = Command::new("chown");
+        g.arg("root:postgres").arg(dir.join(name));
+        run_ok(&mut g, &m.log()).map_err(|e| Fail::Step(step, e.into()))?;
+        let mut g = Command::new("chmod");
+        g.arg("0640").arg(dir.join(name));
+        run_ok(&mut g, &m.log()).map_err(|e| Fail::Step(step, e.into()))?;
+    }
+    Ok(())
+}
+
+/// The step name of `fstp-admin rekey-backup`.
+const REKEY: &str = "new backup keys";
+
+/// Moves both backup key files of `c` into a new folder beside them,
+/// `retired-<time>`, the time `at` in UTC, and returns that folder
+/// (ADR-012 "Decisions of 2026-12-21", item 6). The folder is made with
+/// mode 0700 and must not exist. A key file from before lane
+/// m10/backup-format has no writer key, so only the key file moves.
+///
+/// # Errors
+///
+/// [`Fail::Waits`] without a key file, and [`Fail::Step`] when the folder
+/// exists or a move fails. A failed move of the writer key puts the key
+/// file back.
+pub fn retire_keys(layout: &Layout, c: Cluster, at: u64) -> Result<PathBuf, Fail> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let dir = layout.creds(&format!("backup-{}", c.name()));
+    let key = dir.join(KEY_FILE);
+    if !key.is_file() {
+        return Err(Fail::Waits(
+            "this database has no backup key files yet, so fstp-admin setup makes the first ones",
+        ));
+    }
+    let folder = dir.join(format!(
+        "retired-{}",
+        crate::pitr::format_time(at).replace(':', "-")
+    ));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&folder)
+        .map_err(io(REKEY))?;
+    std::fs::rename(&key, folder.join(KEY_FILE)).map_err(io(REKEY))?;
+    let writer = dir.join(WRITER_FILE);
+    if writer.is_file()
+        && let Err(e) = std::fs::rename(&writer, folder.join(WRITER_FILE))
+    {
+        let _ = std::fs::rename(folder.join(KEY_FILE), &key);
+        return Err(io(REKEY)(e));
+    }
+    Ok(folder)
+}
+
+/// `fstp-admin rekey-backup <cluster>`: new backup keys for one database
+/// after a deliberate change (ADR-012 "Decisions of 2026-12-21", item 6,
+/// decided by Daniel on 2026-12-21, option c). It moves the old key files
+/// into a dated folder beside them, makes new keys and their pin with
+/// `fstp-backup init-keys`, takes a base backup under them, and sends the
+/// custodian's copy of the new key file. A restore never looks in the
+/// folder: to restore a backup made before, the operator puts the old
+/// files back by hand.
+///
+/// # Errors
+///
+/// [`Fail::Waits`] without backups or key files, and the failure of the
+/// step that failed. The old key files stay in their folder.
+pub fn rekey_backup(layout: &Layout, c: Cluster) -> Result<(), Fail> {
+    if layout.cfg.backup.is_none() {
+        return Err(Fail::Waits(
+            "backups need \"backup\" in the configuration file, then fstp-admin setup",
+        ));
+    }
+    let m = Manager::new(layout);
+    let now = u64::try_from(crate::pki::now()).map_err(|_| Fail::Step(REKEY, Cause::Io))?;
+    let folder = retire_keys(layout, c, now)?;
+    out(&[
+        Part::T("  done     the old backup keys of the "),
+        Part::T(c.name()),
+        Part::T(" database moved to "),
+        Part::P(&folder),
+    ]);
+    let mut cmd = Command::new(layout.bin("fstp-backup"));
+    let (k, v) = backup_env(layout, c);
+    cmd.env(k, v).arg("init-keys");
+    run_ok(&mut cmd, &m.log()).map_err(|e| Fail::Step(REKEY, e.into()))?;
+    own_key_files(layout, &m, c, REKEY)?;
+    out(&[
+        Part::T("  done     new backup keys of the "),
+        Part::T(c.name()),
+        Part::T(" database, pinned"),
+    ]);
+    let mut cmd = Command::new(layout.bin("fstp-backup"));
+    let (k, v) = backup_env(layout, c);
+    cmd.env(k, v).arg("base-backup");
+    run_ok(&mut cmd, &m.log()).map_err(|e| backup_fail(c, e))?;
+    out(&[
+        Part::T("  done     base backup of the "),
+        Part::T(c.name()),
+        Part::T(" database under the new keys"),
+    ]);
+    publish_key_if_owed(layout, &m, c);
+    out(&[
+        Part::T("Keep "),
+        Part::P(&folder),
+        Part::T(
+            " until every backup made before now has passed its retention. Only those old keys open them. To restore one, put both files back beside it first, and the new ones back after.",
+        ),
+    ]);
+    out(&[Part::T(
+        "If a second custodian holds this database's backups, its escrow opens the old keys only. Make a new escrow with steps 3 to 5 of the key ceremony in docs/guide/production-reference.md.",
+    )]);
     Ok(())
 }
 
@@ -1283,8 +1393,9 @@ mod tests {
         let (what, next) = crate::fail::backup_key_said(KeyPin::Changed);
         assert!(what.contains("not the ones fstp-admin made"), "{what}");
         assert!(what.contains("Nothing was uploaded"), "{what}");
-        assert!(next.contains("cluster-backup.key"), "{next}");
-        assert!(next.contains("fstp-admin setup"), "{next}");
+        // ADR-012 "Decisions of 2026-12-21", item 6: one command goes on.
+        assert!(next.contains("fstp-admin rekey-backup"), "{next}");
+        assert!(next.contains("app or vault"), "{next}");
         let (what, next) = crate::fail::backup_key_said(KeyPin::Missing);
         assert!(what.contains("no pin"), "{what}");
         assert!(next.contains("fstp-admin setup"), "{next}");
@@ -1374,5 +1485,73 @@ mod tests {
         h.extend_from_slice(&[0u8; 8]);
         assert_eq!(copy_id(&h).as_deref(), Some("ab".repeat(16).as_str()));
         assert_eq!(copy_id(b"XXXX"), None);
+    }
+
+    /// F-044, TH-51, ADR-012 "Decisions of 2026-12-21" item 6 (decided by
+    /// Daniel on 2026-12-21, option c): `rekey-backup` moves both key
+    /// files of one database into a dated folder beside them and leaves
+    /// the other database alone. It refuses without a key file, and never
+    /// moves a file into a folder that exists.
+    #[test]
+    fn f044_rekey_retires_both_key_files_into_a_dated_folder() {
+        let root = std::env::temp_dir().join(format!(
+            "fstp-admin-rekey-{}",
+            crate::pki::random_hex(8).unwrap_or_default()
+        ));
+        let cfg = format!(
+            r#"{{"domain":"grants.example.eu","operator_email":"admin@example.eu",
+            "mail":{{"relay":"smtp.example.eu","username":"cell"}},
+            "services":"direct",
+            "paths":{{"state":"{0}/state","etc":"{0}/etc","bin":"{0}/bin"}}}}"#,
+            root.display()
+        );
+        let layout =
+            Layout::new(crate::config::decode(cfg.as_bytes()).unwrap_or_else(|_| panic!("config")));
+        let at = 1_797_847_200;
+        let app = layout.creds("backup-app");
+        let vault = layout.creds("backup-vault");
+        let folder = app.join("retired-2026-12-21T10-00-00Z");
+
+        assert!(matches!(
+            retire_keys(&layout, Cluster::App, at),
+            Err(Fail::Waits(_))
+        ));
+        assert!(!folder.exists(), "nothing made without a key file");
+
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(&vault).unwrap();
+        std::fs::write(app.join(KEY_FILE), b"old app key").unwrap();
+        std::fs::write(app.join(WRITER_FILE), b"old app writer").unwrap();
+        std::fs::write(vault.join(KEY_FILE), b"vault key").unwrap();
+        assert_eq!(retire_keys(&layout, Cluster::App, at).unwrap(), folder);
+        assert_eq!(
+            std::fs::read(folder.join(KEY_FILE)).unwrap(),
+            b"old app key"
+        );
+        assert_eq!(
+            std::fs::read(folder.join(WRITER_FILE)).unwrap(),
+            b"old app writer"
+        );
+        assert!(!app.join(KEY_FILE).exists() && !app.join(WRITER_FILE).exists());
+        assert_eq!(std::fs::read(vault.join(KEY_FILE)).unwrap(), b"vault key");
+
+        std::fs::write(app.join(KEY_FILE), b"new app key").unwrap();
+        std::fs::write(app.join(WRITER_FILE), b"new app writer").unwrap();
+        assert!(retire_keys(&layout, Cluster::App, at).is_err());
+        assert_eq!(std::fs::read(app.join(KEY_FILE)).unwrap(), b"new app key");
+        assert_eq!(
+            std::fs::read(folder.join(KEY_FILE)).unwrap(),
+            b"old app key"
+        );
+
+        // A key file from before lane m10/backup-format has no writer key.
+        let later = app.join("retired-2026-12-21T10-00-01Z");
+        assert_eq!(
+            retire_keys(&layout, Cluster::Vault, at + 1).ok(),
+            Some(vault.join("retired-2026-12-21T10-00-01Z"))
+        );
+        assert!(!vault.join(KEY_FILE).exists());
+        assert!(!later.exists(), "the app database is left alone");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

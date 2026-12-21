@@ -12,6 +12,7 @@
 //! fstp-admin drill                      the monthly restore drill into a scratch copy
 //! fstp-admin witness-copy               copy the witness records off the host; a timer runs it
 //! fstp-admin restore --to <time>        both databases to a time, like 2026-11-24T10:00:00Z (UTC)
+//! fstp-admin rekey-backup <app|vault>  new backup keys for one database, the old ones kept aside
 //! fstp-admin backup-keys <dir>          the off-host copy of the custody entries and their passphrases
 //! fstp-admin pair-custodian <host>      pair the second custodian (once, on the pilot)
 //! fstp-admin custodian <file>           install the second custodian (on its machine)
@@ -71,6 +72,7 @@ pub fn usage() {
         "  drill                      test that the backups restore and open, in a scratch copy",
         "  witness-copy               copy the new witness records to the object stores; a timer runs it every minute",
         "  restore --to <time>        restore both databases to a time in UTC, like 2026-11-24T10:00:00Z",
+        "  rekey-backup <app|vault>   new backup keys for one database after its keys changed; the old ones are kept",
         "  backup-keys <dir>          copy the sealed keys and their passphrases off the host, for example to a USB stick",
         "  pair-custodian <host>      pair this host with its second custodian (once)",
         "  custodian <file>           on the custodian machine: install it from the pairing file",
@@ -158,6 +160,14 @@ fn dispatch(config_path: &Path, args: &[String]) -> Result<u8, Fail> {
         ["renew"] => after(&need()?, ops::renew),
         ["backup"] => after(&need()?, ops::backup),
         ["drill"] => after(&need()?, drill::run),
+        // ADR-012 "Decisions of 2026-12-21", item 6.
+        ["rekey-backup", db] => {
+            let c: layout::Cluster = db.parse().map_err(|_| Fail::Usage)?;
+            let l = need()?;
+            let r = ops::rekey_backup(&l, c);
+            status::report_quietly(&l);
+            r.map(|()| OK)
+        }
         ["witness-copy"] => witness::copy(&need()?).map(|()| OK),
         ["restore"] => ops::restore(&need()?, None).map(|()| OK),
         // ADR-028 record of lane `m10/backup-pitr`.
