@@ -104,6 +104,10 @@ export const SYSTEM_LABELS: Readonly<Record<string, string>> = {
   "system.row.witness.unknown": "Not known: no copy has run yet, or the host could not read it. Running fstp-admin status shows why.",
   "system.row.drill.passed":
     "The backups were last restored and checked in a test copy on {date}. Restoring took about {minutes} minutes. This test runs every month.",
+  "system.row.drill.passed_clean":
+    "The backups were last restored and checked in a test copy on {date}. Restoring took about {minutes} minutes. The restored audit log had no gaps. This test runs every month.",
+  "system.row.drill.passed_gaps":
+    "The backups were last restored and checked in a test copy on {date}. Restoring took about {minutes} minutes. Gaps in the restored audit log: lost in earlier restores, {lost}; possibly deleted, {doubt}. The audit log findings on this page list each one. This test runs every month.",
   "system.row.drill.late": "The backups were last restored in a test on {date}. The test should run every month.",
   "system.row.drill.never": "The backups have never been restored in a test yet.",
   "system.row.drill.off": "The backups are tested every month once backups are set up.",

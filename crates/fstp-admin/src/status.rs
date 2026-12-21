@@ -556,6 +556,10 @@ pub fn host_status(
             .seconds
             .and_then(|s| i64::try_from(s).ok())
             .filter(|s| *s >= 1),
+        // ADR-012 record of lane m10/drill-chain, row "Findings" (decided by
+        // Daniel on 2026-12-21): the counts of the last passed drill.
+        drill_lost_windows: f.drill.findings.and_then(|c| i64::try_from(c.lost).ok()),
+        drill_possible_deletions: f.drill.findings.and_then(|c| i64::try_from(c.doubt).ok()),
         witness_copy: if f.backups {
             f.witness_copy
         } else {
@@ -910,7 +914,11 @@ mod tests {
             wal_last: Some(1_700_000_000),
             witness_copy: WalArchive::Ok,
             witness_copied: Some(1_700_000_000),
-            drill: fstp_obs::drill_status::DrillStatus::default().after_pass(1_700_000_000, 300),
+            drill: fstp_obs::drill_status::DrillStatus::default().after_pass(
+                1_700_000_000,
+                300,
+                fstp_obs::drill_status::DrillFindings { lost: 2, doubt: 1 },
+            ),
             drill_due: false,
             custodian_key_owed: false,
             backup_key: crate::ops::KeyPin::Pinned,
@@ -1444,6 +1452,12 @@ mod tests {
         let s = host_status(&f, Parts::RUNNING, Some(1), None, Snapshots::default(), 2);
         assert_eq!(s.last_drill_passed, Some(1_700_000_000));
         assert_eq!(s.drill_seconds, Some(300));
+        // I-24, ADR-012 (decided by Daniel on 2026-12-21, item 3c): the
+        // counts of the last pass reach the System page, also after a failure.
+        assert_eq!(
+            (s.drill_lost_windows, s.drill_possible_deletions),
+            (Some(2), Some(1))
+        );
         assert_eq!(s.drill_step, Some(Step::Keystore));
         assert_eq!(s.next, HostNext::RestoreDrill);
         assert_eq!(
@@ -1453,8 +1467,14 @@ mod tests {
         f.drill = fstp_obs::drill_status::DrillStatus::default();
         let s = host_status(&f, Parts::RUNNING, Some(1), None, Snapshots::default(), 2);
         assert_eq!(
-            (s.last_drill_passed, s.drill_step, s.drill_seconds),
-            (None, None, None)
+            (
+                s.last_drill_passed,
+                s.drill_step,
+                s.drill_seconds,
+                s.drill_lost_windows,
+                s.drill_possible_deletions
+            ),
+            (None, None, None, None, None)
         );
     }
 }

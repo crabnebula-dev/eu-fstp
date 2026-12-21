@@ -49,6 +49,8 @@ fn sample() -> HostStatus {
         last_drill_passed: Some(1_794_000_000),
         drill_step: Some(DrillStep::Recovery),
         drill_seconds: Some(412),
+        drill_lost_windows: Some(2),
+        drill_possible_deletions: Some(0),
         witness_copy: WalArchive::Failing,
         last_witness_copied: Some(1_794_998_500),
     }
@@ -78,6 +80,14 @@ fn opt_step(g: &mut Gen) -> Option<SnapshotFailure> {
         None
     } else {
         Some(pick(g, &SnapshotFailure::ALL))
+    }
+}
+
+fn opt_count(g: &mut Gen) -> Option<i64> {
+    if g.bool() {
+        None
+    } else {
+        Some(g.i64_in(0..=999_999_999))
     }
 }
 
@@ -127,6 +137,8 @@ fn arbitrary(g: &mut Gen) -> HostStatus {
         } else {
             Some(g.i64_in(1..=9_999_999))
         },
+        drill_lost_windows: opt_count(g),
+        drill_possible_deletions: opt_count(g),
         witness_copy: pick(g, &WalArchive::ALL),
         last_witness_copied: opt_time(g),
     }
@@ -304,6 +316,30 @@ fn r_nf_02_host_status_refuses_bad_input() {
         (
             swap("\"last_drill_passed\":1794000000,", ""),
             HostStatusError::MissingMember("last_drill_passed"),
+        ),
+        // I-24, ADR-012 (decided by Daniel on 2026-12-21, item 3c): the
+        // counts of the last passed drill.
+        (
+            swap("\"drill_lost_windows\":2", "\"drill_lost_windows\":-1"),
+            HostStatusError::Invalid("drill_lost_windows"),
+        ),
+        (
+            swap(
+                "\"drill_lost_windows\":2",
+                "\"drill_lost_windows\":1000000000",
+            ),
+            HostStatusError::Invalid("drill_lost_windows"),
+        ),
+        (
+            swap(
+                "\"drill_possible_deletions\":0",
+                "\"drill_possible_deletions\":\"0\"",
+            ),
+            HostStatusError::Invalid("drill_possible_deletions"),
+        ),
+        (
+            swap("\"drill_possible_deletions\":0,", ""),
+            HostStatusError::MissingMember("drill_possible_deletions"),
         ),
         // ADR-012 record of lane m10/witness-copy: the witness copy.
         (

@@ -2581,7 +2581,7 @@ pub(crate) mod reply_shape_tests {
                 facts: crate::system::SystemFacts {
                     vault_answers: true,
                     mail: crate::system::MailState::Fails,
-                    host: crate::system::HostFile::Present(crate::system::HostReport {
+                    host: crate::system::HostFile::Present(Box::new(crate::system::HostReport {
                         written_at: fstp_domain::time::Timestamp::from_micros(
                             1_794_999_000_000_000,
                         ),
@@ -2625,9 +2625,11 @@ pub(crate) mod reply_shape_tests {
                         last_drill_passed: None,
                         drill_step: crate::system::DrillStep::Keystore,
                         drill_seconds: Some(412),
+                        drill_lost_windows: Some(1),
+                        drill_possible_deletions: Some(0),
                         witness_copy: crate::system::ArchiveState::Late,
                         last_witness_copied: None,
-                    }),
+                    })),
                     findings: vec![crate::system::Finding {
                         id: [0xAB; 32],
                         kind: crate::system::IntegrityFindingKind::LostInRestore,

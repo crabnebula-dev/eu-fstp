@@ -311,3 +311,14 @@ Added after the code, 2026-11-24 (ADR-012 record of lane m10/backup-followups, p
 | --- | --- | --- |
 | Restart after archiving is turned on | When `setup` restarts a database cluster to turn archiving on, it then stops and starts the vault, the cell and the edge, in start order. Before, the cell kept a dead database connection and every keystore snapshot and erasure step 5 failed until its next start | I-81 |
 | Snapshot step in `status` | A failed keystore snapshot line ends with `(step: <word>)`, the step the service recorded in its status file | R-NF-02 |
+
+## Decision of 2026-12-21: the drill's counts on the System page
+
+Daniel decided on 2026-12-21 that the restore drill reports lost windows and possible deletions without failing, and that the System page shows both counts (ADR-012, item 3 of "Decisions of 2026-12-21").
+
+| Topic | Reading | Basis |
+| --- | --- | --- |
+| Drill status file | A pass writes `v2 <last try> <last pass> <step> <seconds> <lost> <doubt>`, the counts of both chains added together. A `v1` file still reads, with the counts unknown | ADR-012 item 3 |
+| Host status members | `drill_lost_windows` and `drill_possible_deletions`: a count from 0 to 999,999,999, or `null` when no drill with counts passed. Both are required, as for the members earlier lanes added. A file written before them is unreadable until the next `fstp-admin report`, at most 15 minutes later | R-NF-02; ADR-028 record of lane L20 |
+| Reply | `tenant.system` carries both counts in `host`, as nullable integers | R-NF-02 |
+| Page row | The "Restore test" row stays green after a pass. It says the restored audit log had no gaps, or gives both counts and points to the audit log findings on the same page. With unknown counts it reads as before | Usability rule of 2026-11-21 |

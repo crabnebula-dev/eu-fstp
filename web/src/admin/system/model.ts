@@ -104,6 +104,10 @@ export interface HostReport {
   readonly drillStep: DrillStep;
   /** The restore duration of the last passed drill, in seconds. */
   readonly drillSeconds: number | null;
+  /** The gaps lost in declared restores that the last passed drill counted in the restored audit log, null when unknown (ADR-012, decided by Daniel on 2026-12-21). */
+  readonly drillLostWindows: number | null;
+  /** The possible deletions the last passed drill counted, null when unknown. */
+  readonly drillPossibleDeletions: number | null;
   /** The copy of the witness store: ok, late, failing, or unknown without backups (ADR-028 record of lane `m10/witness-copy`). */
   readonly witnessCopy: "ok" | "late" | "failing" | "unknown";
   /** When the witness store was last copied in full. */
@@ -183,6 +187,8 @@ function host(v: unknown): HostReport | null {
     "last_drill_passed",
     "drill_step",
     "drill_seconds",
+    "drill_lost_windows",
+    "drill_possible_deletions",
     "witness_copy",
     "last_witness_copied",
   ];
@@ -231,6 +237,10 @@ function host(v: unknown): HostReport | null {
   if (!oneOf(drillStep, DRILL_STEPS)) return null;
   const drillSeconds = o["drill_seconds"];
   if (drillSeconds !== null && !(typeof drillSeconds === "number" && Number.isSafeInteger(drillSeconds) && drillSeconds >= 1)) return null;
+  const drillLostWindows = o["drill_lost_windows"];
+  if (!isCount(drillLostWindows)) return null;
+  const drillPossibleDeletions = o["drill_possible_deletions"];
+  if (!isCount(drillPossibleDeletions)) return null;
   const witnessCopy = o["witness_copy"];
   if (!oneOf(witnessCopy, ["ok", "late", "failing", "unknown"] as const)) return null;
   const lastWitnessCopied = o["last_witness_copied"] === null ? null : instant(o["last_witness_copied"]);
@@ -261,6 +271,8 @@ function host(v: unknown): HostReport | null {
     lastDrillPassed,
     drillStep,
     drillSeconds,
+    drillLostWindows,
+    drillPossibleDeletions,
     witnessCopy,
     lastWitnessCopied,
   });
@@ -368,6 +380,14 @@ export const BACKUP_LATE = 36n * HOUR;
 export const BACKUP_MISSING = 72n * HOUR;
 /** The keystore snapshot age that `fstp-admin status` calls late (ADR-028 record of lane L27). */
 export const SNAPSHOT_LATE = 36n * HOUR;
+/** The largest drill finding count the host reports (`fstp_obs::host_status::MAX_FINDINGS`). */
+export const MAX_FINDINGS = 999_999_999;
+
+/** Whether `v` is null or a finding count of the host report. */
+function isCount(v: unknown): v is number | null {
+  return v === null || (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= MAX_FINDINGS);
+}
+
 /** The age of the last passed restore drill after which the next is late: 35 days (ADR-012 record of lane m10/backup-health). */
 export const DRILL_LATE = 35n * 24n * HOUR;
 
@@ -536,6 +556,9 @@ function witnessRow(r: SystemReply, h: HostReport): Row {
  * The restore drill (ADR-012 and ADR-028 records of lane
  * `m10/backup-health`): red when the last one failed, naming the step;
  * amber when none passed in 35 days; green with its date and duration.
+ * A pass also says the gaps it counted in the restored audit log (decided
+ * by Daniel on 2026-12-21). Gaps never turn it amber: each one is an audit
+ * log finding on this page.
  */
 function drillRow(r: SystemReply, h: HostReport): Row {
   const tell = "system.tell.drill";
@@ -545,7 +568,11 @@ function drillRow(r: SystemReply, h: HostReport): Row {
   const date = dayOf(h.lastDrillPassed);
   if (r.now - h.lastDrillPassed > DRILL_LATE) return row("drill", "amber", "late", { date }, "host", tell);
   const minutes = String(Math.max(1, Math.ceil((h.drillSeconds ?? 60) / 60)));
-  return row("drill", "green", "passed", { date, minutes });
+  // ADR-012 record of lane m10/drill-chain, row "Findings" (decided by
+  // Daniel on 2026-12-21): the gaps the drill counted, which never fail it.
+  if (h.drillLostWindows === null || h.drillPossibleDeletions === null) return row("drill", "green", "passed", { date, minutes });
+  if (h.drillLostWindows === 0 && h.drillPossibleDeletions === 0) return row("drill", "green", "passed_clean", { date, minutes });
+  return row("drill", "green", "passed_gaps", { date, minutes, lost: String(h.drillLostWindows), doubt: String(h.drillPossibleDeletions) });
 }
 
 /** Every row of the page, in `ROW_IDS` order. */

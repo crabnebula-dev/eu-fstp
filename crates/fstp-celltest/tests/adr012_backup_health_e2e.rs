@@ -529,6 +529,13 @@ fn adr012_bh_backup_wal_archive_and_drill_over_real_postgres() {
         st.last_pass.is_some() && st.seconds.is_some_and(|s| s >= 1),
         "{st:?}"
     );
+    // I-24, ADR-012 (decided by Daniel on 2026-12-21, item 3c): a clean
+    // restore counts no lost window and no possible deletion.
+    assert_eq!(
+        st.findings,
+        Some(fstp_obs::drill_status::DrillFindings::default()),
+        "{st:?}"
+    );
 
     // Production is as it was: every service answers, no scratch copy is
     // left, and the drill ports are closed again.
@@ -570,6 +577,10 @@ fn adr012_bh_backup_wal_archive_and_drill_over_real_postgres() {
     assert!(file.last_wal_archived.is_some());
     assert_eq!(file.drill_step, None);
     assert!(file.last_drill_passed.is_some() && file.drill_seconds.is_some());
+    assert_eq!(
+        (file.drill_lost_windows, file.drill_possible_deletions),
+        (Some(0), Some(0))
+    );
 
     // A restore along the drill's path holds the row only the WAL carried.
     let rows = markers_of_a_restore(&h, &l, &h.root.join("check"));
@@ -676,6 +687,11 @@ fn adr012_bh_backup_wal_archive_and_drill_over_real_postgres() {
     let st = drill_status::read(&l.admin_dir());
     assert_eq!(st.failed, Some(Step::Restore), "{st:?}");
     assert!(st.last_pass.is_some(), "the last pass stays");
+    assert_eq!(
+        st.findings,
+        Some(fstp_obs::drill_status::DrillFindings::default()),
+        "the counts of the last pass stay"
+    );
     assert!(!fstp_admin::drill::root(&l).join("app").exists());
     let status = Host::text(&h.admin(&["status"]));
     assert!(

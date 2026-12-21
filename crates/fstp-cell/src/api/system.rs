@@ -115,6 +115,8 @@ fn report(s: &HostStatus) -> Option<HostReport> {
             Some(fstp_obs::drill_status::Step::Chain) => DrillStep::Chain,
         },
         drill_seconds: s.drill_seconds,
+        drill_lost_windows: s.drill_lost_windows,
+        drill_possible_deletions: s.drill_possible_deletions,
         witness_copy: match s.witness_copy {
             host_status::WalArchive::Ok => ArchiveState::Ok,
             host_status::WalArchive::Late => ArchiveState::Late,
@@ -146,7 +148,7 @@ pub(crate) fn read_host_file(path: Option<&Path>) -> HostFile {
         return HostFile::Unreadable;
     }
     match host_status::decode(&bytes).ok().as_ref().and_then(report) {
-        Some(r) => HostFile::Present(r),
+        Some(r) => HostFile::Present(Box::new(r)),
         None => HostFile::Unreadable,
     }
 }
@@ -188,6 +190,8 @@ mod tests {
             last_drill_passed: Some(1_794_000_000),
             drill_step: Some(fstp_obs::drill_status::Step::Cleanup),
             drill_seconds: Some(412),
+            drill_lost_windows: Some(2),
+            drill_possible_deletions: None,
             witness_copy: host_status::WalArchive::Late,
             last_witness_copied: Some(1_794_997_000),
         }
@@ -255,6 +259,12 @@ mod tests {
         );
         assert_eq!(r.drill_step, DrillStep::Cleanup);
         assert_eq!(r.drill_seconds, Some(412));
+        // I-24, ADR-012 (decided by Daniel on 2026-12-21, item 3c): the
+        // counts of the last passed drill, unknown for an older file.
+        assert_eq!(
+            (r.drill_lost_windows, r.drill_possible_deletions),
+            (Some(2), None)
+        );
         // ADR-028 record of lane `m10/witness-copy`: the witness copy.
         assert_eq!(r.witness_copy, ArchiveState::Late);
         assert_eq!(
