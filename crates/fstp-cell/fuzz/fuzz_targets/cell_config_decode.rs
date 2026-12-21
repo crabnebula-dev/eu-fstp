@@ -10,6 +10,8 @@
 //! - An accepted configuration keeps the mode rules: a self-hosted cell
 //!   never runs as a P-45 intermediary (I-38), and a SaaS cell holds no
 //!   licence (B12).
+//! - An accepted configuration names `restore_declarations`, which is
+//!   required (I-24, ADR-012, decided by Daniel on 2026-12-21).
 //! - An accepted configuration stays refused once an unknown member is
 //!   added, so a typo never falls back to a default.
 //! - An accepted configuration stays refused once one of its members is
@@ -47,6 +49,10 @@ fuzz_target!(|data: &[u8]| {
     assert!(
         !(cfg.mode == Mode::Saas && cfg.licence.is_some()),
         "B12: a SaaS configuration with a licence decoded"
+    );
+    assert!(
+        contains(data, b"\"restore_declarations\":"),
+        "I-24: a configuration without restore_declarations decoded"
     );
     let Some(rest) = data.strip_prefix(b"{") else {
         return;
@@ -97,6 +103,10 @@ fn file_form(data: &[u8]) {
         !(cfg.core.mode == Mode::Saas && cfg.core.licence.is_some()),
         "B12: a SaaS file with a licence decoded"
     );
+    assert!(
+        contains(data, b"\"restore_declarations\":"),
+        "I-24: a file without restore_declarations decoded"
+    );
     assert_eq!(
         cfg.database.dbname,
         config::database_name(&cfg.core.cell),
@@ -139,4 +149,9 @@ fn receipt_keys(data: &[u8]) {
         data,
         "the key list does not round-trip"
     );
+}
+
+/// Whether `needle` occurs in `hay`.
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
 }

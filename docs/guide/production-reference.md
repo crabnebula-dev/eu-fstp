@@ -41,6 +41,7 @@ The cell reads one JSON file, named by `FSTP_CELL_CONFIG`. It holds no secret. E
   "mode": "saas",
   "registered_servers": [{"kind": "application", "spki_sha256": "<64 hex digits>"},
                          {"kind": "vault", "spki_sha256": "<64 hex digits>"}],
+  "restore_declarations": "control_plane",
   "shell": {"dkim_selector": "fstp", "platform_url": "https://grants.example.eu", "resolver": "10.0.0.53:53"},
   "vault": {"address": "10.0.0.6:7445"},
   "version": "0.3.0",
@@ -56,6 +57,7 @@ Notes on the members:
 - `mail.address` may pin the relay's socket address in place of a DNS lookup. Interim, pending Daniel: the public address and port 465 rules of ADR-018 then do not apply. Leave it out for a public relay.
 - `shell` names the DNS resolver, the DKIM selector and the platform address the onboarding checks and the Guide use (ADR-027). The Domains and email step checks the SPF, DKIM and DMARC records of the domain the admin types, with this DKIM selector. The Channels step checks that the `mail` relay greets the cell. The resolver listens on TCP port 53. Only tests and the devstack use a loopback resolver on another port (lead reading, 2026-11-22).
 - The member `organisation_active` is gone. A file that names it is refused. The organisation opens only through onboarding (ADR-026 record of lane L18).
+- `restore_declarations` is required. It says who signs the restore declarations the cell accepts: `control_plane` for a cell under `fstp-control`, or `witness_key` for a host whose local witness signs them, as the pilot does. With `control_plane` the credentials directory must hold `restore-declaration-keys`, which `fstp-control init-restore-declaration` writes. Without that file the cell refuses to start (ADR-012, decided by Daniel on 2026-12-21).
 
 The credentials directory holds these files, readable by the cell's OS user only:
 
@@ -131,6 +133,7 @@ The vault reads one file, named by `FSTP_VAULT_CONFIG`. It holds no secret. It m
  "origin_host":"id.grants.example.eu",
  "origin_listen":"10.0.0.6:7446",
  "registered_servers":[{"kind":"application","spki_sha256":"<64 hex digits>"},{"kind":"vault","spki_sha256":"<64 hex digits>"}],
+ "restore_declarations":"control_plane",
  "ticket_keys":["<the 64 hex digits of the cell's ticket.pub>"],
  "witness":{"address":"10.0.0.5:7443","ca_spki_sha256":"<64 hex digits>","receipt_keys":["<hex>"],"server_name":"witness.internal"}}
 ```
@@ -142,6 +145,7 @@ Notes on the members:
 - `origin_listen` is the tunnel listener the edge routes `id.<host>` to.
 - `ticket_keys` holds one to four keys. Put the cell's `ticket.pub` here. Add the next key before the cell rotates it.
 - `witness.receipt_keys` holds the witness receipt public keys, the same keys as the cell's `witness-receipt-keys` file.
+- `restore_declarations` is required and takes the cell's value. With `control_plane` the vault's credentials directory must hold `restore-declaration-keys` too.
 
 The credentials directory holds these files, readable by the vault's OS user only:
 

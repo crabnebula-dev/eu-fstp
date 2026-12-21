@@ -322,7 +322,7 @@ impl ExternalCell {
             .map(|(digest, kind)| format!(r#"{{"kind":"{kind}","spki_sha256":"{}"}}"#, hex(digest)))
             .collect();
         let config = format!(
-            r#"{{{assets}"cell":"{cell}","credentials_dir":"{creds}","database":{{"dbname":"{dbname}","host":"{db_host}","port":{db_port}}},"host":"{host}","key_file_keyd_socket":"{kf}","keyd_socket":"{keyd}","listen":{{"health":"{health}","internal":"{internal}","tunnel":"{tunnel}"}},{mail}"mode":"{mode}","registered_servers":[{registered}],{shell}"vault":{{"address":"{vault}"}},"version":"0.3.0","witness":{{"address":"{waddr}","ca_spki_sha256":"{wdigest}","server_name":"{wname}"}}}}"#,
+            r#"{{{assets}"cell":"{cell}","credentials_dir":"{creds}","database":{{"dbname":"{dbname}","host":"{db_host}","port":{db_port}}},"host":"{host}","key_file_keyd_socket":"{kf}","keyd_socket":"{keyd}","listen":{{"health":"{health}","internal":"{internal}","tunnel":"{tunnel}"}},{mail}"mode":"{mode}","registered_servers":[{registered}],"restore_declarations":"witness_key",{shell}"vault":{{"address":"{vault}"}},"version":"0.3.0","witness":{{"address":"{waddr}","ca_spki_sha256":"{wdigest}","server_name":"{wname}"}}}}"#,
             assets = spec
                 .assets_dir
                 .as_ref()
