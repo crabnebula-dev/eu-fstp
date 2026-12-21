@@ -383,7 +383,9 @@ pub fn rekey_backup(layout: &Layout, c: Cluster) -> Result<(), Fail> {
         Part::T(c.name()),
         Part::T(" database under the new keys"),
     ]);
-    publish_key_if_owed(layout, &m, c);
+    // The new keys and their base backup stay when the custodian's copy
+    // fails, so the folder notes come first and the failure ends the run.
+    let published = publish_owed_key(layout, &m, c);
     out(&[
         Part::T("Keep "),
         Part::P(&folder),
@@ -394,7 +396,10 @@ pub fn rekey_backup(layout: &Layout, c: Cluster) -> Result<(), Fail> {
     out(&[Part::T(
         "If a second custodian holds this database's backups, its escrow opens the old keys only. Make a new escrow with steps 3 to 5 of the key ceremony in docs/guide/production-reference.md.",
     )]);
-    Ok(())
+    if published.is_err() {
+        out(&[Part::T(OWED_AGAIN)]);
+    }
+    published
 }
 
 /// The mark of the key file last published for the second custodian, in
@@ -512,25 +517,31 @@ fn pin_key(layout: &Layout, m: &Manager, c: Cluster) {
 /// (ADR-028 record of lane `m10/backup-followups`, row "The custodian's
 /// key copy").
 fn publish_key_if_owed(layout: &Layout, m: &Manager, c: Cluster) {
+    if let Err(e) = publish_owed_key(layout, m, c) {
+        crate::fail::report(&e);
+        out(&[Part::T(OWED_AGAIN)]);
+    }
+}
+
+/// What the operator reads when the custodian's key copy failed.
+const OWED_AGAIN: &str = "  The copy stays owed. fstp-admin backup sends it again.";
+
+/// Sends the custodian's copy of the key file of `c` when it is owed,
+/// and says so. A failed upload is the error; the copy stays owed.
+fn publish_owed_key(layout: &Layout, m: &Manager, c: Cluster) -> Result<(), Fail> {
     if !key_copy_owed(layout, c) {
-        return;
+        return Ok(());
     }
     let mut cmd = Command::new(layout.bin("fstp-backup"));
     let (k, v) = backup_env(layout, c);
     cmd.env(k, v).arg("publish-key");
-    match run_ok(&mut cmd, &m.log()) {
-        Ok(()) => out(&[
-            Part::T("  done     the backup key copy of the "),
-            Part::T(c.name()),
-            Part::T(" database for the custodian"),
-        ]),
-        Err(e) => {
-            crate::fail::report(&Fail::Step("custodian key copy", e.into()));
-            out(&[Part::T(
-                "  The copy stays owed. fstp-admin backup sends it again.",
-            )]);
-        }
-    }
+    run_ok(&mut cmd, &m.log()).map_err(|e| Fail::Step("custodian key copy", e.into()))?;
+    out(&[
+        Part::T("  done     the backup key copy of the "),
+        Part::T(c.name()),
+        Part::T(" database for the custodian"),
+    ]);
+    Ok(())
 }
 
 /// The time of the newest base backup of `c`, from the agent's index.
@@ -1553,6 +1564,56 @@ mod tests {
         );
         assert!(!vault.join(KEY_FILE).exists());
         assert!(!later.exists(), "the app database is left alone");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ADR-012 "Decisions of 2026-12-21" item 6: `rekey-backup` ends with
+    /// the custodian's copy of the new key file. When that upload fails,
+    /// the new keys and their base backup stay, and the command fails, so
+    /// the operator does not read a finished rekey while the copy is owed.
+    /// The stand-in `fstp-backup` makes keys, backs up, and refuses
+    /// `publish-key`.
+    #[test]
+    fn adr012_rekey_fails_while_the_custodian_copy_is_owed() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = std::env::temp_dir().join(format!(
+            "fstp-admin-rekey-publish-{}",
+            crate::pki::random_hex(8).unwrap_or_default()
+        ));
+        let cfg = format!(
+            r#"{{"domain":"grants.example.eu","operator_email":"admin@example.eu",
+            "mail":{{"relay":"smtp.example.eu","username":"cell"}},
+            "services":"direct",
+            "paths":{{"state":"{0}/state","etc":"{0}/etc","bin":"{0}/bin"}},
+            "backup":{{"endpoint":"localhost","region":"gra","bucket":"fstp-b"}}}}"#,
+            root.display()
+        );
+        let layout =
+            Layout::new(crate::config::decode(cfg.as_bytes()).unwrap_or_else(|_| panic!("config")));
+        let creds = layout.creds("backup-app");
+        std::fs::create_dir_all(&creds).unwrap();
+        std::fs::create_dir_all(layout.admin_dir()).unwrap();
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(creds.join(KEY_FILE), b"old key").unwrap();
+        std::fs::write(creds.join(WRITER_FILE), b"old writer").unwrap();
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\n\
+             init-keys) printf new > '{0}/{KEY_FILE}'; printf w > '{0}/{WRITER_FILE}' ;;\n\
+             base-backup) exit 0 ;;\n\
+             *) exit 1 ;;\nesac\n",
+            creds.display()
+        );
+        let bin = layout.bin("fstp-backup");
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let r = rekey_backup(&layout, Cluster::App);
+        assert!(
+            matches!(r, Err(Fail::Step("custodian key copy", _))),
+            "{r:?}"
+        );
+        assert_eq!(std::fs::read(creds.join(KEY_FILE)).unwrap(), b"new");
+        assert!(key_copy_owed(&layout, Cluster::App));
         let _ = std::fs::remove_dir_all(&root);
     }
 }
