@@ -368,6 +368,10 @@ export interface Row {
   readonly actor: Actor | null;
   /** The label id of what to tell the actor, `system.tell.<case>`, or null. */
   readonly tell: string | null;
+  /** The label id of a second sentence, `system.more.<id>.<case>`, or null. */
+  readonly more: string | null;
+  /** The parameters of `more`. */
+  readonly moreParams: Readonly<Record<string, string>>;
 }
 
 /** Microseconds in one hour. */
@@ -407,7 +411,12 @@ export function dayOf(micros: bigint): string {
 }
 
 function row(id: RowId, light: Light, kind: string, params: Record<string, string> = {}, actor: Actor | null = null, tell: string | null = null): Row {
-  return Object.freeze({ id, light, text: `system.row.${id}.${kind}`, params: Object.freeze(params), actor, tell });
+  return Object.freeze({ id, light, text: `system.row.${id}.${kind}`, params: Object.freeze(params), actor, tell, more: null, moreParams: Object.freeze({}) });
+}
+
+/** `r` with the second sentence `more` and its parameters. */
+function withMore(r: Row, more: string, moreParams: Record<string, string>): Row {
+  return Object.freeze({ ...r, more, moreParams: Object.freeze(moreParams) });
 }
 
 /** Whether the host report is present and fresh. */
@@ -561,6 +570,17 @@ function witnessRow(r: SystemReply, h: HostReport): Row {
  * log finding on this page.
  */
 function drillRow(r: SystemReply, h: HostReport): Row {
+  const base = drillState(r, h);
+  // ADR-012 record of lane m10/drill-chain, row "Findings" (decided by
+  // Daniel on 2026-12-21): the gaps the last passed drill counted, which
+  // never fail it. The host keeps them through a later failure or delay.
+  if (!h.backupsConfigured || h.drillLostWindows === null || h.drillPossibleDeletions === null) return base;
+  if (h.drillLostWindows === 0 && h.drillPossibleDeletions === 0) return withMore(base, "system.more.drill.clean", {});
+  return withMore(base, "system.more.drill.gaps", { lost: String(h.drillLostWindows), doubt: String(h.drillPossibleDeletions) });
+}
+
+/** The drill row without its findings. */
+function drillState(r: SystemReply, h: HostReport): Row {
   const tell = "system.tell.drill";
   if (!h.backupsConfigured) return row("drill", "green", "off");
   if (h.drillStep !== "none") return row("drill", "red", `failed_${h.drillStep}`, {}, "host", tell);
@@ -568,11 +588,7 @@ function drillRow(r: SystemReply, h: HostReport): Row {
   const date = dayOf(h.lastDrillPassed);
   if (r.now - h.lastDrillPassed > DRILL_LATE) return row("drill", "amber", "late", { date }, "host", tell);
   const minutes = String(Math.max(1, Math.ceil((h.drillSeconds ?? 60) / 60)));
-  // ADR-012 record of lane m10/drill-chain, row "Findings" (decided by
-  // Daniel on 2026-12-21): the gaps the drill counted, which never fail it.
-  if (h.drillLostWindows === null || h.drillPossibleDeletions === null) return row("drill", "green", "passed", { date, minutes });
-  if (h.drillLostWindows === 0 && h.drillPossibleDeletions === 0) return row("drill", "green", "passed_clean", { date, minutes });
-  return row("drill", "green", "passed_gaps", { date, minutes, lost: String(h.drillLostWindows), doubt: String(h.drillPossibleDeletions) });
+  return row("drill", "green", "passed", { date, minutes });
 }
 
 /** Every row of the page, in `ROW_IDS` order. */

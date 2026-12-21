@@ -494,23 +494,36 @@ test("adr012_kpr_snapshot_row_names_the_failed_step", () => {
   }
 });
 
-/** I-24, ADR-012 record of lane m10/drill-chain, row "Findings" (decided by Daniel on 2026-12-21, item 3c): a passed drill stays green and says what it counted in the restored audit log, gaps lost in declared restores and possible deletions, as numbers; an older host that did not count says nothing about them; the reply refuses counts out of their grammar. */
+/** I-24, ADR-012 record of lane m10/drill-chain, row "Findings" (decided by Daniel on 2026-12-21, item 3c): a passed drill stays green and says what it counted in the restored audit log, gaps lost in declared restores and possible deletions, as numbers. The host keeps the counts of the last pass, so a late or failed drill still shows them; an older host that did not count says nothing about them; the reply refuses counts out of their grammar. */
 test("i24_drill_row_counts_the_gaps", () => {
   const clean = rowOf(decoded(), "drill");
   eq(clean.light, "green", "a drill that found no gap");
-  eq(clean.text, "system.row.drill.passed_clean", "says the restored audit log has no gap");
+  eq(clean.text, "system.row.drill.passed", "the pass itself");
+  eq(clean.more, "system.more.drill.clean", "says the restored audit log has no gap");
   const gaps = rowOf(decoded({}, { drill_lost_windows: 2, drill_possible_deletions: 1 }), "drill");
   eq(gaps.light, "green", "gaps do not fail the drill");
-  eq(gaps.text, "system.row.drill.passed_gaps", "names the gaps");
-  eq(gaps.params["lost"], "2", "two windows lost in declared restores");
-  eq(gaps.params["doubt"], "1", "one possible deletion");
+  eq(gaps.more, "system.more.drill.gaps", "names the gaps");
+  eq(gaps.moreParams["lost"], "2", "two windows lost in declared restores");
+  eq(gaps.moreParams["doubt"], "1", "one possible deletion");
   eq(gaps.params["minutes"], "7", "the duration stays");
   const old = rowOf(decoded({}, { drill_lost_windows: null, drill_possible_deletions: null }), "drill");
   eq(old.text, "system.row.drill.passed", "an older host did not count");
-  eq(old.params["lost"], undefined, "no count shown");
+  eq(old.more, null, "no findings sentence");
+  eq(old.moreParams["lost"], undefined, "no count shown");
   const failed = rowOf(decoded({}, { drill_step: "chain", drill_lost_windows: 2, drill_possible_deletions: 1 }), "drill");
-  eq(failed.text, "system.row.drill.failed_chain", "a failure speaks of the failure only");
-  for (const k of ["system.row.drill.passed_clean", "system.row.drill.passed_gaps"]) {
+  eq(failed.light, "red", "the failure leads");
+  eq(failed.text, "system.row.drill.failed_chain", "names the failed step");
+  eq(failed.more, "system.more.drill.gaps", "and keeps the counts of the last pass");
+  eq(failed.moreParams["lost"], "2", "lost windows of the last pass");
+  eq(failed.moreParams["doubt"], "1", "possible deletions of the last pass");
+  const lateAt = { last_drill_passed: (NOW - 40n * 24n * HOUR).toString() };
+  const late = rowOf(decoded({}, { ...lateAt, drill_lost_windows: 0, drill_possible_deletions: 3 }), "drill");
+  eq(late.text, "system.row.drill.late", "late");
+  eq(late.more, "system.more.drill.gaps", "with the counts of the last pass");
+  eq(late.moreParams["doubt"], "3", "three possible deletions");
+  const never = rowOf(decoded({}, { last_drill_passed: null, drill_lost_windows: null, drill_possible_deletions: null }), "drill");
+  eq(never.more, null, "no pass, no counts");
+  for (const k of ["system.more.drill.clean", "system.more.drill.gaps"]) {
     assert(typeof SYSTEM_LABELS[k] === "string", k);
   }
   for (const bad of [

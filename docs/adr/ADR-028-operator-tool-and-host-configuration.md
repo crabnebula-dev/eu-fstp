@@ -321,7 +321,7 @@ Daniel decided on 2026-12-21 that the restore drill reports lost windows and pos
 | Drill status file | A pass writes `v2 <last try> <last pass> <step> <seconds> <lost> <doubt>`, the counts of both chains added together. A `v1` file still reads, with the counts unknown | ADR-012 item 3 |
 | Host status members | `drill_lost_windows` and `drill_possible_deletions`: a count from 0 to 999,999,999, or `null` when no drill with counts passed. Both are required, as for the members earlier lanes added. A file written before them is unreadable until the next `fstp-admin report`, at most 15 minutes later | R-NF-02; ADR-028 record of lane L20 |
 | Reply | `tenant.system` carries both counts in `host`, as nullable integers | R-NF-02 |
-| Page row | The "Restore test" row stays green after a pass. It says the restored audit log had no gaps, or gives both counts and points to the audit log findings on the same page. With unknown counts it reads as before | Usability rule of 2026-11-21 |
+| Page row | The "Restore test" row stays green after a pass. A second sentence says the last passed test found no gaps in the restored audit log, or gives both counts and points to the audit log findings on the same page. A late or failed drill keeps that sentence, since the counts are those of the last pass. With unknown counts it reads as before | Usability rule of 2026-11-21 |
 
 ## Decision of 2026-12-21: new backup keys in one command
 
