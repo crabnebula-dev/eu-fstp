@@ -145,7 +145,7 @@ The provider's role can also write `cp` rows. **Rule: no isolation invariant res
 
 - Primary copy: OVHcloud Object Storage, S3-compatible, in an EU region, with object lock. ADR-012 sets the format, the client and the restore rule.
 - Second EU-owned provider: Hetzner Object Storage, decided by Daniel on 2026-11-25 (Q25). Its facts are verify items V19 to V24 below and are not yet checked. TODO(legal): the L-15 due diligence on the Hetzner entity, ownership and sub-processor terms is legal in nature. The ADR-005 exit row stays blocked until V19 to V24 and L-15 are resolved.
-- The witness's object-lock copies at a second provider follow the same decision (Hetzner Object Storage, verify items V19 to V24).
+- The witness's object-lock copies at a second provider follow the same decision (Hetzner Object Storage, verify items V19 to V24). Decided by Daniel on 2026-12-21: the copies of the SaaS witness are built only once V19 to V24 and the L-15 due diligence are closed (ADR-012, item 9 of "Decisions of 2026-12-21").
 - Retention: decided by Daniel on 2026-11-25 for the pilot: 35 days and at least 5 base backups (ADR-012). The object lock mode and period stay open until verify items V14 and V19 are answered.
 - Erasure never depends on retention. I-81, R-ID-03 and R-SW-02 hold through key destruction, whatever the retention (ADR-004, ADR-012).
 - Old backups are deleted only by bucket lifecycle rules, never by client DELETE calls.
