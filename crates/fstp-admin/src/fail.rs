@@ -320,7 +320,7 @@ pub fn backup_key_said(pin: crate::ops::KeyPin) -> (&'static str, &'static str) 
     match pin {
         KeyPin::Missing => (
             "database has no pin yet, so fstp-backup refused to back it up. Nothing was uploaded.",
-            "run fstp-admin setup. It pins the backup key file once.",
+            "run fstp-admin setup. It pins the backup key file when it has no pin.",
         ),
         KeyPin::Changed | KeyPin::Pinned | KeyPin::NoKey => (
             "database are not the ones fstp-admin made, so fstp-backup refused to back it up. Nothing was uploaded.",

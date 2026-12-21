@@ -6,7 +6,7 @@
 //! feed. The state directory is root's, apart from the credentials
 //! directory. `fstp-backup` writes the pin in the same step as the key
 //! file (`init-keys`, `upgrade-keys`, the adoption on a second custodian,
-//! and `pin-key` once on a host set up before the pin). The agent refuses
+//! and `pin-key` whenever no pin exists, run by every `fstp-admin setup`). The agent refuses
 //! every seal while the pin does not name the key file it read. The
 //! decoder admits one spelling and is fuzzed (`backup_key_pin_decode`).
 

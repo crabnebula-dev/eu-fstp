@@ -146,8 +146,9 @@ pub fn setup_backups(
             did = true;
         }
         // ADR-012 record of lane m10/key-pin-reason: `init-keys` and
-        // `upgrade-keys` pin the key file themselves. A host set up before
-        // the pin gets it here, once.
+        // `upgrade-keys` pin the key file themselves. `pin-key` runs at every
+        // setup and pins only when no pin exists (ADR-012 "Decisions of
+        // 2026-12-21", item 5).
         pin_key(layout, m, c);
         own_key_files(layout, m, c, step)?;
         if crate::pg::enable_archive(layout, c, &backup_env(layout, c).1)
