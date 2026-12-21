@@ -336,6 +336,25 @@ pub fn retire_keys(layout: &Layout, c: Cluster, at: u64) -> Result<PathBuf, Fail
     Ok(folder)
 }
 
+/// Undoes [`retire_keys`]: removes any new key file of `c` that a failed
+/// `init-keys` left, moves the old ones back from `folder`, and removes
+/// the emptied folder.
+fn unretire_keys(layout: &Layout, c: Cluster, folder: &Path) -> Result<(), Fail> {
+    let dir = layout.creds(&format!("backup-{}", c.name()));
+    for name in [KEY_FILE, WRITER_FILE] {
+        let old = folder.join(name);
+        if !old.is_file() {
+            continue;
+        }
+        match std::fs::remove_file(dir.join(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(REKEY)(e)),
+            Ok(()) | Err(_) => {}
+        }
+        std::fs::rename(&old, dir.join(name)).map_err(io(REKEY))?;
+    }
+    std::fs::remove_dir(folder).map_err(io(REKEY))
+}
+
 /// `fstp-admin rekey-backup <cluster>`: new backup keys for one database
 /// after a deliberate change (ADR-012 "Decisions of 2026-12-21", item 6,
 /// decided by Daniel on 2026-12-21, option c). It moves the old key files
@@ -348,7 +367,8 @@ pub fn retire_keys(layout: &Layout, c: Cluster, at: u64) -> Result<PathBuf, Fail
 /// # Errors
 ///
 /// [`Fail::Waits`] without backups or key files, and the failure of the
-/// step that failed. The old key files stay in their folder.
+/// step that failed. A failed `init-keys` puts the old key files back;
+/// after it, the old key files stay in their folder.
 pub fn rekey_backup(layout: &Layout, c: Cluster) -> Result<(), Fail> {
     if layout.cfg.backup.is_none() {
         return Err(Fail::Waits(
@@ -367,7 +387,21 @@ pub fn rekey_backup(layout: &Layout, c: Cluster) -> Result<(), Fail> {
     let mut cmd = Command::new(layout.bin("fstp-backup"));
     let (k, v) = backup_env(layout, c);
     cmd.env(k, v).arg("init-keys");
-    run_ok(&mut cmd, &m.log()).map_err(|e| Fail::Step(REKEY, e.into()))?;
+    if let Err(e) = run_ok(&mut cmd, &m.log()) {
+        // `init-keys` writes the pin last, so the old pin still stands and
+        // the old pair is the one the backup agent must go on with.
+        match unretire_keys(layout, c, &folder) {
+            Ok(()) => out(&[Part::T(
+                "  The old backup keys are back in place, so backups go on with them.",
+            )]),
+            Err(_) => out(&[
+                Part::T("  The old backup keys are still in "),
+                Part::P(&folder),
+                Part::T(". Move both files back beside it before the next backup."),
+            ]),
+        }
+        return Err(Fail::Step(REKEY, e.into()));
+    }
     own_key_files(layout, &m, c, REKEY)?;
     out(&[
         Part::T("  done     new backup keys of the "),
@@ -1614,6 +1648,60 @@ mod tests {
         );
         assert_eq!(std::fs::read(creds.join(KEY_FILE)).unwrap(), b"new");
         assert!(key_copy_owed(&layout, Cluster::App));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ADR-012 "Decisions of 2026-12-21" item 6: when `init-keys` fails,
+    /// the old pin still stands, so `rekey-backup` puts the old key files
+    /// back in place of any partial new one, and the backup agent goes on
+    /// with them. The stand-in `fstp-backup` writes a partial writer key
+    /// and fails.
+    #[test]
+    fn adr012_rekey_puts_the_old_keys_back_when_init_keys_fails() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = std::env::temp_dir().join(format!(
+            "fstp-admin-rekey-init-{}",
+            crate::pki::random_hex(8).unwrap_or_default()
+        ));
+        let cfg = format!(
+            r#"{{"domain":"grants.example.eu","operator_email":"admin@example.eu",
+            "mail":{{"relay":"smtp.example.eu","username":"cell"}},
+            "services":"direct",
+            "paths":{{"state":"{0}/state","etc":"{0}/etc","bin":"{0}/bin"}},
+            "backup":{{"endpoint":"localhost","region":"gra","bucket":"fstp-b"}}}}"#,
+            root.display()
+        );
+        let layout =
+            Layout::new(crate::config::decode(cfg.as_bytes()).unwrap_or_else(|_| panic!("config")));
+        let creds = layout.creds("backup-vault");
+        std::fs::create_dir_all(&creds).unwrap();
+        std::fs::create_dir_all(layout.admin_dir()).unwrap();
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(creds.join(KEY_FILE), b"old key").unwrap();
+        std::fs::write(creds.join(WRITER_FILE), b"old writer").unwrap();
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\n\
+             init-keys) printf partial > '{0}/{WRITER_FILE}'; exit 1 ;;\n\
+             *) exit 1 ;;\nesac\n",
+            creds.display()
+        );
+        let bin = layout.bin("fstp-backup");
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let r = rekey_backup(&layout, Cluster::Vault);
+        assert!(matches!(r, Err(Fail::Step(REKEY, _))), "{r:?}");
+        assert_eq!(std::fs::read(creds.join(KEY_FILE)).unwrap(), b"old key");
+        assert_eq!(
+            std::fs::read(creds.join(WRITER_FILE)).unwrap(),
+            b"old writer"
+        );
+        let retired = std::fs::read_dir(&creds)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("retired-"))
+            .count();
+        assert_eq!(retired, 0, "the emptied folder is removed");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
