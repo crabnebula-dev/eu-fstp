@@ -704,7 +704,8 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
  * request with the same labels and chips as the full page, each line with its evidence, the
  * line review forms and the deliverables forms. Once the last decision is recorded the view
  * closes, and the page names who acts next. The FSTP coordinator reads the same view in every
- * status, with no form on it (R-PR-14). `true` when it rendered the page.
+ * status, with no form on it, so a reviewer who is also the coordinator keeps the request after
+ * their last decision (R-PR-14). `true` when it rendered the page.
  */
 async function reviewerFallback(
   env: PageEnv,
@@ -728,8 +729,7 @@ async function reviewerFallback(
   ]);
   const v = await readLineReview(env, proposal, id);
   const view = v.ok ? decodeLineReview(v.data) : null;
-  // A coordinator who also reviewed the request still reads it, but their review is over.
-  if (view === null || (!view.canDecide && seen.request !== null)) {
+  if (view === null) {
     if (seen.request === null) {
       return false;
     }

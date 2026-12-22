@@ -414,3 +414,27 @@ test("r_pr_14_a_missing_evidence_read_keeps_the_request_page", async () => {
   assert(fakeDocument.getElementById("pay-evidence-failed") !== null, "a failure is said");
   assert(fakeDocument.getElementById("pay-approve-submit") !== null, "the finance action stays");
 });
+
+/** R-PR-14: a reviewer who is also the coordinator keeps the request and its evidence, read only, once their last line decision is recorded. */
+test("r_pr_14_a_reviewer_who_is_the_coordinator_keeps_the_request_after_deciding", async () => {
+  const seen = (approved: string | null, more: Record<string, unknown>): Record<string, unknown> => {
+    const v = lineReview({ 7: approved }, { deliverables: [open1("7", 1, 1, true)], ...more });
+    const lines = v["lines"] as readonly Record<string, unknown>[];
+    return { ...v, lines: lines.map((l) => ({ ...l, location: "https://forge.example/synthetic/repo", report: "SYNTHETIC DELIVERY REPORT" })) };
+  };
+  const replies: Record<string, unknown> = { [REVIEW]: seen(null, { status: "UNDER_REVIEW" }), "POST /payment-requests/41/lines/417/decision": {} };
+  await open("/app/grants/3/payments/41", replies);
+  const form = fakeDocument.getElementById("pay-review-form-417");
+  assert(form !== null, "the line decision");
+  replies[REVIEW] = seen("60.00", { status: "ACCEPTED", can_decide: false });
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }) as never);
+  await new Promise((r) => setTimeout(r, 20));
+  const lines = text("pay-lines-table");
+  for (const said of ["60.00", "https://forge.example/synthetic/repo", "SYNTHETIC DELIVERY REPORT"]) {
+    assert(lines.includes(said), `${said}: ${lines}`);
+  }
+  eq(fakeDocument.getElementById("pay-status")?.getAttribute("data-status"), "ACCEPTED", "the new status");
+  assert(text().includes("You can read this request and its evidence"), text());
+  eq(fakeDocument.getElementById("pay-review-next"), null, "the view stays, so no message replaces it");
+  eq(fakeDocument.getElementById("pay-review-form-417"), null, "no second decision");
+});
