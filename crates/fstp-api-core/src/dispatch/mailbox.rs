@@ -505,7 +505,8 @@ fn payments<P: Seams>(call: &Call<'_, P>, account: AccountId, out: &mut Vec<Mail
         let open = fstp_domain::payment::deliverables_wait_for(core, s.request, account);
         let delivered_by_me = payments.deliverable_acceptors(s.request).contains(&account);
         // R-PR-14, I-99, SoD-20: then the coordinator accepts the milestones,
-        // unless they decided a line or deliverable of the request. Finance
+        // unless they decided a line or deliverable of the request or have a
+        // conflict on the proposal (I-03). Finance
         // sees the request after that acceptance, and the accepting
         // coordinator neither approves nor releases it.
         let waiting = fstp_domain::payment::milestones_waiting(core, s.request);
@@ -517,7 +518,10 @@ fn payments<P: Seams>(call: &Call<'_, P>, account: AccountId, out: &mut Vec<Mail
                 MailKind::PaymentReview
             }
             RequestStatus::Accepted
-                if waiting && holds(&coordinator) && !payments.decided_by(s.request, account) =>
+                if waiting
+                    && holds(&coordinator)
+                    && !payments.decided_by(s.request, account)
+                    && !core.review().conflict_fact(account, s.grant) =>
             {
                 MailKind::PaymentAccept
             }

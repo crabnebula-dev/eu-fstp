@@ -878,7 +878,7 @@ pub enum Rule {
     CoordinatorDeclared,
     /// The FSTP coordinator of P with no conflict on X, declared or not:
     /// the release of an integrity hold (ADR-035, I-03, lead reading of
-    /// 2026-11-22). A conflicted coordinator is refused under I-03.
+    /// 2026-11-22) and the milestone acceptance (R-PR-14, 2026-12-22). A conflicted coordinator is refused under I-03.
     CoordinatorUnconflicted,
     /// ADR-033: the FSTP coordinator of P assessing X through its agent,
     /// while the coordinator reads X's content (SUBMITTED, or STAGE1 and
@@ -1920,7 +1920,12 @@ pub const REFERENCE_OPS: &[RefOp] = &[
     RefOp::act("payment.request_changes", T::Request, R::GrantReviewer).binding(),
     RefOp::act("payment.decide_deliverables", T::Request, R::GrantReviewer).binding(),
     // R-PR-14, I-99: the FSTP coordinator accepts the milestones.
-    RefOp::act("payment.accept_milestones", T::Request, R::Coordinator).binding(),
+    RefOp::act(
+        "payment.accept_milestones",
+        T::Request,
+        R::CoordinatorUnconflicted,
+    )
+    .binding(),
     RefOp::act("payment.approve", T::Request, R::Finance)
         .hr()
         .binding(),

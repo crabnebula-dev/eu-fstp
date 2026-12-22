@@ -1200,14 +1200,20 @@ fn chain_of(request: RequestId, r: &Request) -> Result<PaymentChain<LinesAccepte
     )
 }
 
-/// The checked `AcceptMilestones` (R-PR-14, I-99, SoD-20). The actor is
-/// an FSTP coordinator of the grant's programme. The request is ACCEPTED
+/// The checked `AcceptMilestones` (R-PR-14, I-03, I-99, SoD-20). The actor
+/// is an FSTP coordinator of the grant's programme, with no declared or
+/// detected conflict on the proposal. The request is ACCEPTED
 /// on a grant still open, its deliverables are accepted (I-98), and its
 /// milestones are not accepted yet. The coordinator decided none of its
 /// lines and accepted none of its deliverables.
 fn check_milestones(state: &State, request: RequestId, ctx: &Ctx) -> Result<Vec<Record>, Refusal> {
     let r = request_of(state, request)?;
     let by = holder(state, r.grant, Role::FstpCoordinator, ctx)?;
+    // I-03: the conflict comes before the request's state, as it does for
+    // the knock-out check (`roles-and-sod.md` Conflict declarations).
+    if state.review().conflict_fact(by, r.grant) {
+        return Err(guard(RuleRef::I03));
+    }
     if r.status != RequestStatus::Accepted
         || r.milestone_acceptance.is_some()
         || grant_closed(state, r.grant)?

@@ -70,7 +70,12 @@ function acceptItem(env: PageEnv, t: I18n, f: Frame, r: QueueRow, left: () => vo
     f.clearAlert();
     const a = await act(env, "payment.accept_milestones", { request }, {}, anyObject);
     if (!a.ok) {
-      f.problem(a.problem);
+      // I-03: a conflict found while the page was open. The person reads why, not a rule number.
+      if (a.problem.kind === "refused" && a.problem.rule === "I-03") {
+        f.alert(t.label("ops.accept.conflict"));
+      } else {
+        f.problem(a.problem);
+      }
       return;
     }
     const done = { request, proposal: r.request.proposal };

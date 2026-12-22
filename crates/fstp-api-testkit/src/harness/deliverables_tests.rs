@@ -379,6 +379,39 @@ fn r_pr_14_coordinator_view_follows_the_request() {
     assert!(!text.contains("SYNTHETIC REASON"), "R-PR-13: {text}");
 }
 
+/// I-03, R-PR-14: a coordinator with a conflict on the proposal is refused
+/// the milestone acceptance, and neither their queue nor their mailbox
+/// offers it. One who declares the conflict while the grant is in execution
+/// is refused from then on.
+#[test]
+fn i03_r_pr_14_conflicted_coordinator_accepts_no_milestones() {
+    let mut c = Case::new();
+    c.decide(REVIEWER, "Accepted", None).unwrap();
+    let accept = format!("/payment-requests/{}/milestone-acceptance", c.request);
+    assert!(c.queued(COORD_UNDECLARED, "accept"));
+    assert!(c.mailed(COORD_UNDECLARED, "payment.accept"));
+    let declare = format!("/proposals/{}/coordinator-declaration", c.x.raw());
+    c.seed
+        .api(
+            COORD_UNDECLARED,
+            POST,
+            &declare,
+            &obj(vec![
+                ("conflicted", Value::Bool(true)),
+                ("notifiable", Value::Bool(false)),
+            ]),
+        )
+        .unwrap();
+    for who in [COORD_CONFLICTED, COORD_UNDECLARED] {
+        let e = c.seed.api(who, POST, &accept, &obj(vec![])).unwrap_err();
+        assert!(e.contains("I-03"), "{who:?}: {e}");
+        assert!(!c.queued(who, "accept"), "{who:?}: no work offered");
+        assert!(!c.mailed(who, "payment.accept"), "{who:?}: no mail");
+    }
+    assert!(c.queued(COORD, "accept"), "another coordinator has it");
+    c.seed.api(COORD, POST, &accept, &obj(vec![])).unwrap();
+}
+
 /// R-PR-13, P-80: an acceptance recorded before the review was turned off
 /// stays shown as one.
 #[test]

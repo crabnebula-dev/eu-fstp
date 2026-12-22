@@ -14,6 +14,8 @@ const g = globalThis as unknown as Record<string, unknown>;
 
 /** A reply that stands for a network failure. */
 const NETWORK = Symbol("network");
+/** A reply that stands for a refusal over a conflict of interest. */
+const CONFLICT = Symbol("conflict");
 
 function env(replies: Readonly<Record<string, unknown>>): PageEnv {
   const api: ApiClient = {
@@ -25,6 +27,9 @@ function env(replies: Readonly<Record<string, unknown>>): PageEnv {
       const r = replies[`${op.method} ${path}`];
       if (r === undefined) {
         return { kind: "refused", code: "refused", rule: "test" };
+      }
+      if (r === CONFLICT) {
+        return { kind: "refused", code: "refused", rule: "I-03" };
       }
       if (r === NETWORK) {
         return { kind: "failed", reason: "network" };
@@ -437,4 +442,19 @@ test("r_pr_14_a_reviewer_who_is_the_coordinator_keeps_the_request_after_deciding
   assert(text().includes("You can read this request and its evidence"), text());
   eq(fakeDocument.getElementById("pay-review-next"), null, "the view stays, so no message replaces it");
   eq(fakeDocument.getElementById("pay-review-form-417"), null, "no second decision");
+});
+
+/** I-03, R-PR-14: a coordinator with a conflict reads in plain words why the acceptance is refused and who can act. */
+test("i03_r_pr_14_a_conflict_refusal_is_said_in_plain_words", async () => {
+  await open("/app/operations", {
+    "GET /me/payment-queue": [{ task: "accept", request: request("41", "60.00") }],
+    "POST /payment-requests/41/milestone-acceptance": CONFLICT,
+  });
+  fakeDocument.getElementById("ops-accept-41")?.click();
+  await new Promise((r) => setTimeout(r, 20));
+  const said = text();
+  assert(said.includes("You have a conflict of interest on this proposal"), said);
+  assert(said.includes("Another FSTP coordinator"), said);
+  assert(!said.includes("I-03"), said);
+  assert(text("ops-queue").includes("60.00"), "the request stays, not accepted");
 });

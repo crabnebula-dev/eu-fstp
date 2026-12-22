@@ -13,6 +13,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use fstp_domain::command::DeclarationSubject;
 use fstp_domain::id::{CommandId, LineId, PolicyVersionId, RequestId};
 use fstp_domain::payment::{
     DeliverableStatus, deliverables_of, deliverables_ready, deliverables_waiting,
@@ -25,9 +26,10 @@ use fstp_domain_testkit::r#gen::money::{
     accept_milestones, approve_payment, decide_deliverables, edit_p80, milestone_n,
     release_payment, request_payment, terminate,
 };
-use fstp_domain_testkit::r#gen::review::{COORDINATOR, R1, R2, R3};
+use fstp_domain_testkit::r#gen::review::{COORDINATOR, R1, R2, R3, declare, tag};
 use fstp_domain_testkit::r#gen::roster::{Backend, STAFF_PM, Step, T0};
 use fstp_domain_testkit::reference::payment::RequestState;
+use fstp_domain_testkit::vault::Relation;
 
 const REQ: RequestId = RequestId::from_raw(38_001);
 const LINE: LineId = LineId::from_raw(138_001);
@@ -293,6 +295,83 @@ fn line_decider_does_not_accept_milestones(b: Backend) {
     s.run(&accept_milestones(COORDINATOR, REQ))
         .unwrap_or_else(|e| panic!("R-PR-14: the coordinator accepts: {e}"));
     s.invariants().unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// How a coordinator comes to have a conflict on the proposal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Conflict {
+    /// They declare it.
+    Declared,
+    /// The vault finds it.
+    Detected,
+}
+
+/// I-03, R-PR-14: a coordinator with a conflict on the proposal does not
+/// accept its milestones, whatever the state of the request. Another
+/// coordinator of the programme does.
+fn conflicted_coordinator_does_not_accept(b: Backend, how: Conflict) {
+    let mut s = accepted(b);
+    match how {
+        Conflict::Declared => {
+            s.run(&declare(
+                COORDINATOR,
+                DeclarationSubject::Proposal(PC),
+                true,
+                false,
+            ))
+            .unwrap_or_else(|e| panic!("R-CF-02: declared in execution: {e}"));
+        }
+        Conflict::Detected => {
+            s.world
+                .vault(|t| t.relate(tag(COORDINATOR), tag(LC), Relation::CoWorker))
+                .unwrap_or_else(|e| panic!("R-CF-02: detected: {e}"));
+        }
+    }
+    assert!(
+        s.world.life.life.facts.contains(&(COORDINATOR, PC)),
+        "{how:?}: the conflict is a fact"
+    );
+    let step = accept_milestones(COORDINATOR, REQ);
+    let refused = |s: &mut MoneyStory, when: &str| {
+        if b == Backend::Production {
+            let ctx = step.ctx(s.world.now(), CommandId::from_bytes([0x39; 16]));
+            let refusal = fstp_domain::decide(
+                &s.world.life.rev.sod.state,
+                &step.cmd,
+                &ctx,
+                &Answers::new(),
+            )
+            .expect_err("I-03: a conflict");
+            assert_eq!(refusal.rule, RuleRef::I03, "{how:?}, {when}: {refusal}");
+        }
+        s.refused(&step)
+            .unwrap_or_else(|e| panic!("I-03: {how:?}, {when}: {e}"));
+    };
+    refused(&mut s, "before the committee is done");
+    s.run(&deliver(R2))
+        .unwrap_or_else(|e| panic!("R-PR-13: R2 accepts the deliverables: {e}"));
+    refused(&mut s, "when the request waits for a coordinator");
+    s.refused(&approve_payment(FINREL, REQ))
+        .unwrap_or_else(|e| panic!("I-99: nobody accepted the milestones: {e}"));
+    s.run(&accept_milestones(FIN, REQ))
+        .unwrap_or_else(|e| panic!("R-PR-14: FIN has no conflict: {e}"));
+    s.run(&approve_payment(FINREL, REQ))
+        .unwrap_or_else(|e| panic!("I-99: the milestones are accepted: {e}"));
+    s.invariants().unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// I-03, R-PR-14: a declared conflict bars the milestone acceptance.
+#[test]
+fn i03_r_pr_14_declared_conflict_bars_the_milestone_acceptance() {
+    conflicted_coordinator_does_not_accept(Backend::Production, Conflict::Declared);
+    conflicted_coordinator_does_not_accept(Backend::Reference, Conflict::Declared);
+}
+
+/// I-03, R-PR-14: a detected conflict bars the milestone acceptance.
+#[test]
+fn i03_r_pr_14_detected_conflict_bars_the_milestone_acceptance() {
+    conflicted_coordinator_does_not_accept(Backend::Production, Conflict::Detected);
+    conflicted_coordinator_does_not_accept(Backend::Reference, Conflict::Detected);
 }
 
 /// I-98, P-80, R-PR-14: a P-80 raised, or made unreadable, after the

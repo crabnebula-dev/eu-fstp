@@ -593,11 +593,13 @@ fn queue(state: &EngineState, account: AccountId, now: Timestamp) -> Vec<QueueRo
                 Some("review")
             }
             // R-PR-14, I-99, SoD-20: then the coordinator accepts the
-            // milestones, unless they decided a line or deliverable of it.
+            // milestones, unless they decided a line or deliverable of it or
+            // have a conflict on the proposal (I-03).
             RequestStatus::Accepted
                 if holds(state, account, Role::FstpCoordinator, programme, now)
                     && fstp_domain::payment::milestones_waiting(&state.core, s.request)
-                    && !payments.decided_by(s.request, account) =>
+                    && !payments.decided_by(s.request, account)
+                    && !state.core.review().conflict_fact(account, s.grant) =>
             {
                 Some("accept")
             }

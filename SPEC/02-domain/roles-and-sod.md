@@ -144,6 +144,7 @@ The acts that a declared or detected conflict bars on a proposal or its grant ar
 - every assigned-reviewer act,
 - IRC review,
 - the knock-out check,
+- the milestone acceptance of a payment request (R-PR-14, decided 2026-12-22),
 - the committee vote on the cut-off, through the recusal rule below.
 
 Two further groups declare before reading full content (decided 2026-10-25):

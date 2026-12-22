@@ -416,9 +416,9 @@ pub enum ReadRule {
     GrantReviewer,
     /// An FSTP coordinator of the target proposal's programme with no
     /// declared or detected conflict on the proposal (I-03). It asks for no
-    /// declaration: the coordinator declares before the knock-out read, and
-    /// no declaration opens once a grant is in execution. One who took the
-    /// role later could otherwise never read it (R-PR-14, issue #125).
+    /// declaration, and neither does the milestone acceptance it serves:
+    /// `roles-and-sod.md` asks a coordinator to declare before the
+    /// knock-out read only (R-PR-14, issue #125).
     UnconflictedCoordinator,
     /// The maker of a grant's public choices: its lead through an active
     /// Applicant binding, or through the one a terminal state ended
