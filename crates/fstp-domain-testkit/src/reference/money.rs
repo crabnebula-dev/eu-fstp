@@ -802,7 +802,7 @@ impl MoneyView {
                             }),
                         p80: match version.live.opaque.get(&fstp_domain::policy::ParamId::P80) {
                             None => Some(1),
-                            Some(v) => v.as_str().parse::<usize>().ok().filter(|n| *n >= 1),
+                            Some(v) => v.as_str().parse::<usize>().ok(),
                         },
                     },
                 );

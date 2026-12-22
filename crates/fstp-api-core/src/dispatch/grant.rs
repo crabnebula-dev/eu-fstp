@@ -263,6 +263,12 @@ pub(super) fn request_row(
                     acceptances,
                     needed,
                 } => ("open", acceptances, needed),
+                // P-80 at 0: the programme has no committee review, and
+                // nobody accepted these deliverables.
+                DeliverableStatus::Accepted {
+                    acceptances: 0,
+                    needed,
+                } => ("not_required", 0, needed),
                 DeliverableStatus::Accepted {
                     acceptances,
                     needed,

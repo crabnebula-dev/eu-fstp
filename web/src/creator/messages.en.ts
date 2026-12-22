@@ -288,7 +288,7 @@ const LABELS: Readonly<Record<string, string>> = {
   "creator.field.money.p65_partial_claim_evidence": "Evidence for a partial claim on a milestone (P-65)",
   "creator.field.money.p66_reallocation": "Reallocation between milestones of the same task (P-66)",
   "creator.field.money.p67_unclaimed_balances": "Unclaimed milestone balances at grant end (P-67)",
-  "creator.field.money.p80_deliverable_acceptances": "Reviewers who must accept a milestone's deliverables (P-80)",
+  "creator.field.money.p80_deliverable_acceptances": "Reviewers who must accept a milestone's deliverables, or 0 for no committee review",
   // Step 7.
   "creator.field.contract.p29_instrument": "Contract instrument and template version (P-29)",
   "creator.field.contract.p30_signature_cascade": "Signature levels in cascade order (P-30)",

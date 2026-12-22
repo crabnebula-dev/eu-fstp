@@ -298,6 +298,33 @@ test("r_pr_13_a_missing_outcome_is_named", async () => {
   assert(said.includes("cannot show the outcome") && !said.includes("Waiting"), said);
 });
 
+/** R-PR-13, I-98: without a committee review the page says so, claims no acceptance, and finance waits for the coordinator only. */
+test("r_pr_13_a_programme_without_committee_review_says_so", async () => {
+  const none = { ...open1("7", 0, 0), status: "not_required" };
+  const page = (more: Readonly<Record<string, unknown>>): Promise<void> =>
+    open("/app/grants/3/payments/41", { "GET /grants/3/payment-requests": [request("41", "60.00", { deliverables: [none], ...more })] });
+  await page({});
+  const said = text("pay-deliverables-table");
+  assert(said.includes("This programme has no committee review"), said);
+  assert(!said.includes("Accepted") && !said.includes("No amount was approved"), said);
+  const callout = fakeDocument.getElementById("pay-approve-waits");
+  eq(callout?.getAttribute("data-callout") ?? null, "milestones-open", "the coordinator is next");
+  assert(!text("pay-approve-waits").includes("committee"), text("pay-approve-waits"));
+  await page({ milestones_accepted: true });
+  assert(fakeDocument.getElementById("pay-approve-submit") !== null, "finance can approve");
+  await page({ deliverables: [{ ...none, status: "rejected" }], milestones_accepted: true });
+  assert(fakeDocument.getElementById("pay-approve-submit") === null, "a rejection still blocks");
+  await page({ deliverables: [{ ...none, status: "accepted", acceptances: 1 }] });
+  assert(!text("pay-deliverables-table").includes("of 0"), text("pay-deliverables-table"));
+});
+
+/** R-PR-13: a milestone at zero keeps its own reason for needing no review. */
+test("r_pr_13_a_milestone_at_zero_names_the_amount", async () => {
+  const none = { ...open1("7", 0, 1), status: "not_required" };
+  await open("/app/grants/3/payments/41", { "GET /grants/3/payment-requests": [request("41", "0.00", { deliverables: [none] })] });
+  assert(text("pay-deliverables-table").includes("No amount was approved for this milestone"), text("pay-deliverables-table"));
+});
+
 /** R-PR-13: a reason that did not load keeps the outcome on the page, says so, and loads on a second try. An erased one is silent. */
 test("r_pr_13_a_reason_that_did_not_load_can_be_tried_again", async () => {
   const d = (more: Readonly<Record<string, unknown>>): unknown => ({ ...open1("7", 0, 1), status: "changes_requested", ...more });

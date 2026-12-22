@@ -424,6 +424,19 @@ function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: R
   return section("pay-review", t.label("pay.review.heading"), [h("p", {}, [t.label("pay.review.intro")]), ...running, ...forms,h("h3", {}, [t.label("pay.changes.heading")]), changes]);
 }
 
+/** Where the committee review of one milestone's deliverables stands, in words (R-PR-13). */
+function deliverableText(t: I18n, d: DeliverableRow): string {
+  if (d.needed === 0 && d.status === "not_required") {
+    return t.label("pay.deliverables.no_review");
+  }
+  if (d.needed === 0 && d.status === "accepted") {
+    return t.label("pay.deliverables.accepted_before");
+  }
+  return d.status === "open" || d.status === "accepted"
+    ? t.label(`pay.deliverables.${d.status}`, { n: String(d.acceptances), of: String(d.needed) })
+    : t.label(`pay.deliverables.${d.status}`);
+}
+
 /** R-PR-13: the committee outcome on the deliverables of each milestone of the request, in words. */
 function deliverablesTable(t: I18n, r: RequestRow): HTMLElement {
   return h("table", { id: "pay-deliverables-table" }, [
@@ -441,9 +454,7 @@ function deliverablesTable(t: I18n, r: RequestRow): HTMLElement {
         h("tr", { "data-milestone": d.milestone, "data-deliverables": d.status }, [
           h("th", { scope: "row" }, [d.milestone]),
           h("td", {}, [
-            d.status === "open" || d.status === "accepted"
-              ? t.label(`pay.deliverables.${d.status}`, { n: String(d.acceptances), of: String(d.needed) })
-              : t.label(`pay.deliverables.${d.status}`),
+            deliverableText(t, d),
             // R-PR-13: the cell sends the reason to the grantee's team.
             ...(d.reason === null ? [] : [h("p", { "data-reason": "" }, [t.label("pay.deliverables.because", { reason: d.reason })])]),
             ...(d.reason_failed ? [h("p", { "data-reason-failed": "" }, [t.label("pay.deliverables.reason_failed")])] : []),

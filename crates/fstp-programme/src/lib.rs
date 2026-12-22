@@ -60,4 +60,4 @@ pub use template::{
     Fixture, Publisher, SUPERSAFE_FIXTURE, SUPERSAFE_TEMPLATE, Template, TemplateId,
     decode_fixture, shipped_template_versions, shipped_templates, supersafe_fixture, template_text,
 };
-pub use value::{INLINE_TEXT, Narrative, StoredText};
+pub use value::{DeliverableAcceptances, INLINE_TEXT, Narrative, StoredText};

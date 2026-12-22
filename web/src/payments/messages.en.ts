@@ -136,7 +136,7 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
   "pay.reviewer.grant": "Grant overview of proposal {id}",
   "pay.reviewer.intro": "You are an assigned reviewer of this grant. Check the evidence of each line, then record a decision per line.",
   "pay.reviewer.next.coordinator":
-    "Your decision is recorded. The committee review of this request is complete. The FSTP coordinator accepts its milestones next.",
+    "Your decision is recorded. The review of this request is complete. The FSTP coordinator accepts its milestones next.",
   "pay.reviewer.next.reviewer":
     "Your decision is recorded. The deliverables of this request still need the acceptance of another assigned reviewer, who acts next.",
   "pay.reviewer.next.grantee": "Your decision is recorded. The request went back to the grantee with your reason. The grantee acts next.",
@@ -157,6 +157,8 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
   "pay.deliverables.open": "Waiting for review: {n} of {of} acceptances",
   "pay.deliverables.accepted": "Accepted: {n} of {of} acceptances",
   "pay.deliverables.not_required": "No review needed. No amount was approved for this milestone.",
+  "pay.deliverables.no_review": "No review needed. This programme has no committee review of payment requests.",
+  "pay.deliverables.accepted_before": "Accepted. This programme no longer asks for a committee review.",
   "pay.deliverables.unknown": "The platform cannot show the outcome of this review. Ask the programme team.",
   "pay.deliverables.changes_requested": "Changes requested. Correct the evidence and resubmit the request.",
   "pay.deliverables.because": "Reason: {reason}",
@@ -180,5 +182,5 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
     "The payment can be approved once the committee has accepted the deliverables of every approved line. You cannot approve a payment whose deliverables you accepted.",
   // R-PR-14: the FSTP coordinator accepts the milestones before finance approves.
   "pay.milestones.waits":
-    "The committee has accepted the deliverables. The payment can be approved once the FSTP coordinator has accepted the milestones. You cannot approve a payment whose milestones you accepted.",
+    "The payment can be approved once the FSTP coordinator has accepted the milestones. You cannot approve a payment whose milestones you accepted.",
 };

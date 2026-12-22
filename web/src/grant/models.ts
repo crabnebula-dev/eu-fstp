@@ -372,7 +372,7 @@ export interface DeliverableRow {
   readonly status: (typeof DELIVERABLE_STATUSES)[number];
   /** The reviewers who accepted them so far. */
   readonly acceptances: number;
-  /** The acceptances the programme asks for. */
+  /** The acceptances the programme asks for. 0 when it has no committee review. */
   readonly needed: number;
   /** Whether the caller accepted them, so they decide nothing more here. False when the cell sent nothing. */
   readonly accepted_by_me: boolean;
@@ -712,12 +712,15 @@ function paidMilestones(lines: readonly Line[]): ReadonlySet<string> {
   return new Set(lines.filter((l) => l.approved !== null && !/^0+(\.0+)?$/.test(l.approved)).map((l) => l.milestone));
 }
 
-/** I-98: whether every milestone with a line approved above zero has accepted deliverables, and none has rejected ones. */
+/**
+ * I-98: whether every milestone with a line approved above zero has accepted deliverables, or
+ * needs no acceptance because the programme has no committee review, and none has rejected ones.
+ */
 export function deliverablesReady(r: RequestRow): boolean {
   if (r.deliverables.some((d) => d.status === "rejected")) {
     return false;
   }
-  return [...paidMilestones(r.lines)].every((m) => r.deliverables.some((d) => d.milestone === m && d.status === "accepted"));
+  return [...paidMilestones(r.lines)].every((m) => r.deliverables.some((d) => d.milestone === m && (d.status === "accepted" || d.needed === 0)));
 }
 
 /** A decision the assigned reviewer recorded on a request. */

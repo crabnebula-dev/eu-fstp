@@ -78,7 +78,7 @@ export const HOME_LABELS: Readonly<Record<string, string>> = Object.freeze({
   "home.work.payment_review": "Payment requests to review",
   "home.to_accept_milestones_one": "{count} payment request with milestones to accept",
   "home.to_accept_milestones_other": "{count} payment requests with milestones to accept",
-  "home.to_accept_milestones.intro": "The committee has accepted the deliverables. Check each milestone against the acceptance criteria of the contract, then accept it so finance can approve the payment.",
+  "home.to_accept_milestones.intro": "These requests are ready for your acceptance. Check each milestone against the acceptance criteria of the contract, then accept it so finance can approve the payment.",
   "home.work.milestone_accept": "Milestones to accept",
   "home.to_rank_one": "{count} proposal to rank",
   "home.to_rank_other": "{count} proposals to rank",

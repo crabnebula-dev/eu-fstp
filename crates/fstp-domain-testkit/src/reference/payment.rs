@@ -61,7 +61,8 @@
 //!   request. Every milestone with a line approved above zero has P-80
 //!   distinct acceptances of its deliverables in the request and no
 //!   rejection (I-98). P-80 is read from the head policy: absent means 1,
-//!   and a value that is not a whole number of at least 1 refuses. The
+//!   0 asks for no acceptance,
+//!   and a value that is not a whole number refuses. The
 //!   approver accepted no deliverables of the request (SoD-19). The
 //!   coordinator accepted the milestones (I-99), and the approver is not
 //!   that coordinator (SoD-20). A
@@ -309,11 +310,11 @@ pub struct RefDeliverables {
 
 impl RefRequest {
     /// Whether `milestone`'s deliverables have `needed` acceptances and no
-    /// rejection (I-98).
+    /// rejection (I-98). Under a P-80 of 0 an unreviewed milestone has them.
     pub fn deliverables_accepted(&self, milestone: MilestoneId, needed: usize) -> bool {
         self.deliverables
             .get(&milestone)
-            .is_some_and(|d| !d.rejected && d.accepted.len() >= needed)
+            .map_or(needed == 0, |d| !d.rejected && d.accepted.len() >= needed)
     }
 
     /// The milestones with a line approved above zero.

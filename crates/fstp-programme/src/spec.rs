@@ -32,8 +32,8 @@ use crate::kinds::{
     UnclaimedBalances, VotingRules, WorkingCalendar,
 };
 use crate::value::{
-    ActionNumber, Codec, LanguageCode, Licence, Narrative, ReviewerMinimum, Slug, SortedSet, Token,
-    UniqueList, WorkingDays, object,
+    ActionNumber, Codec, DeliverableAcceptances, LanguageCode, Licence, Narrative, ReviewerMinimum,
+    Slug, SortedSet, Token, UniqueList, WorkingDays, object,
 };
 
 /// A field value or an explicit gap. A gap compiles to the profile's
@@ -530,8 +530,8 @@ programme_fields! {
         p66_reallocation: P66(Reallocation), Policy, [P66], importable true, bound [];
         #[doc = "P-67: unclaimed milestone balances at grant end."]
         p67_unclaimed_balances: P67(UnclaimedBalances), Policy, [P67], importable true, bound [];
-        #[doc = "P-80: distinct assigned reviewers who accept a milestone's deliverables before finance approval (R-PR-13, I-98)."]
-        p80_deliverable_acceptances: P80(NonZeroU16), Policy, [P80], importable true, bound [];
+        #[doc = "P-80: distinct assigned reviewers who accept a milestone's deliverables before finance approval, 0 for no committee review (R-PR-13, I-98)."]
+        p80_deliverable_acceptances: P80(DeliverableAcceptances), Policy, [P80], importable true, bound [];
     }
     /// Step 7, contract: P-29, P-30, P-44, P-47 to P-49, and the flow-down
     /// obligations (I-49).
