@@ -321,6 +321,108 @@ fn r_pr_13_p80_partial_quorum_keeps_the_count_and_the_work() {
     );
 }
 
+/// R-PR-13, I-98, P-80: a programme without committee review asks its
+/// reviewers for no outcome. The accepted request goes straight to the FSTP
+/// coordinator, then to finance, and its row claims no acceptance.
+#[test]
+fn r_pr_13_p80_zero_asks_no_reviewer_and_goes_to_the_coordinator() {
+    let mut c = Case::new();
+    assert!(c.queued(REVIEWER, "review"), "P-80 = 1 waits for a review");
+    assert!(!c.queued(COORD, "accept"));
+    c.set_p80(0);
+    assert_eq!(c.standing(), ("not_required".to_owned(), 0, 0));
+    for who in [REVIEWER, REVIEWER_2] {
+        assert!(!c.queued(who, "review"), "{who:?} has no work");
+        assert!(!c.mailed(who, "payment.review"), "{who:?} has no message");
+        assert!(!c.reviews(who), "{who:?} has no review to open");
+    }
+    assert!(c.decide(REVIEWER, "Accepted", None).is_err());
+    assert!(
+        c.queued(COORD, "accept"),
+        "R-PR-14: the coordinator is next"
+    );
+    assert!(c.mailed(COORD, "payment.accept"));
+    assert!(!c.queued(FINANCE, "approve"), "I-99: not accepted yet");
+
+    let path = format!("/payment-requests/{}/milestone-acceptance", c.request);
+    c.seed.api(COORD, POST, &path, &obj(vec![])).unwrap();
+    assert!(c.queued(FINANCE, "approve"), "I-98, I-99: finance is next");
+    assert!(c.mailed(FINANCE, "payment.approve"));
+}
+
+/// R-PR-14: the coordinator still opens the request after accepting its
+/// milestones, and reads a returned milestone as returned, without the
+/// reason, which is the grantee's.
+#[test]
+fn r_pr_14_coordinator_view_follows_the_request() {
+    let path = |c: &Case| {
+        format!(
+            "/grants/{}/payment-requests/{}/line-review",
+            c.x.raw(),
+            c.request
+        )
+    };
+    let mut c = Case::new();
+    c.decide(REVIEWER, "Accepted", None).unwrap();
+    let accept = format!("/payment-requests/{}/milestone-acceptance", c.request);
+    c.seed.api(COORD, POST, &accept, &obj(vec![])).unwrap();
+    assert!(c.reviews(COORD), "after the acceptance");
+    assert!(!c.reviews(REVIEWER), "the reviewer has no more work");
+
+    let mut c = Case::new();
+    c.decide(REVIEWER, "ChangesRequested", Some("SYNTHETIC REASON"))
+        .unwrap();
+    let p = path(&c);
+    let v = c.seed.api(COORD, GET, &p, &Value::Null).unwrap();
+    let text = v.to_compact();
+    assert!(text.contains(r#""status":"changes_requested""#), "{text}");
+    assert!(!text.contains("SYNTHETIC REASON"), "R-PR-13: {text}");
+}
+
+/// I-03, R-PR-14: a coordinator with a conflict on the proposal is refused
+/// the milestone acceptance, and neither their queue nor their mailbox
+/// offers it. One who declares the conflict while the grant is in execution
+/// is refused from then on.
+#[test]
+fn i03_r_pr_14_conflicted_coordinator_accepts_no_milestones() {
+    let mut c = Case::new();
+    c.decide(REVIEWER, "Accepted", None).unwrap();
+    let accept = format!("/payment-requests/{}/milestone-acceptance", c.request);
+    assert!(c.queued(COORD_UNDECLARED, "accept"));
+    assert!(c.mailed(COORD_UNDECLARED, "payment.accept"));
+    let declare = format!("/proposals/{}/coordinator-declaration", c.x.raw());
+    c.seed
+        .api(
+            COORD_UNDECLARED,
+            POST,
+            &declare,
+            &obj(vec![
+                ("conflicted", Value::Bool(true)),
+                ("notifiable", Value::Bool(false)),
+            ]),
+        )
+        .unwrap();
+    for who in [COORD_CONFLICTED, COORD_UNDECLARED] {
+        let e = c.seed.api(who, POST, &accept, &obj(vec![])).unwrap_err();
+        assert!(e.contains("I-03"), "{who:?}: {e}");
+        assert!(!c.queued(who, "accept"), "{who:?}: no work offered");
+        assert!(!c.mailed(who, "payment.accept"), "{who:?}: no mail");
+    }
+    assert!(c.queued(COORD, "accept"), "another coordinator has it");
+    c.seed.api(COORD, POST, &accept, &obj(vec![])).unwrap();
+}
+
+/// R-PR-13, P-80: an acceptance recorded before the review was turned off
+/// stays shown as one.
+#[test]
+fn r_pr_13_p80_zero_keeps_a_recorded_acceptance() {
+    let mut c = Case::new();
+    c.set_p80(2);
+    c.decide(REVIEWER, "Accepted", None).unwrap();
+    c.set_p80(0);
+    assert_eq!(c.standing(), ("accepted".to_owned(), 1, 0));
+}
+
 /// R-PR-13: while the lines are still under review, a row tells each
 /// reviewer whether they accepted the milestone already, so the page
 /// offers no second outcome. It names nobody else.

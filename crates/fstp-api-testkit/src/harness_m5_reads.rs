@@ -556,6 +556,7 @@ fn r_pr_08_assigned_reviewer_reads_and_decides_the_line_review() {
             "kind",
             "submission_checks",
             "acceptance_checks",
+            "can_decide",
             "deliverables",
             "lines"
         ],
@@ -670,8 +671,74 @@ fn r_pr_08_assigned_reviewer_reads_and_decides_the_line_review() {
     );
 }
 
+/// R-PR-14, I-03, I-86, R-AC-01 (Daniel, 2026-12-21): the FSTP coordinator
+/// opens a payment request with its evidence in every status, to read
+/// only. The view gives them no decision and names no bank detail, account
+/// or email. A coordinator in conflict on the proposal is refused, and so
+/// is a request number of another grant or of none.
+#[test]
+fn r_pr_14_i03_coordinator_reads_the_request_and_its_evidence() {
+    let w = world(StateTag::InExecution);
+    let x = w.targets.proposal.expect("X");
+    let r = w.targets.request.expect("a request under review");
+    let accepted = w.targets.accepted.expect("an accepted request");
+    let mut seed = seeder(w);
+    for (id, status) in [(r, "UNDER_REVIEW"), (accepted, "ACCEPTED")] {
+        let path = line_review_path(x, id);
+        for who in [COORD, COORD_UNDECLARED] {
+            let v = read(&mut seed, who, &path);
+            assert_eq!(str_member(&v, "status").as_deref(), Some(status));
+            assert_eq!(str_member(&v, "request"), Some(id.to_string()));
+            assert_eq!(
+                v.get("can_decide"),
+                Some(&Value::Bool(false)),
+                "R-PR-14: {who:?} only reads"
+            );
+            let text = v.to_compact();
+            for leak in ["@", "account", "bank", "iban", "payee"] {
+                assert!(!text.contains(leak), "I-86: {leak} in {text}");
+            }
+        }
+        let e = seed
+            .api(COORD_CONFLICTED, GET, &path, &Value::Null)
+            .expect_err("I-03: a conflicted coordinator");
+        assert!(e.contains("I-03"), "{e}");
+    }
+    let v = read(&mut seed, COORD, &line_review_path(x, r));
+    let line = &rows(v.get("lines").expect("lines"))[0];
+    for (member, value) in [
+        ("location", "https://forge.example/synthetic/repo"),
+        ("release", "v1.0.0"),
+        ("licence", "MIT"),
+        ("report", "SYNTHETIC DELIVERY REPORT"),
+    ] {
+        assert_eq!(str_member(line, member).as_deref(), Some(value));
+    }
+    // R-AC-01: the reviewer decides on the same request, and the
+    // coordinator's other reads of the grant stay closed.
+    let v = read(&mut seed, REVIEWER, &line_review_path(x, r));
+    assert_eq!(v.get("can_decide"), Some(&Value::Bool(true)));
+    let line = str_member(line, "line").expect("the line");
+    let refused = |seed: &mut Seeder, m: ApiMethod, p: &str, b: &Value| {
+        assert!(seed.api(COORD, m, p, b).is_err(), "the coordinator: {p}");
+    };
+    for p in [
+        line_review_path(x, 999_999),
+        format!("/grants/{}", x.raw()),
+        format!("/grants/{}/payment-requests", x.raw()),
+    ] {
+        refused(&mut seed, GET, &p, &Value::Null);
+    }
+    refused(
+        &mut seed,
+        POST,
+        &format!("/payment-requests/{r}/lines/{line}/decision"),
+        &obj(vec![("approved", s("100.00")), ("currency", s("EUR"))]),
+    );
+}
+
 /// R-PR-08, D11: outside IN_EXECUTION the assigned reviewer reads no
-/// line review view.
+/// line review view, and neither does the coordinator.
 #[test]
 fn r_pr_08_d11_line_review_view_is_closed_outside_execution() {
     for state in [
@@ -682,13 +749,15 @@ fn r_pr_08_d11_line_review_view_is_closed_outside_execution() {
         let w = world(state);
         let x = w.targets.proposal.expect("X");
         let mut seed = seeder(w);
-        let e = seed
-            .api(REVIEWER, GET, &line_review_path(x, 1), &Value::Null)
-            .expect_err("closed");
-        assert!(
-            e.contains("R-AC-01") || e.contains("I-03"),
-            "{state:?}: {e}"
-        );
+        for who in [REVIEWER, COORD] {
+            let e = seed
+                .api(who, GET, &line_review_path(x, 1), &Value::Null)
+                .expect_err("closed");
+            assert!(
+                e.contains("R-AC-01") || e.contains("I-03"),
+                "{state:?}: {who:?}: {e}"
+            );
+        }
     }
 }
 

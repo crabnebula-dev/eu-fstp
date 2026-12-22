@@ -2384,10 +2384,12 @@ async fn read<P: Seams>(call: &Call<'_, P>, op: &Op, kind: ReadKind) -> Result<O
             ReadModel::Grant(publicity::view(call, p).await)
         }
         // Lane m5/polish-access: the assigned reviewer's line review view
-        // (R-PR-08).
+        // (R-PR-08), which the FSTP coordinator reads too (R-PR-14).
         ReadKind::GetLineReview => {
             let p = proposal_param(call, op)?;
-            ReadModel::Grant(grant_lists::line_review(call, op, p).map_err(|e| call.refuse(e))?)
+            ReadModel::Grant(
+                grant_lists::line_review(call, op, p, &clearance).map_err(|e| call.refuse(e))?,
+            )
         }
         // M6 lane L6-API, M6 design section 6: the tenant admin's mail
         // relay and delivery log.

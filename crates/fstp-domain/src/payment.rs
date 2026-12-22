@@ -72,12 +72,14 @@
 //!   COMPLETED or TERMINATED. The counted sum of a closed grant is its paid
 //!   total (I-64), so a later release would raise it above what I-14
 //!   checked. Its open requests stay unclaimed under P-67.
-//! - P-80 is live, read as a JSON number of at least 1 from the
+//! - P-80 is live, read as a whole JSON number from the
 //!   programme's live values when the guard runs, until the coordinator
 //!   accepts the milestones. That acceptance judges the quorum of I-98 and
 //!   pins its P-80 for the request, since the committee is done. Without a
 //!   value the spec default 1 applies. A value that does not read refuses (fail
-//!   closed). The deliverable acceptors of SoD-19 are the reviewers who
+//!   closed). A value of 0 means no committee review: no
+//!   outcome is recorded, and a rejection recorded earlier still blocks.
+//!   The deliverable acceptors of SoD-19 are the reviewers who
 //!   accepted the deliverables of any milestone of the request.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1198,14 +1200,20 @@ fn chain_of(request: RequestId, r: &Request) -> Result<PaymentChain<LinesAccepte
     )
 }
 
-/// The checked `AcceptMilestones` (R-PR-14, I-99, SoD-20). The actor is
-/// an FSTP coordinator of the grant's programme. The request is ACCEPTED
+/// The checked `AcceptMilestones` (R-PR-14, I-03, I-99, SoD-20). The actor
+/// is an FSTP coordinator of the grant's programme, with no declared or
+/// detected conflict on the proposal. The request is ACCEPTED
 /// on a grant still open, its deliverables are accepted (I-98), and its
 /// milestones are not accepted yet. The coordinator decided none of its
 /// lines and accepted none of its deliverables.
 fn check_milestones(state: &State, request: RequestId, ctx: &Ctx) -> Result<Vec<Record>, Refusal> {
     let r = request_of(state, request)?;
     let by = holder(state, r.grant, Role::FstpCoordinator, ctx)?;
+    // I-03: the conflict comes before the request's state, as it does for
+    // the knock-out check (`roles-and-sod.md` Conflict declarations).
+    if state.review().conflict_fact(by, r.grant) {
+        return Err(guard(RuleRef::I03));
+    }
     if r.status != RequestStatus::Accepted
         || r.milestone_acceptance.is_some()
         || grant_closed(state, r.grant)?
@@ -1425,8 +1433,8 @@ fn p36(state: &State, grant: ProposalId) -> Result<Days, Refusal> {
 
 /// The P-80 of the programme of `grant`: how many distinct assigned
 /// reviewers must accept a milestone's deliverables (R-PR-13, I-98). Its
-/// live value is a JSON number of at least 1, as `fstp-programme` records
-/// it. Without a value the spec default 1 applies. A value that does not
+/// live value is a whole JSON number, as `fstp-programme` records it. 0
+/// means that the programme has no committee review. Without a value the spec default 1 applies. A value that does not
 /// read as such a number refuses, so the approval fails closed.
 fn p80(state: &State, grant: ProposalId) -> Result<usize, Refusal> {
     let refused = guard(RuleRef::Param(ParamId::P80));
@@ -1438,7 +1446,6 @@ fn p80(state: &State, grant: ProposalId) -> Result<usize, Refusal> {
     match fstp_json::parse(value.as_str().as_bytes()).map_err(|_| refused)? {
         fstp_json::Value::Number(n) => n
             .as_u64()
-            .filter(|n| *n >= 1)
             .and_then(|n| usize::try_from(n).ok())
             .ok_or(refused),
         _ => Err(refused),

@@ -8,7 +8,7 @@ Roles bind a tenant account to a programme with a start date and an optional end
 | --- | --- | --- |
 | Programme manager | Drafting | Sets policy parameters, approves call publication. |
 | Call drafter | Drafting | Writes call text and knock-out criteria. |
-| FSTP coordinator | Judging | Runs the knock-out check (Annexe 5.b). Accepts the milestones of payment requests against the contract's acceptance criteria (R-PR-14). May unmask any party of the own programme, with a purpose and a step-up (I-17 as amended 2026-11-15, ADR-023). NOTE: Tenant admins and the FSTP coordinator of a programme read its audit log read-only (Daniel, 2026-11-15). The entries show text references only (ADR-007), so no proposal content is exposed. |
+| FSTP coordinator | Judging | Runs the knock-out check (Annexe 5.b). Accepts the milestones of payment requests against the contract's acceptance criteria, and reads those requests and their evidence without changing them (R-PR-14, issue #125). May unmask any party of the own programme, with a purpose and a step-up (I-17 as amended 2026-11-15, ADR-023). NOTE: Tenant admins and the FSTP coordinator of a programme read its audit log read-only (Daniel, 2026-11-15). The entries show text references only (ADR-007), so no proposal content is exposed. |
 | Committee member | Judging | Votes on committee decisions. |
 | Committee chair | Judging | Casting vote on ties (Annexe 5.a). |
 | Assigned reviewer | Judging | Committee member assigned to a proposal for one call. |
@@ -144,6 +144,7 @@ The acts that a declared or detected conflict bars on a proposal or its grant ar
 - every assigned-reviewer act,
 - IRC review,
 - the knock-out check,
+- the milestone acceptance of a payment request (R-PR-14, decided 2026-12-22),
 - the committee vote on the cut-off, through the recusal rule below.
 
 Two further groups declare before reading full content (decided 2026-10-25):

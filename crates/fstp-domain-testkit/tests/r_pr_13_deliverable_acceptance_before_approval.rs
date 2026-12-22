@@ -239,10 +239,87 @@ fn r_pr_13_zero_milestone_keeps_no_request_waiting() {
     s.invariants().unwrap_or_else(|e| panic!("{e}"));
 }
 
-/// P-80 fails closed: a value that is not a whole number of at least 1
-/// refuses the approval.
-fn unreadable_p80_fails_closed(b: Backend) {
-    let mut s = accepted(b, Some("\"two\""));
+/// The programme manager sets P-80 to `value` as policy version `id`.
+fn set_p80(s: &mut MoneyStory, id: u128, value: &str) {
+    let head = s.world.head.clone().unwrap();
+    s.run(&edit_p80(&head, PolicyVersionId::from_raw(id), value).unwrap())
+        .unwrap_or_else(|e| panic!("P-80 set to {value}: {e}"));
+}
+
+/// I-98, R-PR-13: under a P-80 of 0 the programme has no committee review.
+/// No outcome is recorded, and the request goes to the coordinator without
+/// one. Finance still waits for that coordinator (I-99).
+fn no_review_goes_to_the_coordinator(b: Backend) {
+    let mut s = accepted(b, Some("0"));
+    for verdict in [Verdict::Accept, Verdict::Changes, Verdict::Reject] {
+        s.refused(&deliver(R1, verdict))
+            .unwrap_or_else(|e| panic!("P-80 = 0: no outcome is recorded: {e}"));
+    }
+    s.refused(&approve_payment(FINREL, REQ))
+        .unwrap_or_else(|e| panic!("I-99: the coordinator has not accepted: {e}"));
+    s.run(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("R-PR-14: nothing else to wait for: {e}"));
+    // I-98: a P-80 raised later does not reach the judged request.
+    set_p80(&mut s, 938, "1");
+    s.refused(&deliver(R1, Verdict::Reject))
+        .unwrap_or_else(|e| panic!("R-PR-14: the committee is done: {e}"));
+    s.run(&approve_payment(FINREL, REQ))
+        .unwrap_or_else(|e| panic!("I-98: judged under P-80 = 0: {e}"));
+    s.invariants().unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// I-98: the review can be turned off while a request waits for it, and on
+/// again before the coordinator accepts.
+fn review_switches_until_the_coordinator_accepts(b: Backend) {
+    let mut s = accepted(b, None);
+    s.refused(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("I-98: P-80 = 1 lacks its acceptance: {e}"));
+    set_p80(&mut s, 938, "0");
+    set_p80(&mut s, 939, "1");
+    s.refused(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("I-98: the review is on again: {e}"));
+    set_p80(&mut s, 940, "0");
+    s.run(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("I-98: the review is off: {e}"));
+    s.invariants().unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// I-98: a rejection recorded before the review was turned off still
+/// blocks the request.
+fn rejection_outlives_the_review(b: Backend) {
+    let mut s = accepted(b, None);
+    s.run(&deliver(R1, Verdict::Reject))
+        .unwrap_or_else(|e| panic!("R-PR-13: R1 rejects: {e}"));
+    set_p80(&mut s, 938, "0");
+    s.refused(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("I-98: rejected deliverables: {e}"));
+    s.refused(&approve_payment(FINREL, REQ))
+        .unwrap_or_else(|e| panic!("I-98: rejected deliverables: {e}"));
+    s.invariants().unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// SoD-19: an acceptance recorded before the review was turned off still
+/// bars its reviewer from approving.
+fn acceptor_stays_barred(b: Backend) {
+    let mut s = accepted(b, Some("2"));
+    s.run(&deliver(R2, Verdict::Accept))
+        .unwrap_or_else(|e| panic!("R-PR-13: R2 accepts: {e}"));
+    set_p80(&mut s, 938, "0");
+    s.run(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("I-98: the review is off: {e}"));
+    s.refused(&approve_payment(R2, REQ))
+        .unwrap_or_else(|e| panic!("SoD-19: R2 accepted the deliverables: {e}"));
+    s.run(&approve_payment(FINREL, REQ))
+        .unwrap_or_else(|e| panic!("I-98: FINREL accepted nothing: {e}"));
+    s.invariants().unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// P-80 fails closed: a value that is not a whole number refuses the
+/// approval, and the coordinator's acceptance before it.
+fn unreadable_p80_fails_closed(b: Backend, value: &str) {
+    let mut s = accepted(b, Some(value));
+    s.refused(&accept_milestones(COORDINATOR, REQ))
+        .unwrap_or_else(|e| panic!("P-80 = {value} does not read: {e}"));
     s.refused(&deliver(R1, Verdict::Accept))
         .unwrap_or_else(|e| panic!("P-80 does not read: {e}"));
     s.refused(&approve_payment(FINREL, REQ))
@@ -288,6 +365,36 @@ fn i98_r_pr_13_rejection_blocks_approval_of_a_zero_line() {
 /// I-98, P-80: an unreadable P-80 refuses the approval.
 #[test]
 fn i98_p80_unreadable_value_fails_closed() {
-    unreadable_p80_fails_closed(Backend::Production);
-    unreadable_p80_fails_closed(Backend::Reference);
+    for value in ["\"two\"", "\"0\"", "null", "-1", "false"] {
+        unreadable_p80_fails_closed(Backend::Production, value);
+        unreadable_p80_fails_closed(Backend::Reference, value);
+    }
+}
+
+/// I-98, R-PR-13, P-80: a programme without committee review.
+#[test]
+fn i98_r_pr_13_p80_zero_goes_to_the_coordinator_without_a_review() {
+    no_review_goes_to_the_coordinator(Backend::Production);
+    no_review_goes_to_the_coordinator(Backend::Reference);
+}
+
+/// I-98, P-80: the live value counts until the coordinator accepts.
+#[test]
+fn i98_p80_zero_is_live_until_the_coordinator_accepts() {
+    review_switches_until_the_coordinator_accepts(Backend::Production);
+    review_switches_until_the_coordinator_accepts(Backend::Reference);
+}
+
+/// I-98, P-80: turning the review off lifts no rejection.
+#[test]
+fn i98_p80_zero_keeps_a_recorded_rejection() {
+    rejection_outlives_the_review(Backend::Production);
+    rejection_outlives_the_review(Backend::Reference);
+}
+
+/// SoD-19, P-80: turning the review off frees no deliverable acceptor.
+#[test]
+fn sod19_p80_zero_keeps_an_acceptor_from_approving() {
+    acceptor_stays_barred(Backend::Production);
+    acceptor_stays_barred(Backend::Reference);
 }

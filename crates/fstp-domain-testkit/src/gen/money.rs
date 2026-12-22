@@ -870,8 +870,8 @@ pub fn edit_p05(head: &PolicyVersion, id: PolicyVersionId, cents: i64) -> Result
 
 /// The staff programme manager's `EditPolicy` of `head` as version `id`,
 /// with P-80 set to `value`, the JSON text of its live value (I-98). A
-/// whole number of at least 1 is valid. Any other text makes the
-/// approval fail closed.
+/// whole number is valid, and 0 turns the committee review off. Any other
+/// text makes the approval fail closed.
 pub fn edit_p80(head: &PolicyVersion, id: PolicyVersionId, value: &str) -> Result<Step, String> {
     let parsed = fstp_json::parse(value.as_bytes()).map_err(|e| format!("P-80: {e:?}"))?;
     let v = fstp_domain::policy::OpaqueValue::from_value(&parsed)

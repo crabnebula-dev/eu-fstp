@@ -281,6 +281,25 @@ impl Codec for U16 {
     }
 }
 
+/// The P-80 count of assigned reviewers who must accept a milestone's
+/// deliverables. 0 means that the programme has no committee review of
+/// payment requests (R-PR-13, I-98).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DeliverableAcceptances(pub u16);
+
+impl Codec for DeliverableAcceptances {
+    fn decode(v: &Value, _: Currency) -> Result<DeliverableAcceptances, FromJsonError> {
+        integer::<u16>(v).map(DeliverableAcceptances)
+    }
+    fn encode(&self) -> Value {
+        Value::Number(Number::from(self.0))
+    }
+    /// The default of 1, so a filled gap never turns the review off.
+    fn placeholder(_: Currency) -> Option<DeliverableAcceptances> {
+        Some(DeliverableAcceptances(1))
+    }
+}
+
 /// A whole number of working days, written `{"working_days": n}`. The
 /// working-day calendar is P-40.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

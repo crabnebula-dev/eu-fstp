@@ -51,6 +51,14 @@ The difference between a requested and an approved amount returns to the milesto
 
 The FSTP committee accepts the deliverables of each milestone a request claims. This is separate from the amount decision on the lines (decided 2026-12-16). For this step, the committee is the assigned reviewers of the grant.
 
+Each programme decides whether it has this review (decided by Daniel on 2026-12-21, issue #125, question 11). P-80 is the number of acceptances a milestone needs, 1 by default. Under a P-80 of 0 there is no committee review:
+
+- No outcome is asked for or recorded, and the request goes to the FSTP coordinator once its lines are decided.
+- A rejection recorded before P-80 was set to 0 still blocks approval (I-98).
+- The grantee and the staff see that the programme asks for no committee review. A milestone nobody reviewed is never shown as accepted.
+
+The rest of this section applies when P-80 is at least 1.
+
 - An assigned reviewer records one outcome per milestone of the request: accepted, changes requested with a reason, or rejected with a reason.
 - Each reviewer records at most one outcome per milestone of a request.
 - The outcome covers the evidence the request carries for that milestone, as its snapshots record it. An acceptance needs the passed acceptance checks and their snapshot (I-32).
@@ -72,8 +80,10 @@ NOTE: The I-15 record is unchanged. A milestone with a line approved above zero 
 
 The coordinating organisation accepts the milestones of a request after the committee, and before finance approves the payment. An FSTP coordinator records this acceptance against the acceptance criteria of the grant's contract (decided at the FSTP discussion of 2026-12-16).
 
-- The FSTP coordinator accepts once the request is ACCEPTED and its deliverables are accepted (I-98). One acceptance covers every milestone the request claims.
-- The acceptance judges the committee's quorum under the P-80 in force at that instant. A P-80 raised earlier sends the request back to the committee for the missing acceptances. One changed later does not touch the request (I-98).
+- The FSTP coordinator accepts once the request is ACCEPTED and its deliverables meet I-98. One acceptance covers every milestone the request claims.
+- An FSTP coordinator with a declared or detected conflict on the proposal does not accept its milestones (I-03, decided 2026-12-22). Another FSTP coordinator of the programme accepts them.
+- The FSTP coordinator of the programme opens every payment request of a grant in execution with its evidence, read only and on the web only (decided by Daniel on 2026-12-21, issue #125, question 10). The view holds no bank detail and no identity attribute. A declared or detected conflict on the proposal refuses it (I-03).
+- The acceptance judges the committee's quorum under the P-80 in force at that instant. A P-80 raised earlier sends the request back to the committee for the missing acceptances. A P-80 set to 0 earlier means that no acceptance is missing. One changed later does not touch the request (I-98).
 - The acceptance records who accepted and when. It is the milestone log of the request.
 - Once the milestones are accepted, the committee records no further outcome on the request's deliverables.
 - The FSTP coordinator who accepts has not decided a line or accepted deliverables of the request. They are neither its finance approver nor its payment releaser (SoD-20).
@@ -103,7 +113,7 @@ LLM findings may compare deliverables with the promised scope. They are advisory
 | UNDER_REVIEW | Assigned reviewer | Technical acceptance in progress |
 | CHANGES_REQUESTED | Assigned reviewer | Returned with requested changes, on the lines from UNDER_REVIEW or on the deliverables from UNDER_REVIEW or ACCEPTED |
 | ACCEPTED | Assigned reviewer | Every line approved in full or in part, or rejected, with at least one approved line |
-| PAYMENT_APPROVED | Finance approver | Approved for payment, once the deliverables behind every approved line are accepted (I-98) and the FSTP coordinator accepted the milestones (I-99) |
+| PAYMENT_APPROVED | Finance approver | Approved for payment, once the deliverables behind every approved line meet I-98 and the FSTP coordinator accepted the milestones (I-99) |
 | RELEASED | Payment releaser | Exported (record-only) or instructed (execution) |
 | PAID | System or finance | Payment confirmed |
 | REJECTED | Assigned reviewer | Every line rejected, with reasons |
@@ -113,7 +123,7 @@ LLM findings may compare deliverables with the promised scope. They are advisory
 ## Rules
 
 - Acceptance requires passed checks and recorded snapshots (I-32).
-- Finance approval needs accepted deliverables for every line approved above zero, and no rejected deliverables in the request (I-98).
+- Finance approval needs accepted deliverables for every line approved above zero, unless P-80 is 0, and no rejected deliverables in the request (I-98).
 - Approver and releaser are different persons (I-05).
 - The committee members who accepted the deliverables of a request are neither its finance approver nor its payment releaser (SoD-19).
 - Finance approval needs the FSTP coordinator's acceptance of the request's milestones (I-99).
@@ -145,8 +155,8 @@ Payment records, contract templates, messages and exports use the legal nature s
 - **I-59** Every line references a milestone of the same grant in its effective contract version.
 - **I-60** An approved line amount never exceeds the requested amount. A lower approval carries a recorded reason.
 - **I-61** An amendment never sets a milestone amount below its paid plus pending amount.
-- **I-98** A request is approved for payment only if, for every milestone with a line approved above zero, P-80 distinct assigned reviewers accepted its deliverables in that request, and no milestone of the request has rejected deliverables, whatever its line amounts. The quorum is judged when the FSTP coordinator accepts the milestones, under the P-80 in force at that instant. A later P-80 does not change that judgement, since the committee records no outcome after it.
-- **I-99** A request is approved for payment only if an FSTP coordinator accepted its milestones after its deliverables were accepted.
+- **I-98** A request is approved for payment only if, for every milestone with a line approved above zero, P-80 distinct assigned reviewers accepted its deliverables in that request, and no milestone of the request has rejected deliverables, whatever its line amounts. The quorum is judged when the FSTP coordinator accepts the milestones, under the P-80 in force at that instant. A later P-80 does not change that judgement, since the committee records no outcome after it. A programme that sets P-80 to 0 has no committee review, and its requests need no deliverable acceptance. A recorded rejection still blocks approval.
+- **I-99** A request is approved for payment only if an FSTP coordinator accepted its milestones after its deliverables met I-98.
 
 ## Evidence for partial claims (P-65)
 

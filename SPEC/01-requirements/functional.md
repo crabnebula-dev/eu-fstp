@@ -271,10 +271,10 @@ NOTE: R-WA-01 and R-WA-02 are deferred by Daniel on 2026-11-04 (B-03). Their ide
 - **R-PR-11** Grantees can request reallocation between milestones of the same task, approved by an assigned reviewer (P-66, I-63).
   AC: a reallocation that would change a task total or lower a milestone below paid plus pending is rejected.
 - **R-PR-12** Unclaimed balances at grant end follow P-67, and committed amounts drop to the paid total (I-64).
-- **R-PR-13** The FSTP committee accepts, returns or rejects the deliverables of each claimed milestone, with a reason for a return or rejection, before finance approves the payment (I-98, SoD-19).
-  AC: a request with an approved line on a milestone without accepted deliverables is refused finance approval. After P-80 acceptances it is approved by a finance approver who did not accept them.
-- **R-PR-14** The FSTP coordinator accepts the milestones of a request against the contract's acceptance criteria, after the committee accepts the deliverables and before finance approves the payment (I-99, SoD-20).
-  AC: a request whose deliverables are accepted is refused finance approval until a coordinator accepts its milestones. The coordinator neither approves nor releases it.
+- **R-PR-13** The FSTP committee accepts, returns or rejects the deliverables of each claimed milestone, with a reason for a return or rejection, before finance approves the payment (I-98, SoD-19). A programme can turn this review off by setting P-80 to 0 (amended by Daniel on 2026-12-21, issue #125, question 11).
+  AC: a request with an approved line on a milestone without accepted deliverables is refused finance approval. After P-80 acceptances it is approved by a finance approver who did not accept them. Under a P-80 of 0 the request reaches the FSTP coordinator without an acceptance, and a recorded rejection still blocks it.
+- **R-PR-14** The FSTP coordinator accepts the milestones of a request against the contract's acceptance criteria, after the committee accepts the deliverables, where the programme has that review (R-PR-13), and before finance approves the payment (I-99, SoD-20).
+  AC: a request whose deliverables are accepted is refused finance approval until a coordinator accepts its milestones. The coordinator neither approves nor releases it. The coordinator opens the request and its evidence read only, and a coordinator with a conflict on the proposal is refused both the read and the acceptance (I-03).
 
 ## Tenant onboarding and programme creator
 

@@ -143,7 +143,7 @@ const LABELS: Readonly<Record<string, string>> = {
   "help.field.money.p67_unclaimed_balances":
     "What happens to unclaimed milestone money when a grant ends (P-67). Choose return to the FSTP budget, or lapse and report as unspent. Typical value: return to the FSTP budget.",
   "help.field.money.p80_deliverable_acceptances":
-    "How many of the grant's assigned reviewers must accept the deliverables of a milestone before finance can approve its payment (P-80). A reviewer who accepts them cannot approve or release that payment. Typical value: 1.",
+    "How many of the grant's assigned reviewers must accept the deliverables of a milestone before finance can approve its payment (P-80). A reviewer who accepts them cannot approve or release that payment. Typical value: 1. Enter 0 when the programme needs no committee review of payment requests. The FSTP coordinator still accepts the milestones.",
 
   // Step 7, contract.
   "help.field.contract.p29_instrument":

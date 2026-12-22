@@ -613,6 +613,7 @@ pub(crate) fn samples() -> Vec<GrantModel> {
         }),
         GrantModel::LineReview(Box::new(crate::grant_lists::LineReviewView {
             request: request.clone(),
+            can_decide: true,
             texts: vec![crate::grant_lists::LineTexts {
                 location: Some("https://forge.example/synthetic".to_owned()),
                 release: Some("v1.0.0".to_owned()),
@@ -622,6 +623,7 @@ pub(crate) fn samples() -> Vec<GrantModel> {
         })),
         GrantModel::LineReview(Box::new(crate::grant_lists::LineReviewView {
             request: request.clone(),
+            can_decide: false,
             texts: Vec::new(),
         })),
         GrantModel::Publicity(Box::new(crate::publicity::PublicityView {

@@ -14,6 +14,8 @@ const g = globalThis as unknown as Record<string, unknown>;
 
 /** A reply that stands for a network failure. */
 const NETWORK = Symbol("network");
+/** A reply that stands for a refusal over a conflict of interest. */
+const CONFLICT = Symbol("conflict");
 
 function env(replies: Readonly<Record<string, unknown>>): PageEnv {
   const api: ApiClient = {
@@ -25,6 +27,9 @@ function env(replies: Readonly<Record<string, unknown>>): PageEnv {
       const r = replies[`${op.method} ${path}`];
       if (r === undefined) {
         return { kind: "refused", code: "refused", rule: "test" };
+      }
+      if (r === CONFLICT) {
+        return { kind: "refused", code: "refused", rule: "I-03" };
       }
       if (r === NETWORK) {
         return { kind: "failed", reason: "network" };
@@ -79,6 +84,8 @@ test("r_pr_14_queue_rows_of_one_milestone_are_distinct", async () => {
   const [a, b] = rows.map((r) => r.textContent ?? "");
   assert(a !== undefined && a.includes("Reference 41") && a.includes("60.00"), `the first: ${a}`);
   assert(b !== undefined && b.includes("Reference 42") && b.includes("40.00"), `the second: ${b}`);
+  const opens = (rows[1]?.descendants() ?? []).filter((e) => e.localName === "a").map((e) => e.getAttribute("href"));
+  eq(opens, ["/app/grants/3/payments/42"], "the coordinator opens the request");
   const button = fakeDocument.getElementById("ops-accept-42");
   assert(button !== null, "the button of 42");
   assert(fakeDocument.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent?.includes("42") === true, "the button is described by its reference");
@@ -135,7 +142,7 @@ test("r_pr_13_reason_decodes_strictly", async () => {
 test("r_pr_13_partial_quorum_keeps_the_count_and_offers_no_second_vote", async () => {
   const d = (mine: boolean): unknown => ({ milestone: "7", status: "open", acceptances: 1, needed: 2, accepted_by_me: mine, reason: null });
   const view = (mine: boolean): unknown => ({
-    ...request("41", null, { status: "UNDER_REVIEW", deliverables: [d(mine)] }),
+    ...request("41", null, { status: "UNDER_REVIEW", can_decide: true, deliverables: [d(mine)] }),
     lines: [{ line: "411", milestone: "7", requested: "100.00", approved: null, location: null, release: null, licence: null, report: null }],
   });
   const path = "GET /grants/3/payment-requests/41/line-review";
@@ -194,6 +201,7 @@ const open1 = (m: string, acceptances: number, needed: number, mine = false): Re
 /** The line review view of request 41. `lines` gives each milestone's approved amount. */
 function lineReview(lines: Readonly<Record<string, string | null>>, more: Readonly<Record<string, unknown>>): Record<string, unknown> {
   return request("41", null, {
+    can_decide: true,
     ...more,
     lines: Object.entries(lines).map(([m, approved]) => ({
       line: `41${m}`,
@@ -298,6 +306,33 @@ test("r_pr_13_a_missing_outcome_is_named", async () => {
   assert(said.includes("cannot show the outcome") && !said.includes("Waiting"), said);
 });
 
+/** R-PR-13, I-98: without a committee review the page says so, claims no acceptance, and finance waits for the coordinator only. */
+test("r_pr_13_a_programme_without_committee_review_says_so", async () => {
+  const none = { ...open1("7", 0, 0), status: "not_required" };
+  const page = (more: Readonly<Record<string, unknown>>): Promise<void> =>
+    open("/app/grants/3/payments/41", { "GET /grants/3/payment-requests": [request("41", "60.00", { deliverables: [none], ...more })] });
+  await page({});
+  const said = text("pay-deliverables-table");
+  assert(said.includes("This programme has no committee review"), said);
+  assert(!said.includes("Accepted") && !said.includes("No amount was approved"), said);
+  const callout = fakeDocument.getElementById("pay-approve-waits");
+  eq(callout?.getAttribute("data-callout") ?? null, "milestones-open", "the coordinator is next");
+  assert(!text("pay-approve-waits").includes("committee"), text("pay-approve-waits"));
+  await page({ milestones_accepted: true });
+  assert(fakeDocument.getElementById("pay-approve-submit") !== null, "finance can approve");
+  await page({ deliverables: [{ ...none, status: "rejected" }], milestones_accepted: true });
+  assert(fakeDocument.getElementById("pay-approve-submit") === null, "a rejection still blocks");
+  await page({ deliverables: [{ ...none, status: "accepted", acceptances: 1 }] });
+  assert(!text("pay-deliverables-table").includes("of 0"), text("pay-deliverables-table"));
+});
+
+/** R-PR-13: a milestone at zero keeps its own reason for needing no review. */
+test("r_pr_13_a_milestone_at_zero_names_the_amount", async () => {
+  const none = { ...open1("7", 0, 1), status: "not_required" };
+  await open("/app/grants/3/payments/41", { "GET /grants/3/payment-requests": [request("41", "0.00", { deliverables: [none] })] });
+  assert(text("pay-deliverables-table").includes("No amount was approved for this milestone"), text("pay-deliverables-table"));
+});
+
 /** R-PR-13: a reason that did not load keeps the outcome on the page, says so, and loads on a second try. An erased one is silent. */
 test("r_pr_13_a_reason_that_did_not_load_can_be_tried_again", async () => {
   const d = (more: Readonly<Record<string, unknown>>): unknown => ({ ...open1("7", 0, 1), status: "changes_requested", ...more });
@@ -357,4 +392,69 @@ test("r_pr_13_finance_reads_that_a_rejected_request_cannot_be_paid", async () =>
     assert(!said.includes("can be approved once"), said);
     assert(fakeDocument.getElementById("pay-approve-submit") === null, "no approval");
   }
+});
+
+/** R-PR-14: a coordinator who also holds an Operations role reads `payment.status`, and still sees the evidence of each line beside their Operations action. */
+test("r_pr_14_coordinator_with_an_operations_role_sees_the_evidence", async () => {
+  const status = "GET /grants/3/payment-requests";
+  const row = request("41", "60.00", { milestones_accepted: true });
+  const line = { ...(row["lines"] as readonly Record<string, unknown>[])[0], location: "https://forge.example/synthetic/repo", release: "v1.0.0", licence: "MIT", report: "SYNTHETIC DELIVERY REPORT" };
+  await open("/app/grants/3/payments/41", { [status]: [row], [REVIEW]: { ...row, can_decide: false, lines: [line] } });
+  const lines = text("pay-lines-table");
+  for (const said of ["60.00", "https://forge.example/synthetic/repo", "v1.0.0", "MIT", "SYNTHETIC DELIVERY REPORT"]) {
+    assert(lines.includes(said), `${said}: ${lines}`);
+  }
+  assert(fakeDocument.getElementById("pay-approve-submit") !== null, "the finance action stays");
+});
+
+/** R-PR-14, I-03: a refused evidence read leaves the page as it was, and one that failed says so. */
+test("r_pr_14_a_missing_evidence_read_keeps_the_request_page", async () => {
+  const status = "GET /grants/3/payment-requests";
+  const rows = [request("41", "60.00", { milestones_accepted: true })];
+  await open("/app/grants/3/payments/41", { [status]: rows });
+  assert(text("pay-lines-table").includes("60.00") && !text("pay-lines-table").includes("Deliverable location"), text("pay-lines-table"));
+  eq(fakeDocument.getElementById("pay-evidence-failed"), null, "a refusal is silent");
+  await open("/app/grants/3/payments/41", { [status]: rows, [REVIEW]: NETWORK });
+  assert(text("pay-lines-table").includes("60.00"), text("pay-lines-table"));
+  assert(fakeDocument.getElementById("pay-evidence-failed") !== null, "a failure is said");
+  assert(fakeDocument.getElementById("pay-approve-submit") !== null, "the finance action stays");
+});
+
+/** R-PR-14: a reviewer who is also the coordinator keeps the request and its evidence, read only, once their last line decision is recorded. */
+test("r_pr_14_a_reviewer_who_is_the_coordinator_keeps_the_request_after_deciding", async () => {
+  const seen = (approved: string | null, more: Record<string, unknown>): Record<string, unknown> => {
+    const v = lineReview({ 7: approved }, { deliverables: [open1("7", 1, 1, true)], ...more });
+    const lines = v["lines"] as readonly Record<string, unknown>[];
+    return { ...v, lines: lines.map((l) => ({ ...l, location: "https://forge.example/synthetic/repo", report: "SYNTHETIC DELIVERY REPORT" })) };
+  };
+  const replies: Record<string, unknown> = { [REVIEW]: seen(null, { status: "UNDER_REVIEW" }), "POST /payment-requests/41/lines/417/decision": {} };
+  await open("/app/grants/3/payments/41", replies);
+  const form = fakeDocument.getElementById("pay-review-form-417");
+  assert(form !== null, "the line decision");
+  replies[REVIEW] = seen("60.00", { status: "ACCEPTED", can_decide: false });
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }) as never);
+  await new Promise((r) => setTimeout(r, 20));
+  const lines = text("pay-lines-table");
+  for (const said of ["60.00", "https://forge.example/synthetic/repo", "SYNTHETIC DELIVERY REPORT"]) {
+    assert(lines.includes(said), `${said}: ${lines}`);
+  }
+  eq(fakeDocument.getElementById("pay-status")?.getAttribute("data-status"), "ACCEPTED", "the new status");
+  assert(text().includes("You can read this request and its evidence"), text());
+  eq(fakeDocument.getElementById("pay-review-next"), null, "the view stays, so no message replaces it");
+  eq(fakeDocument.getElementById("pay-review-form-417"), null, "no second decision");
+});
+
+/** I-03, R-PR-14: a coordinator with a conflict reads in plain words why the acceptance is refused and who can act. */
+test("i03_r_pr_14_a_conflict_refusal_is_said_in_plain_words", async () => {
+  await open("/app/operations", {
+    "GET /me/payment-queue": [{ task: "accept", request: request("41", "60.00") }],
+    "POST /payment-requests/41/milestone-acceptance": CONFLICT,
+  });
+  fakeDocument.getElementById("ops-accept-41")?.click();
+  await new Promise((r) => setTimeout(r, 20));
+  const said = text();
+  assert(said.includes("You have a conflict of interest on this proposal"), said);
+  assert(said.includes("Another FSTP coordinator"), said);
+  assert(!said.includes("I-03"), said);
+  assert(text("ops-queue").includes("60.00"), "the request stays, not accepted");
 });

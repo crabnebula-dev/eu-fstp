@@ -424,6 +424,19 @@ function reviewSection(env: PageEnv, t: I18n, f: Frame, r: RequestRow, reload: R
   return section("pay-review", t.label("pay.review.heading"), [h("p", {}, [t.label("pay.review.intro")]), ...running, ...forms,h("h3", {}, [t.label("pay.changes.heading")]), changes]);
 }
 
+/** Where the committee review of one milestone's deliverables stands, in words (R-PR-13). */
+function deliverableText(t: I18n, d: DeliverableRow): string {
+  if (d.needed === 0 && d.status === "not_required") {
+    return t.label("pay.deliverables.no_review");
+  }
+  if (d.needed === 0 && d.status === "accepted") {
+    return t.label("pay.deliverables.accepted_before");
+  }
+  return d.status === "open" || d.status === "accepted"
+    ? t.label(`pay.deliverables.${d.status}`, { n: String(d.acceptances), of: String(d.needed) })
+    : t.label(`pay.deliverables.${d.status}`);
+}
+
 /** R-PR-13: the committee outcome on the deliverables of each milestone of the request, in words. */
 function deliverablesTable(t: I18n, r: RequestRow): HTMLElement {
   return h("table", { id: "pay-deliverables-table" }, [
@@ -441,9 +454,7 @@ function deliverablesTable(t: I18n, r: RequestRow): HTMLElement {
         h("tr", { "data-milestone": d.milestone, "data-deliverables": d.status }, [
           h("th", { scope: "row" }, [d.milestone]),
           h("td", {}, [
-            d.status === "open" || d.status === "accepted"
-              ? t.label(`pay.deliverables.${d.status}`, { n: String(d.acceptances), of: String(d.needed) })
-              : t.label(`pay.deliverables.${d.status}`),
+            deliverableText(t, d),
             // R-PR-13: the cell sends the reason to the grantee's team.
             ...(d.reason === null ? [] : [h("p", { "data-reason": "" }, [t.label("pay.deliverables.because", { reason: d.reason })])]),
             ...(d.reason_failed ? [h("p", { "data-reason-failed": "" }, [t.label("pay.deliverables.reason_failed")])] : []),
@@ -553,6 +564,36 @@ interface Seen {
   step: ReviewerStep | null;
 }
 
+/** Reads `payment.line_review_view`: the request with the evidence of each line. */
+function readLineReview(env: PageEnv, proposal: string, request: string) {
+  return readOp(env, "payment.line_review_view", { proposal, request }, (x): x is LineReviewView => decodeLineReview(x) !== null);
+}
+
+/** The lines of the request, with the evidence of each when the caller reads it. */
+function linesTable(t: I18n, r: RequestRow, evidence: readonly LineEvidence[] | null): HTMLElement {
+  const cell = (s: string | null | undefined): string => (s === null || s === undefined || s === "" ? "-" : s);
+  const columns = ["pay.detail.line_milestone", "pay.detail.line_requested", "pay.detail.line_approved"];
+  const more = evidence === null ? [] : ["pay.reviewer.location", "pay.reviewer.release", "pay.reviewer.licence", "pay.reviewer.report"];
+  return h("table", { id: "pay-lines-table" }, [
+    h("caption", {}, [t.label("pay.detail.lines")]),
+    h("thead", {}, [h("tr", {}, [...columns, ...more].map((c) => h("th", { scope: "col" }, [t.label(c)])))]),
+    h(
+      "tbody",
+      {},
+      r.lines.map((l) => {
+        const e = evidence?.find((x) => x.line === l.line);
+        const given = evidence === null ? [] : [e?.location, e?.release, e?.licence, e?.report];
+        return h("tr", { "data-line": l.line }, [
+          h("th", { scope: "row" }, [l.milestone]),
+          h("td", {}, [l.requested]),
+          h("td", {}, [l.approved ?? t.label("pay.detail.line_none")]),
+          ...given.map((x) => h("td", {}, [cell(x)])),
+        ]);
+      }),
+    ),
+  ]);
+}
+
 async function mountRequest(env: PageEnv, params: Readonly<Record<string, string>>): Promise<void> {
   const t = labels(env);
   const proposal = params["proposal"] ?? "";
@@ -578,6 +619,15 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
     }
     const roles = await rolesOrNull();
     f.retitle(requestLabel(t, r, ordinalOf(decodePayments(res.data) ?? [], id)));
+    // R-PR-14: a coordinator who also holds an Operations role reads this page, which has no
+    // evidence, so it comes from the view the cell serves a coordinator. A refusal (I-03, or a
+    // coordinator of another programme) leaves the page without it.
+    const given = can(roles, "fstp_coordinator") ? await readLineReview(env, proposal, id) : null;
+    const evidence = given?.ok === true ? (decodeLineReview(given.data)?.evidence ?? null) : null;
+    const evidenceFailed: Child[] =
+      given !== null && !given.ok && given.problem.kind !== "refused"
+        ? [h("p", { id: "pay-evidence-failed", role: "alert" }, [t.label("pay.evidence.failed")]), actionButton("pay-evidence-retry", t.label("pay.reviewer.retry"), f, render)]
+        : [];
     const body: Child[] = [
       h("p", {}, [link(GRANT_PATHS.payments(proposal), t.label("pay.detail.back"))]),
       requestReference(t, r),
@@ -586,27 +636,8 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
         [t.label("pay.list.col_kind"), t.label(`pay.kind.${r.kind}`)],
         [t.label("pay.detail.checks"), checks(t, r)],
       ]),
-      h("table", { id: "pay-lines-table" }, [
-        h("caption", {}, [t.label("pay.detail.lines")]),
-        h("thead", {}, [
-          h("tr", {}, [
-            h("th", { scope: "col" }, [t.label("pay.detail.line_milestone")]),
-            h("th", { scope: "col" }, [t.label("pay.detail.line_requested")]),
-            h("th", { scope: "col" }, [t.label("pay.detail.line_approved")]),
-          ]),
-        ]),
-        h(
-          "tbody",
-          {},
-          r.lines.map((l) =>
-            h("tr", { "data-line": l.line }, [
-              h("th", { scope: "row" }, [l.milestone]),
-              h("td", {}, [l.requested]),
-              h("td", {}, [l.approved ?? t.label("pay.detail.line_none")]),
-            ]),
-          ),
-        ),
-      ]),
+      linesTable(t, r, evidence),
+      ...evidenceFailed,
       ...(r.deliverables.length > 0 ? [deliverablesTable(t, r)] : []),
       ...(r.deliverables.some((d) => d.reason_failed) ? [actionButton("pay-reason-retry", t.label("pay.deliverables.retry"), f, render)] : []),
       h("p", { class: "text-sm" }, [t.label("pay.sod")]),
@@ -672,7 +703,9 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
  * or ACCEPTED while a milestone's deliverables wait for the committee (R-PR-13). It shows the
  * request with the same labels and chips as the full page, each line with its evidence, the
  * line review forms and the deliverables forms. Once the last decision is recorded the view
- * closes, and the page names who acts next. `true` when it rendered the page.
+ * closes, and the page names who acts next. The FSTP coordinator reads the same view in every
+ * status, with no form on it, so a reviewer who is also the coordinator keeps the request after
+ * their last decision (R-PR-14). `true` when it rendered the page.
  */
 async function reviewerFallback(
   env: PageEnv,
@@ -684,16 +717,17 @@ async function reviewerFallback(
   reload: () => Promise<void>,
 ): Promise<boolean> {
   const roles = await rolesOrNull();
-  if (!can(roles, "committee_member")) {
+  if (!can(roles, "committee_member") && !can(roles, "fstp_coordinator")) {
     return false;
   }
+  const operations = link(GRANT_PATHS.operations, t.label("pay.reviewer.back"));
   // R-PR-08, SoD-12 (2026-11-13): the assigned reviewer also reads the grant overview.
   const back = h("p", {}, [
-    link(GRANT_PATHS.operations, t.label("pay.reviewer.back")),
+    operations,
     " · ",
     h("a", { id: "pay-reviewer-grant", href: GRANT_PATHS.grant(proposal) }, [t.label("pay.reviewer.grant", { id: proposal })]),
   ]);
-  const v = await readOp(env, "payment.line_review_view", { proposal, request: id }, (x): x is LineReviewView => decodeLineReview(x) !== null);
+  const v = await readLineReview(env, proposal, id);
   const view = v.ok ? decodeLineReview(v.data) : null;
   if (view === null) {
     if (seen.request === null) {
@@ -723,58 +757,29 @@ async function reviewerFallback(
     return true;
   }
   const r = view.request;
-  seen.request = r;
-  seen.step = null;
+  if (view.canDecide) {
+    seen.request = r;
+    seen.step = null;
+  }
   const recorded: Recorded = (step) => {
     seen.step = step ?? null;
     return reload();
   };
   f.retitle(requestLabel(t, r, null));
-  const ev = (line: string): LineEvidence | undefined => view.evidence.find((e) => e.line === line);
-  const cell = (s: string | null | undefined): string => (s === null || s === undefined || s === "" ? "-" : s);
   f.show([
-    back,
+    view.canDecide ? back : h("p", {}, [operations]),
     requestReference(t, r),
     h("p", { id: "pay-status", "data-status": r.status }, [t.label("pay.detail.status"), ": ", statusBadge(t, r.status)]),
-    h("p", {}, [t.label("pay.reviewer.intro")]),
+    h("p", {}, [t.label(view.canDecide ? "pay.reviewer.intro" : "pay.coordinator.intro")]),
     facts([
       [t.label("pay.list.col_kind"), t.label(`pay.kind.${r.kind}`)],
       [t.label("pay.detail.checks"), checks(t, r)],
     ]),
-    h("table", { id: "pay-lines-table" }, [
-      h("caption", {}, [t.label("pay.detail.lines")]),
-      h("thead", {}, [
-        h("tr", {}, [
-          h("th", { scope: "col" }, [t.label("pay.detail.line_milestone")]),
-          h("th", { scope: "col" }, [t.label("pay.detail.line_requested")]),
-          h("th", { scope: "col" }, [t.label("pay.detail.line_approved")]),
-          h("th", { scope: "col" }, [t.label("pay.reviewer.location")]),
-          h("th", { scope: "col" }, [t.label("pay.reviewer.release")]),
-          h("th", { scope: "col" }, [t.label("pay.reviewer.licence")]),
-          h("th", { scope: "col" }, [t.label("pay.reviewer.report")]),
-        ]),
-      ]),
-      h(
-        "tbody",
-        {},
-        r.lines.map((l) => {
-          const e = ev(l.line);
-          return h("tr", { "data-line": l.line }, [
-            h("th", { scope: "row" }, [l.milestone]),
-            h("td", {}, [l.requested]),
-            h("td", {}, [l.approved ?? t.label("pay.detail.line_none")]),
-            h("td", {}, [cell(e?.location)]),
-            h("td", {}, [cell(e?.release)]),
-            h("td", {}, [cell(e?.licence)]),
-            h("td", {}, [cell(e?.report)]),
-          ]);
-        }),
-      ),
-    ]),
-    h("p", { class: "text-sm" }, [t.label("pay.sod")]),
+    linesTable(t, r, view.evidence),
+    ...(view.canDecide ? [h("p", { class: "text-sm" }, [t.label("pay.sod")])] : []),
     ...(r.deliverables.length > 0 ? [deliverablesTable(t, r)] : []),
-    ...(r.status === "UNDER_REVIEW" ? [reviewSection(env, t, f, r, recorded)] : []),
-    ...(decidable(r).length > 0 ? [deliverablesSection(env, t, f, r, recorded)] : []),
+    ...(view.canDecide && r.status === "UNDER_REVIEW" ? [reviewSection(env, t, f, r, recorded)] : []),
+    ...(view.canDecide && decidable(r).length > 0 ? [deliverablesSection(env, t, f, r, recorded)] : []),
   ]);
   return true;
 }
