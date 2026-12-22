@@ -122,7 +122,7 @@ pub(crate) fn programme_of(state: &EngineState, p: ProposalId) -> Option<Program
 }
 
 /// Whether `account` holds `role` in `programme` at `now`.
-fn holds(
+pub(super) fn holds(
     state: &EngineState,
     account: AccountId,
     role: Role,
@@ -457,12 +457,8 @@ async fn payment_status<P: Seams>(
     {
         let journal = super::journal(call);
         for (i, (status, row)) in rows.iter_mut().enumerate() {
-            for (j, d) in row.deliverables.iter_mut().enumerate() {
-                let back = journal.deliverable_return(row.request, d.milestone);
-                d.status = shown_outcome(d.status, *status, back);
-                if let Ok(Some(back)) = back {
-                    reasons.push((i, j, back.reason()));
-                }
+            for (j, reason) in show_returns(&journal, *status, row) {
+                reasons.push((i, j, reason));
             }
         }
     }
@@ -481,6 +477,25 @@ async fn payment_status<P: Seams>(
         }
     }
     rows.into_iter().map(|(_, row)| row).collect()
+}
+
+/// Shows on each milestone of `row` the return the journal kept, and gives
+/// the reason of each with the milestone's place in the row. The caller
+/// decides who reads a reason.
+pub(super) fn show_returns(
+    journal: &crate::journal::Journal,
+    status: RequestStatus,
+    row: &mut RequestRow,
+) -> Vec<(usize, fstp_domain::id::TextRef)> {
+    let mut reasons = Vec::new();
+    for (j, d) in row.deliverables.iter_mut().enumerate() {
+        let back = journal.deliverable_return(row.request, d.milestone);
+        d.status = shown_outcome(d.status, status, back);
+        if let Ok(Some(back)) = back {
+            reasons.push((j, back.reason()));
+        }
+    }
+    reasons
 }
 
 /// The outcome a milestone's row shows: `shown`, as the domain holds it,

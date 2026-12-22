@@ -414,6 +414,12 @@ pub enum ReadRule {
     /// reviewer reads the grant overview for the line review of payment
     /// requests (R-PR-08, SoD-12, decided by Daniel on 2026-11-13).
     GrantReviewer,
+    /// An FSTP coordinator of the target proposal's programme with no
+    /// declared or detected conflict on the proposal (I-03). It asks for no
+    /// declaration: the coordinator declares before the knock-out read, and
+    /// no declaration opens once a grant is in execution. One who took the
+    /// role later could otherwise never read it (R-PR-14, issue #125).
+    UnconflictedCoordinator,
     /// The maker of a grant's public choices: its lead through an active
     /// Applicant binding, or through the one a terminal state ended
     /// normally (`fstp_domain::publicity::is_choice_maker`, M9 lane P1).
@@ -812,12 +818,17 @@ pub const READ_RULES: &[(ReadKind, ReadRule, &[StateTag])] = &[
     (ReadKind::GetMyMailbox, ReadRule::Own, OPEN_ALWAYS),
     // Lane m5/polish-access (2026-11-12): R-PR-08 has the assigned
     // reviewers decide each line, so they read what the line review
-    // needs while the grant is IN_EXECUTION. The dispatch serves only a
-    // request of that grant in UNDER_REVIEW. Every other state is a
-    // judged refusal. `GRANT_READER` stays as it is.
+    // needs while the grant is IN_EXECUTION. The dispatch serves them only
+    // a request of that grant that waits for their review. Every other
+    // state is a judged refusal. `GRANT_READER` stays as it is.
+    // Daniel, 2026-12-21 (issue #125): the FSTP coordinator, who accepts
+    // the milestones, reads every request of the grant (R-PR-14).
     (
         ReadKind::GetLineReview,
-        ReadRule::ProposalReviewer,
+        ReadRule::AnyOf(&[
+            ReadRule::ProposalReviewer,
+            ReadRule::UnconflictedCoordinator,
+        ]),
         &[StateTag::InExecution],
     ),
     // Lane m5/report-programmes (R-RP-03, Q3): the programmes whose
@@ -1321,6 +1332,18 @@ fn judge(
                 return deny(DenyRule::Rac01);
             }
             judge(ReadRule::ProposalReviewer, p, state, ctx, now).map(|_| rule)
+        }
+        ReadRule::UnconflictedCoordinator => {
+            let Some(x) = ctx.proposal else {
+                return deny(DenyRule::Rac01);
+            };
+            if !holds_in(state, account, Role::FstpCoordinator, ctx.programme, now) {
+                return deny(DenyRule::Rac01);
+            }
+            if state.review().conflict_fact(account, x) {
+                return deny(DenyRule::I03);
+            }
+            Ok(rule)
         }
         ReadRule::IrcAssignee => {
             declared_assignee(state, account, ctx, AssignmentKind::Irc, now).map(|()| rule)

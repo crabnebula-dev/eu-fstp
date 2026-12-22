@@ -168,13 +168,16 @@ pub struct LineTexts {
 }
 
 /// What a payment line review needs, for the assigned reviewer of the
-/// grant while the request is UNDER_REVIEW (R-PR-08, lane
-/// m5/polish-access): the request row, and the evidence of each line in
-/// line order. I-86: no bank detail, account or paid sum.
+/// grant while the request waits for them (R-PR-08, lane
+/// m5/polish-access), and for the FSTP coordinator (R-PR-14): the request
+/// row, and the evidence of each line in line order. I-86: no bank detail,
+/// account or paid sum.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineReviewView {
     /// The request, as `payment.status` shows it.
     pub request: crate::grant::RequestRow,
+    /// Whether the caller, as assigned reviewer, has a review to give on it.
+    pub can_decide: bool,
     /// The evidence of each line of `request.lines`, in the same order.
     pub texts: Vec<LineTexts>,
 }
@@ -190,6 +193,7 @@ impl ToJson for LineReviewView {
         let _ = o.insert("kind", Value::from(r.kind));
         let _ = o.insert("submission_checks", Value::Bool(r.submission_checks));
         let _ = o.insert("acceptance_checks", Value::Bool(r.acceptance_checks));
+        let _ = o.insert("can_decide", Value::Bool(self.can_decide));
         let _ = o.insert(
             "deliverables",
             Value::Array(r.deliverables.iter().map(ToJson::to_json).collect()),

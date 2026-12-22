@@ -789,9 +789,11 @@ export interface LineEvidence {
   readonly report: string | null;
 }
 
-/** `payment.line_review_view`: what the assigned reviewer needs to decide each line (R-PR-08). */
+/** `payment.line_review_view`: a request with its evidence, for its assigned reviewer (R-PR-08) and the FSTP coordinator (R-PR-14). */
 export interface LineReviewView {
   readonly request: RequestRow;
+  /** Whether the caller has a review to give on it. Otherwise the view is read only. */
+  readonly canDecide: boolean;
   readonly evidence: readonly LineEvidence[];
 }
 
@@ -813,8 +815,9 @@ export function decodeLineReview(v: unknown): LineReviewView | null {
     }
     return Object.freeze({ line: l["line"], location, release, licence, report });
   });
-  if (request === null || lines === null) {
+  const canDecide = o?.["can_decide"];
+  if (request === null || lines === null || typeof canDecide !== "boolean") {
     return null;
   }
-  return Object.freeze({ request, evidence: lines });
+  return Object.freeze({ request, canDecide, evidence: lines });
 }

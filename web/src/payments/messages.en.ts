@@ -135,6 +135,8 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
   "pay.reviewer.back": "Back to Operations",
   "pay.reviewer.grant": "Grant overview of proposal {id}",
   "pay.reviewer.intro": "You are an assigned reviewer of this grant. Check the evidence of each line, then record a decision per line.",
+  "pay.coordinator.intro":
+    "You can read this request and its evidence, and change nothing here. Check the evidence against the acceptance criteria of the contract. When the request waits for you, accept its milestones in Operations.",
   "pay.reviewer.next.coordinator":
     "Your decision is recorded. The review of this request is complete. The FSTP coordinator accepts its milestones next.",
   "pay.reviewer.next.reviewer":

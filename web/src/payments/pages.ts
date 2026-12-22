@@ -683,7 +683,8 @@ async function mountRequest(env: PageEnv, params: Readonly<Record<string, string
  * or ACCEPTED while a milestone's deliverables wait for the committee (R-PR-13). It shows the
  * request with the same labels and chips as the full page, each line with its evidence, the
  * line review forms and the deliverables forms. Once the last decision is recorded the view
- * closes, and the page names who acts next. `true` when it rendered the page.
+ * closes, and the page names who acts next. The FSTP coordinator reads the same view in every
+ * status, with no form on it (R-PR-14). `true` when it rendered the page.
  */
 async function reviewerFallback(
   env: PageEnv,
@@ -695,18 +696,20 @@ async function reviewerFallback(
   reload: () => Promise<void>,
 ): Promise<boolean> {
   const roles = await rolesOrNull();
-  if (!can(roles, "committee_member")) {
+  if (!can(roles, "committee_member") && !can(roles, "fstp_coordinator")) {
     return false;
   }
+  const operations = link(GRANT_PATHS.operations, t.label("pay.reviewer.back"));
   // R-PR-08, SoD-12 (2026-11-13): the assigned reviewer also reads the grant overview.
   const back = h("p", {}, [
-    link(GRANT_PATHS.operations, t.label("pay.reviewer.back")),
+    operations,
     " · ",
     h("a", { id: "pay-reviewer-grant", href: GRANT_PATHS.grant(proposal) }, [t.label("pay.reviewer.grant", { id: proposal })]),
   ]);
   const v = await readOp(env, "payment.line_review_view", { proposal, request: id }, (x): x is LineReviewView => decodeLineReview(x) !== null);
   const view = v.ok ? decodeLineReview(v.data) : null;
-  if (view === null) {
+  // A coordinator who also reviewed the request still reads it, but their review is over.
+  if (view === null || (!view.canDecide && seen.request !== null)) {
     if (seen.request === null) {
       return false;
     }
@@ -734,8 +737,10 @@ async function reviewerFallback(
     return true;
   }
   const r = view.request;
-  seen.request = r;
-  seen.step = null;
+  if (view.canDecide) {
+    seen.request = r;
+    seen.step = null;
+  }
   const recorded: Recorded = (step) => {
     seen.step = step ?? null;
     return reload();
@@ -744,10 +749,10 @@ async function reviewerFallback(
   const ev = (line: string): LineEvidence | undefined => view.evidence.find((e) => e.line === line);
   const cell = (s: string | null | undefined): string => (s === null || s === undefined || s === "" ? "-" : s);
   f.show([
-    back,
+    view.canDecide ? back : h("p", {}, [operations]),
     requestReference(t, r),
     h("p", { id: "pay-status", "data-status": r.status }, [t.label("pay.detail.status"), ": ", statusBadge(t, r.status)]),
-    h("p", {}, [t.label("pay.reviewer.intro")]),
+    h("p", {}, [t.label(view.canDecide ? "pay.reviewer.intro" : "pay.coordinator.intro")]),
     facts([
       [t.label("pay.list.col_kind"), t.label(`pay.kind.${r.kind}`)],
       [t.label("pay.detail.checks"), checks(t, r)],
@@ -782,10 +787,10 @@ async function reviewerFallback(
         }),
       ),
     ]),
-    h("p", { class: "text-sm" }, [t.label("pay.sod")]),
+    ...(view.canDecide ? [h("p", { class: "text-sm" }, [t.label("pay.sod")])] : []),
     ...(r.deliverables.length > 0 ? [deliverablesTable(t, r)] : []),
-    ...(r.status === "UNDER_REVIEW" ? [reviewSection(env, t, f, r, recorded)] : []),
-    ...(decidable(r).length > 0 ? [deliverablesSection(env, t, f, r, recorded)] : []),
+    ...(view.canDecide && r.status === "UNDER_REVIEW" ? [reviewSection(env, t, f, r, recorded)] : []),
+    ...(view.canDecide && decidable(r).length > 0 ? [deliverablesSection(env, t, f, r, recorded)] : []),
   ]);
   return true;
 }

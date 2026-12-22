@@ -6,7 +6,7 @@
 // - The payment queue is the caller's own `payment.queue`: line review,
 //   the coordinator's milestone acceptance, approval, release and
 //   confirmation, each only for the role that holds it (SoD-04, SoD-12,
-//   SoD-20). The coordinator reads no request page, so a milestone
+//   SoD-20). The coordinator's request page is read only, so a milestone
 //   acceptance is made from its queue item (R-PR-14).
 // - R-RP-03: a report stays a draft until a Financial signatory who did
 //   not generate it approves it. The page shows the rule from the cell.
@@ -57,13 +57,15 @@ import { isStateTag } from "../reviewer/kit.js";
 const TASKS = ["review", "accept", "approve", "release", "confirm"] as const;
 
 /**
- * One queued milestone acceptance (R-PR-14). The FSTP coordinator reads no request page,
- * so the item carries the action: the committee has accepted the deliverables, and the
- * coordinator accepts the milestones against the contract's acceptance criteria.
+ * One queued milestone acceptance (R-PR-14). The item links to the request and its evidence,
+ * which the FSTP coordinator reads, and carries the action: the coordinator accepts the
+ * milestones against the contract's acceptance criteria.
  */
 function acceptItem(env: PageEnv, t: I18n, f: Frame, r: QueueRow, left: () => void): HTMLElement {
   const request = r.request.request;
-  const li = h("li", { "data-request": request }, [requestLabel(t, r.request, null), ...rowFacts(t, r)]);
+  const page = link(GRANT_PATHS.payment(r.request.proposal, request), requestLabel(t, r.request, null));
+  page.setAttribute("aria-describedby", referenceId(request));
+  const li = h("li", { "data-request": request }, [page, ...rowFacts(t, r)]);
   const b = actionButton(`ops-accept-${request}`, t.label("ops.accept.submit"), f, async () => {
     f.clearAlert();
     const a = await act(env, "payment.accept_milestones", { request }, {}, anyObject);

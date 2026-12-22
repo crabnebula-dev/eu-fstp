@@ -1072,6 +1072,8 @@ pub const REPLIES: &[(&str, Shape)] = &[
     // Lane m5/polish-access (2026-11-12): what a line review needs, for
     // the assigned reviewer (R-PR-08, R-PR-01, I-32). The evidence the
     // lead gave per line, and no bank detail, account or paid sum (I-86).
+    // The FSTP coordinator reads it too (R-PR-14). `can_decide` says
+    // whether the caller has a review to give on it.
     (
         "payment.line_review_view",
         Shape::Object(&[
@@ -1081,6 +1083,7 @@ pub const REPLIES: &[(&str, Shape)] = &[
             m("kind", Shape::Enum(&["milestone", "hardship"])),
             m("submission_checks", Shape::Bool),
             m("acceptance_checks", Shape::Bool),
+            m("can_decide", Shape::Bool),
             m("deliverables", DELIVERABLES),
             m(
                 "lines",

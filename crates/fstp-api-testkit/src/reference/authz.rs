@@ -1037,7 +1037,9 @@ pub enum Rule {
     Determination,
     /// Lane m5/polish-access: the line review view of a request of X
     /// (R-PR-08): its assigned reviewer, declared free of conflict, while
-    /// X is IN_EXECUTION. The world names the request under review.
+    /// X is IN_EXECUTION. The world names the request under review. The
+    /// FSTP coordinator of P reads it too, unless in conflict on X
+    /// (R-PR-14, I-03; Daniel, 2026-12-21).
     LineReview,
     /// M9 lane P1: the public choices of X (R-PB-02, I-43). Reading: the
     /// lead, once X is GRANTED, IN_EXECUTION or COMPLETED. In COMPLETED
@@ -1215,9 +1217,8 @@ impl Rule {
             ],
             Rule::Amender => &[Some(Role::Applicant), Some(Role::CommitteeMember)],
             Rule::ContractSide => &[Some(Role::Applicant), Some(Role::ProgrammeManager)],
-            Rule::GrantReviewer | Rule::Determination | Rule::LineReview => {
-                &[Some(Role::CommitteeMember)]
-            }
+            Rule::GrantReviewer | Rule::Determination => &[Some(Role::CommitteeMember)],
+            Rule::LineReview => &[Some(Role::CommitteeMember), Some(Role::FstpCoordinator)],
             Rule::Publicity => &[Some(Role::Applicant)],
             Rule::UnmaskParties => &[Some(Role::FstpCoordinator)],
             Rule::UnmaskLog => &[Some(Role::Auditor), Some(Role::TenantAdmin)],
@@ -2237,6 +2238,13 @@ fn admit(
             open(x == Some(StateTag::Negotiation))
         }
         Rule::LineReview => {
+            if who.coordinator() {
+                return if who.conflicted() {
+                    Err(Conflict)
+                } else {
+                    open(x == Some(StateTag::InExecution))
+                };
+            }
             if who == Who::SuspendedReviewer && who.conflicted_in(x) {
                 return Err(Conflict);
             }

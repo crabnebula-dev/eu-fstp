@@ -350,6 +350,35 @@ fn r_pr_13_p80_zero_asks_no_reviewer_and_goes_to_the_coordinator() {
     assert!(c.mailed(FINANCE, "payment.approve"));
 }
 
+/// R-PR-14: the coordinator still opens the request after accepting its
+/// milestones, and reads a returned milestone as returned, without the
+/// reason, which is the grantee's.
+#[test]
+fn r_pr_14_coordinator_view_follows_the_request() {
+    let path = |c: &Case| {
+        format!(
+            "/grants/{}/payment-requests/{}/line-review",
+            c.x.raw(),
+            c.request
+        )
+    };
+    let mut c = Case::new();
+    c.decide(REVIEWER, "Accepted", None).unwrap();
+    let accept = format!("/payment-requests/{}/milestone-acceptance", c.request);
+    c.seed.api(COORD, POST, &accept, &obj(vec![])).unwrap();
+    assert!(c.reviews(COORD), "after the acceptance");
+    assert!(!c.reviews(REVIEWER), "the reviewer has no more work");
+
+    let mut c = Case::new();
+    c.decide(REVIEWER, "ChangesRequested", Some("SYNTHETIC REASON"))
+        .unwrap();
+    let p = path(&c);
+    let v = c.seed.api(COORD, GET, &p, &Value::Null).unwrap();
+    let text = v.to_compact();
+    assert!(text.contains(r#""status":"changes_requested""#), "{text}");
+    assert!(!text.contains("SYNTHETIC REASON"), "R-PR-13: {text}");
+}
+
 /// R-PR-13, P-80: an acceptance recorded before the review was turned off
 /// stays shown as one.
 #[test]

@@ -670,6 +670,10 @@ const CALL_LISTER: &[RoleOrApplicant] = &[
     R(Role::TenantAdmin),
 ];
 const COORDINATOR: &[RoleOrApplicant] = &[R(Role::FstpCoordinator)];
+/// The readers of a payment request with its evidence: the assigned
+/// reviewer (R-PR-08) and the FSTP coordinator (R-PR-14).
+const REQUEST_EVIDENCE_READERS: &[RoleOrApplicant] =
+    &[R(Role::CommitteeMember), R(Role::FstpCoordinator)];
 const NEW_APPLICANT: &[RoleOrApplicant] = &[
     NoBinding,
     R(Role::Applicant),
@@ -2878,12 +2882,13 @@ pub const OPS: &[OpSpec] = &[
     .acting(LEAD),
     // Lane m5/polish-access (2026-11-12): the assigned reviewer's line
     // review view (R-PR-08). Web only, as `payment.review_line` is (I-85).
+    // The FSTP coordinator reads the same view (R-PR-14, issue #125).
     OpSpec::read(
         "payment.line_review_view",
         RK::GetLineReview,
         "/grants/{proposal}/payment-requests/{request}/line-review",
     )
-    .acting(REVIEWER),
+    .acting(REQUEST_EVIDENCE_READERS),
     OpSpec::command(
         "payment.review_line",
         CK::AcceptLine,

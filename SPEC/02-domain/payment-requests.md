@@ -81,6 +81,7 @@ NOTE: The I-15 record is unchanged. A milestone with a line approved above zero 
 The coordinating organisation accepts the milestones of a request after the committee, and before finance approves the payment. An FSTP coordinator records this acceptance against the acceptance criteria of the grant's contract (decided at the FSTP discussion of 2026-12-16).
 
 - The FSTP coordinator accepts once the request is ACCEPTED and its deliverables meet I-98. One acceptance covers every milestone the request claims.
+- The FSTP coordinator of the programme opens every payment request of a grant in execution with its evidence, read only and on the web only (decided by Daniel on 2026-12-21, issue #125, question 10). The view holds no bank detail and no identity attribute. A declared or detected conflict on the proposal refuses it (I-03).
 - The acceptance judges the committee's quorum under the P-80 in force at that instant. A P-80 raised earlier sends the request back to the committee for the missing acceptances. A P-80 set to 0 earlier means that no acceptance is missing. One changed later does not touch the request (I-98).
 - The acceptance records who accepted and when. It is the milestone log of the request.
 - Once the milestones are accepted, the committee records no further outcome on the request's deliverables.

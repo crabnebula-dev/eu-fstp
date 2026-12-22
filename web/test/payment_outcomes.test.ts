@@ -79,6 +79,8 @@ test("r_pr_14_queue_rows_of_one_milestone_are_distinct", async () => {
   const [a, b] = rows.map((r) => r.textContent ?? "");
   assert(a !== undefined && a.includes("Reference 41") && a.includes("60.00"), `the first: ${a}`);
   assert(b !== undefined && b.includes("Reference 42") && b.includes("40.00"), `the second: ${b}`);
+  const opens = (rows[1]?.descendants() ?? []).filter((e) => e.localName === "a").map((e) => e.getAttribute("href"));
+  eq(opens, ["/app/grants/3/payments/42"], "the coordinator opens the request");
   const button = fakeDocument.getElementById("ops-accept-42");
   assert(button !== null, "the button of 42");
   assert(fakeDocument.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent?.includes("42") === true, "the button is described by its reference");
@@ -135,7 +137,7 @@ test("r_pr_13_reason_decodes_strictly", async () => {
 test("r_pr_13_partial_quorum_keeps_the_count_and_offers_no_second_vote", async () => {
   const d = (mine: boolean): unknown => ({ milestone: "7", status: "open", acceptances: 1, needed: 2, accepted_by_me: mine, reason: null });
   const view = (mine: boolean): unknown => ({
-    ...request("41", null, { status: "UNDER_REVIEW", deliverables: [d(mine)] }),
+    ...request("41", null, { status: "UNDER_REVIEW", can_decide: true, deliverables: [d(mine)] }),
     lines: [{ line: "411", milestone: "7", requested: "100.00", approved: null, location: null, release: null, licence: null, report: null }],
   });
   const path = "GET /grants/3/payment-requests/41/line-review";
@@ -194,6 +196,7 @@ const open1 = (m: string, acceptances: number, needed: number, mine = false): Re
 /** The line review view of request 41. `lines` gives each milestone's approved amount. */
 function lineReview(lines: Readonly<Record<string, string | null>>, more: Readonly<Record<string, unknown>>): Record<string, unknown> {
   return request("41", null, {
+    can_decide: true,
     ...more,
     lines: Object.entries(lines).map(([m, approved]) => ({
       line: `41${m}`,

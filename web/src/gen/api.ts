@@ -4478,6 +4478,7 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
       ["kind"]: { schema: { kind: "enum", values: ["milestone", "hardship"] }, optional: false },
       "submission_checks": { schema: { kind: "bool" }, optional: false },
       "acceptance_checks": { schema: { kind: "bool" }, optional: false },
+      "can_decide": { schema: { kind: "bool" }, optional: false },
       "deliverables": { schema: { kind: "array", items: {
         kind: "object",
         fields: {
