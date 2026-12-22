@@ -22,6 +22,9 @@
 //!   the licence from the first token it imports (design section 10.2,
 //!   Q41). When both name a licence, they must name the same one.
 //! - `version`: `"major.minor.patch"`, the running product version.
+//! - `restore_declarations`: `"witness_key"` or `"control_plane"`, who
+//!   signs the restore declarations the cell accepts. Required (ADR-012
+//!   record of lane m10/saas-declare, decided by Daniel on 2026-12-21).
 //!
 //! The member grammar is the lane W3a reading. Design section 9.5 fixes no
 //! configuration grammar yet.
@@ -50,19 +53,11 @@ pub enum RelyingParty {
     Intermediary,
 }
 
-/// Who signs the restore declarations the cell accepts (ADR-012 record of
-/// lane m10/saas-declare, interim pending Daniel). The member
-/// `restore_declarations` names it, and absent means [`Self::WitnessKey`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RestoreDeclarations {
-    /// `witness_key`: the witness receipt key alone, as the console of a
-    /// local witness signs them (the pilot, lane m10/declared-restore).
-    WitnessKey,
-    /// `control_plane`: `fstp-control` states each one under the restore
-    /// declaration key. The cell fails closed without a pinned,
-    /// decodable `restore-declaration-keys` file.
-    ControlPlane,
-}
+/// Who signs the restore declarations the cell accepts: the required
+/// member `restore_declarations` (ADR-012 record of lane m10/saas-declare,
+/// decided by Daniel on 2026-12-21). One enum serves the cell and the
+/// vault.
+pub use fstp_witness::config::RestoreDeclarations;
 
 /// The configuration of one cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,11 +170,10 @@ pub fn decode(bytes: &[u8]) -> Result<CellConfig, ConfigError> {
     let licence = text("licence")?
         .map(|t| hex16(t, "licence").map(LicenceId))
         .transpose()?;
-    let restore_declarations = match text("restore_declarations")? {
-        None | Some("witness_key") => RestoreDeclarations::WitnessKey,
-        Some("control_plane") => RestoreDeclarations::ControlPlane,
-        Some(_) => return Err(ConfigError::Invalid("restore_declarations")),
-    };
+    let restore_declarations = text(RestoreDeclarations::MEMBER)?
+        .ok_or(ConfigError::MissingMember(RestoreDeclarations::MEMBER))?
+        .parse::<RestoreDeclarations>()
+        .map_err(|_| ConfigError::Invalid(RestoreDeclarations::MEMBER))?;
     let version = text("version")?.ok_or(ConfigError::MissingMember("version"))?;
     let version =
         ProductVersion::parse(version.as_bytes()).ok_or(ConfigError::Invalid("version"))?;
@@ -225,7 +219,7 @@ pub fn decode(bytes: &[u8]) -> Result<CellConfig, ConfigError> {
 //  "object_store": {"bucket": "fstp-pilot", "endpoint": "s3.gra.io.cloud.ovh.net",
 //                   "region": "gra"},                              optional
 //  "registered_servers": [{"kind": "application", "spki_sha256": "<64 hex>"}],
-//  "restore_declarations": "control_plane",                         optional
+//  "restore_declarations": "control_plane",
 //  "vault": {"address": "127.0.0.1:4100"},
 //  "version": "0.3.0",
 //  "witness": {"address": "10.0.0.5:7443", "ca_spki_sha256": "<64 hex>",
@@ -889,7 +883,7 @@ mod tests {
     const CELL: &str = "000102030405060708090a0b0c0d0e0f";
 
     fn cfg(extra: &str) -> Vec<u8> {
-        format!("{{\"cell\":\"{CELL}\",\"version\":\"0.3.0\",{extra}}}").into_bytes()
+        format!("{{\"cell\":\"{CELL}\",\"restore_declarations\":\"witness_key\",\"version\":\"0.3.0\",{extra}}}").into_bytes()
     }
 
     /// I-38: a self-hosted configuration with intermediary mode is refused
@@ -936,6 +930,40 @@ mod tests {
             Ok(15)
         );
     }
+
+    /// I-24, ADR-012 record of lane m10/saas-declare (decided by Daniel on
+    /// 2026-12-21, item 7b): `restore_declarations` is required, so no
+    /// configuration takes the receipt-key rule by omission. Each value
+    /// decodes, and any other spelling is refused by name.
+    #[test]
+    fn i24_cell_config_requires_restore_declarations() {
+        let with = |member: &str| {
+            decode(
+                format!("{{\"cell\":\"{CELL}\",\"mode\":\"saas\",{member}\"version\":\"0.3.0\"}}")
+                    .as_bytes(),
+            )
+            .map(|c| c.restore_declarations)
+        };
+        assert_eq!(
+            with(""),
+            Err(ConfigError::MissingMember("restore_declarations"))
+        );
+        assert_eq!(
+            with("\"restore_declarations\":\"witness_key\","),
+            Ok(RestoreDeclarations::WitnessKey)
+        );
+        assert_eq!(
+            with("\"restore_declarations\":\"control_plane\","),
+            Ok(RestoreDeclarations::ControlPlane)
+        );
+        for bad in ["\"\"", "\"Witness_key\"", "\"control_plane \"", "1", "null"] {
+            assert_eq!(
+                with(&format!("\"restore_declarations\":{bad},")),
+                Err(ConfigError::Invalid("restore_declarations")),
+                "{bad}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -953,7 +981,7 @@ pub(crate) mod file_tests {
     pub(crate) fn file(extra: &str) -> String {
         let spki = "ab".repeat(32);
         format!(
-            r#"{{"cell":"{CELL}","credentials_dir":"/etc/fstp/cell","database":{{"dbname":"c_{CELL}","host":"db.internal","port":5432}},"host":"grants.example.test","key_file_keyd_socket":"/run/fstp-keyd/cell-keys.sock","keyd_socket":"/run/fstp-keyd/cell.sock","listen":{{"health":"127.0.0.1:9090","internal":"0.0.0.0:7444","tunnel":"0.0.0.0:7443"}},"mode":"saas","registered_servers":[{{"kind":"application","spki_sha256":"{spki}"}}],"vault":{{"address":"127.0.0.1:4100"}},"version":"0.3.0","witness":{{"address":"10.0.0.5:7443","ca_spki_sha256":"{spki}","server_name":"witness.internal"}}{extra}}}"#
+            r#"{{"cell":"{CELL}","credentials_dir":"/etc/fstp/cell","database":{{"dbname":"c_{CELL}","host":"db.internal","port":5432}},"host":"grants.example.test","key_file_keyd_socket":"/run/fstp-keyd/cell-keys.sock","keyd_socket":"/run/fstp-keyd/cell.sock","listen":{{"health":"127.0.0.1:9090","internal":"0.0.0.0:7444","tunnel":"0.0.0.0:7443"}},"mode":"saas","registered_servers":[{{"kind":"application","spki_sha256":"{spki}"}}],"restore_declarations":"witness_key","vault":{{"address":"127.0.0.1:4100"}},"version":"0.3.0","witness":{{"address":"10.0.0.5:7443","ca_spki_sha256":"{spki}","server_name":"witness.internal"}}{extra}}}"#
         )
     }
 

@@ -7,6 +7,7 @@
 //!
 //! ```text
 //! file = "v1" SP last_try SP last_pass SP step SP seconds LF
+//!      / "v2" SP last_try SP last_pass SP step SP seconds SP lost SP doubt LF
 //! step = "none" / "space" / "restore" / "recovery" / "database"
 //!        / "keystore" / "chain" / "cleanup" / "witness"
 //! ```
@@ -14,15 +15,21 @@
 //! `last_try` and `last_pass` are Unix seconds in decimal, with no sign
 //! and no leading zero, and `0` means never. `step` is where the last try
 //! failed, `none` when it passed or none ran. `seconds` is the restore
-//! duration of the last passed drill, `0` when none passed. [`decode`]
-//! admits exactly the files [`encode`] writes, so one state has one
-//! spelling:
+//! duration of the last passed drill, `0` when none passed. `lost` and
+//! `doubt` are the windows lost in declared restores and the possible
+//! deletions that the last passed drill counted over both chains (ADR-012
+//! record of lane m10/drill-chain, row "Findings", decided by Daniel on
+//! 2026-12-21). [`decode`] admits exactly the files [`encode`] writes, so
+//! one state has one spelling:
 //!
 //! - no try: `v1 0 0 none 0`;
 //! - a last try that passed: `last_pass` equals `last_try`;
 //! - a last try that failed: a step, and `last_pass` before `last_try` or
 //!   never;
-//! - `seconds` is at least 1 exactly when a drill passed.
+//! - `seconds` is at least 1 exactly when a drill passed;
+//! - the counts are known only after a pass, and only `v2` carries them. A
+//!   `v1` file of a host that ran drills before the counts reads with the
+//!   counts unknown, and is written back as `v1` until the next pass.
 //!
 //! It is fuzzed (`drill_status_decode`). A refusal names the rule, never
 //! a byte of the input (R-NF-02).
@@ -34,7 +41,7 @@ use std::path::Path;
 pub const FILE: &str = "drill.status";
 
 /// The longest file accepted, in bytes.
-pub const MAX_LEN: usize = 64;
+pub const MAX_LEN: usize = 96;
 
 /// The latest instant accepted, 9999-12-31T23:59:59Z in Unix seconds.
 pub const MAX_INSTANT: u64 = 253_402_300_799;
@@ -46,6 +53,42 @@ pub const MAX_SECONDS: u64 = 9_999_999;
 /// days, so the monthly timer has five days of slack. Interim, pending
 /// Daniel.
 pub const DUE_AFTER: u64 = 35 * 24 * 3600;
+
+/// The largest finding count the file carries. A larger count is
+/// written as this one.
+pub const MAX_FINDINGS: u64 = 999_999_999;
+
+/// What the last passed drill counted in the restored chains (ADR-012
+/// record of lane m10/drill-chain, row "Findings"). Neither fails a
+/// drill: the live cell lists each one for tenant admins.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DrillFindings {
+    /// The windows lost in declared restores.
+    pub lost: u64,
+    /// The possible deletions.
+    pub doubt: u64,
+}
+
+impl DrillFindings {
+    /// Both counts, each at most [`MAX_FINDINGS`].
+    #[must_use]
+    pub fn capped(self) -> DrillFindings {
+        DrillFindings {
+            lost: self.lost.min(MAX_FINDINGS),
+            doubt: self.doubt.min(MAX_FINDINGS),
+        }
+    }
+
+    /// The counts of `self` and `other` together, capped.
+    #[must_use]
+    pub fn plus(self, other: DrillFindings) -> DrillFindings {
+        DrillFindings {
+            lost: self.lost.saturating_add(other.lost),
+            doubt: self.doubt.saturating_add(other.doubt),
+        }
+        .capped()
+    }
+}
 
 /// The step where a drill failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -112,22 +155,28 @@ pub struct DrillStatus {
     pub failed: Option<Step>,
     /// The restore duration of the last passed drill, in seconds.
     pub seconds: Option<u64>,
+    /// What the last passed drill counted, `None` when none passed or
+    /// the file predates the counts.
+    pub findings: Option<DrillFindings>,
 }
 
 impl DrillStatus {
-    /// The status after a drill passed at `now` in `seconds`.
+    /// The status after a drill passed at `now` in `seconds`, having
+    /// counted `findings`.
     #[must_use]
-    pub fn after_pass(self, now: u64, seconds: u64) -> DrillStatus {
+    pub fn after_pass(self, now: u64, seconds: u64, findings: DrillFindings) -> DrillStatus {
         let now = now.min(MAX_INSTANT);
         DrillStatus {
             last_try: Some(now),
             last_pass: Some(now),
             failed: None,
             seconds: Some(seconds.clamp(1, MAX_SECONDS)),
+            findings: Some(findings.capped()),
         }
     }
 
-    /// The status after a drill failed at `now` in `step`.
+    /// The status after a drill failed at `now` in `step`. The duration
+    /// and the counts of the last pass stay.
     #[must_use]
     pub fn after_fail(self, now: u64, step: Step) -> DrillStatus {
         let now = now.min(MAX_INSTANT);
@@ -136,6 +185,7 @@ impl DrillStatus {
             last_pass: self.last_pass.map(|p| p.min(now)),
             failed: Some(step),
             seconds: self.seconds,
+            findings: self.findings,
         }
     }
 
@@ -184,9 +234,11 @@ pub fn decode(bytes: &[u8]) -> Result<DrillStatus, DrillStatusError> {
         .strip_suffix('\n')
         .ok_or(DrillStatusError("line end"))?;
     let mut f = line.split(' ');
-    if f.next() != Some("v1") {
-        return Err(DrillStatusError("version"));
-    }
+    let counted = match f.next() {
+        Some("v1") => false,
+        Some("v2") => true,
+        _ => return Err(DrillStatusError("version")),
+    };
     let mut next = || f.next().ok_or(DrillStatusError("fields"));
     let last_try = number(next()?, MAX_INSTANT)?;
     let last_pass = number(next()?, MAX_INSTANT)?;
@@ -202,6 +254,13 @@ pub fn decode(bytes: &[u8]) -> Result<DrillStatus, DrillStatusError> {
         ),
     };
     let seconds = number(next()?, MAX_SECONDS)?;
+    let findings = if counted {
+        let lost = number(next()?, MAX_FINDINGS)?;
+        let doubt = number(next()?, MAX_FINDINGS)?;
+        Some(DrillFindings { lost, doubt })
+    } else {
+        None
+    };
     if f.next().is_some() {
         return Err(DrillStatusError("fields"));
     }
@@ -210,7 +269,8 @@ pub fn decode(bytes: &[u8]) -> Result<DrillStatus, DrillStatusError> {
         (0, Some(_)) => false,
         (t, None) => last_pass == t,
         (t, Some(_)) => last_pass <= t,
-    } && ((last_pass == 0) == (seconds == 0));
+    } && ((last_pass == 0) == (seconds == 0))
+        && (!counted || last_pass != 0);
     if !consistent {
         return Err(DrillStatusError("consistency"));
     }
@@ -220,19 +280,28 @@ pub fn decode(bytes: &[u8]) -> Result<DrillStatus, DrillStatusError> {
         last_pass: opt(last_pass),
         failed,
         seconds: opt(seconds),
+        findings,
     })
 }
 
-/// Encodes a status file.
+/// Encodes a status file: `v2` when the last passed drill has counts,
+/// otherwise `v1`.
 #[must_use]
 pub fn encode(s: &DrillStatus) -> String {
-    format!(
-        "v1 {} {} {} {}\n",
+    let head = format!(
+        "{} {} {} {}",
         s.last_try.unwrap_or(0).min(MAX_INSTANT),
         s.last_pass.unwrap_or(0).min(MAX_INSTANT),
         s.failed.map_or("none", Step::word),
         s.seconds.unwrap_or(0).min(MAX_SECONDS),
-    )
+    );
+    match s.findings.filter(|_| s.last_pass.is_some()) {
+        Some(c) => {
+            let c = c.capped();
+            format!("v2 {head} {} {}\n", c.lost, c.doubt)
+        }
+        None => format!("v1 {head}\n"),
+    }
 }
 
 /// Reads the status file of `dir`. A missing or refused file reads as no
@@ -420,10 +489,13 @@ mod tests {
     fn adr012_bh_drill_status_round_trips_in_one_spelling() {
         let none = DrillStatus::default();
         assert_eq!(encode(&none), "v1 0 0 none 0\n");
-        let passed = none.after_pass(1_795_000_000, 412);
-        assert_eq!(encode(&passed), "v1 1795000000 1795000000 none 412\n");
+        let passed = none.after_pass(1_795_000_000, 412, DrillFindings::default());
+        assert_eq!(encode(&passed), "v2 1795000000 1795000000 none 412 0 0\n");
         let failed = passed.after_fail(1_797_000_000, Step::Keystore);
-        assert_eq!(encode(&failed), "v1 1797000000 1795000000 keystore 412\n");
+        assert_eq!(
+            encode(&failed),
+            "v2 1797000000 1795000000 keystore 412 0 0\n"
+        );
         let never = none.after_fail(5, Step::Space);
         assert_eq!(encode(&never), "v1 5 0 space 0\n");
         for s in [
@@ -431,7 +503,7 @@ mod tests {
             passed,
             failed,
             never,
-            failed.after_pass(1_798_000_000, 0),
+            failed.after_pass(1_798_000_000, 0, DrillFindings::default()),
         ] {
             assert_eq!(decode(encode(&s).as_bytes()), Ok(s), "{s:?}");
         }
@@ -526,6 +598,60 @@ mod tests {
         assert_eq!(decode(b"v1 9 0 chain 0\n"), Ok(s));
     }
 
+    /// I-24, ADR-012 record of lane m10/drill-chain, row "Findings"
+    /// (decided by Daniel on 2026-12-21, item 3c): a passed drill records
+    /// the windows lost in declared restores and the possible deletions it
+    /// counted, in a `v2` line. A failure keeps the counts of the last
+    /// pass, as it keeps its seconds. A `v1` file of an older host still
+    /// reads, with the counts unknown. Each state has one spelling.
+    #[test]
+    fn i24_drill_status_carries_the_finding_counts() {
+        let counts = DrillFindings { lost: 2, doubt: 1 };
+        let passed = DrillStatus::default().after_pass(1_795_000_000, 412, counts);
+        assert_eq!(encode(&passed), "v2 1795000000 1795000000 none 412 2 1\n");
+        assert_eq!(passed.findings, Some(counts));
+        let failed = passed.after_fail(1_797_000_000, Step::Chain);
+        assert_eq!(encode(&failed), "v2 1797000000 1795000000 chain 412 2 1\n");
+        let clean = failed.after_pass(1_798_000_000, 9, DrillFindings::default());
+        assert_eq!(encode(&clean), "v2 1798000000 1798000000 none 9 0 0\n");
+        for s in [passed, failed, clean] {
+            assert_eq!(decode(encode(&s).as_bytes()), Ok(s), "{s:?}");
+        }
+        let old = decode(b"v1 1795000000 1795000000 none 412\n").unwrap();
+        assert_eq!((old.last_pass, old.findings), (Some(1_795_000_000), None));
+        assert_eq!(encode(&old), "v1 1795000000 1795000000 none 412\n");
+        let big = DrillFindings {
+            lost: u64::MAX,
+            doubt: MAX_FINDINGS + 1,
+        };
+        let capped = DrillStatus::default().after_pass(5, 1, big);
+        assert_eq!(
+            capped.findings,
+            Some(DrillFindings {
+                lost: MAX_FINDINGS,
+                doubt: MAX_FINDINGS
+            })
+        );
+        assert_eq!(decode(encode(&capped).as_bytes()), Ok(capped));
+        assert_eq!(
+            i64::try_from(MAX_FINDINGS),
+            Ok(crate::host_status::MAX_FINDINGS)
+        );
+        for bad in [
+            "v2 0 0 none 0 0 0\n",
+            "v2 5 0 space 0 1 0\n",
+            "v2 5 5 none 1 1\n",
+            "v2 5 5 none 1 1 1 1\n",
+            "v2 5 5 none 1 01 0\n",
+            "v2 5 5 none 1 1000000000 0\n",
+            "v2 5 5 none 1 -1 0\n",
+            "v1 5 5 none 1 0 0\n",
+            "v3 5 5 none 1 0 0\n",
+        ] {
+            assert!(decode(bad.as_bytes()).is_err(), "{bad:?}");
+        }
+    }
+
     /// ADR-012 record of lane m10/backup-health: a written status reads
     /// back.
     #[test]
@@ -536,7 +662,7 @@ mod tests {
             crate::snapshot_status::now()
         ));
         assert_eq!(read(&dir), DrillStatus::default());
-        let s = DrillStatus::default().after_pass(100, 7);
+        let s = DrillStatus::default().after_pass(100, 7, DrillFindings { lost: 1, doubt: 0 });
         write(&dir, &s).unwrap();
         assert_eq!(read(&dir), s);
         std::fs::remove_dir_all(&dir).unwrap();

@@ -22,7 +22,7 @@
 // No name, address or account number is shown: handles only (I-27).
 
 import { h, type Child } from "../../core/dom.js";
-import type { I18n, Label } from "../../core/i18n.js";
+import type { I18n } from "../../core/i18n.js";
 import type { RouteDef } from "../../core/router.js";
 import { act, anyObject, link, section } from "../../grant/kit.js";
 import { readAdmins, type AdminRow } from "../../onboarding/model.js";
@@ -62,15 +62,16 @@ function labels(env: PageEnv): I18n {
 const isReply = (v: unknown): v is unknown => decodeSystem(v) !== null;
 const isAdmins = (v: unknown): v is unknown => readAdmins(v) !== null;
 
-/** The sentence of a row, with an age in words where it has one. */
-function sentence(t: I18n, r: Row): Label {
+/** The sentences of a row, with an age in words where it has one. */
+function sentence(t: I18n, r: Row): Child[] {
   const params: Record<string, string> = { ...r.params };
   const unit = params["unit"];
   if (unit !== undefined && params["age"] !== undefined) {
     params["age"] = t.label(unit, { n: params["age"] });
     delete params["unit"];
   }
-  return t.label(r.text, params);
+  const first = t.label(r.text, params);
+  return r.more === null ? [first] : [first, " ", t.label(r.more, r.moreParams)];
 }
 
 /** One row as a list item: name, light, sentence, and who acts. */
@@ -80,7 +81,7 @@ function rowItem(t: I18n, r: Row): HTMLElement {
     " ",
     h("span", { class: BADGE[r.light], "data-light": r.light }, [t.label(`system.light.${r.light}`)]),
     " ",
-    h("span", { class: "system-sentence" }, [sentence(t, r)]),
+    h("span", { class: "system-sentence" }, sentence(t, r)),
   ];
   if (r.actor !== null) {
     const who = h("p", { class: "system-actor", "data-actor": r.actor }, [t.label(`system.actor.${r.actor}`)]);

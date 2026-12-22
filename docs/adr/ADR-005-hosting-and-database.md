@@ -80,7 +80,7 @@ This section records Daniel's answers of 2026-10-28 to Q3, Q4, Q25 and Q36 of `d
 
 The pages read on 2026-10-28 say that the admin user `avnadmin` is `NOSUPERUSER` with `CREATEDB`, `CREATEROLE` and `REPLICATION`. They also say that "the SUPERUSER attribute is reserved for OVHcloud's operation of the service". OVHcloud's operator can therefore read and change every row of `cp` and `licence`. This ADR accepts that, for these reasons.
 
-- `cp` holds the cluster and cell registries, placements, routes, custody entry handles, metering counts, staff ids and staff credential public keys, operator ticket records with opaque case references, and job records.
+- `cp` holds the cluster and cell registries, placements, routes, custody entry handles, metering counts, staff ids and staff credential public keys, operator ticket records with opaque case references, and job records. Since 2026-12-21 the job records include the approval log and the open two-operator approvals with their passkey assertions (ADR-011 record of 2026-12-21). At a restart, `fstp-control` keeps an approval only when its assertion verifies again against the pinned staff passkeys, so no approval rests on a `cp` row alone (rule below).
 - `cp` holds no tenant content, no tenant account identifier and no identity attribute (design rule B6, I-20). It holds no private key, no password and no SCRAM verifier. `i19_control_plane_columns_are_declared` pins its exact column set.
 - Daniel decided Q36 A on 2026-10-28. Tenant data is content, accounts, identity attributes and anything derived from them, except entries in a closed metadata register. The register is drafted in ADR-009 and built as `fstp_cp_proto::METADATA_REGISTER`.
 - Only register entries reach the control plane. `i19_only_registered_metadata_crosses` checks every capture against the register. Under I-19, the provider's role on `cp` therefore reaches registered metadata and CrabNebula's own records, never tenant data.
@@ -145,7 +145,7 @@ The provider's role can also write `cp` rows. **Rule: no isolation invariant res
 
 - Primary copy: OVHcloud Object Storage, S3-compatible, in an EU region, with object lock. ADR-012 sets the format, the client and the restore rule.
 - Second EU-owned provider: Hetzner Object Storage, decided by Daniel on 2026-11-25 (Q25). Its facts are verify items V19 to V24 below and are not yet checked. TODO(legal): the L-15 due diligence on the Hetzner entity, ownership and sub-processor terms is legal in nature. The ADR-005 exit row stays blocked until V19 to V24 and L-15 are resolved.
-- The witness's object-lock copies at a second provider follow the same decision (Hetzner Object Storage, verify items V19 to V24).
+- The witness's object-lock copies at a second provider follow the same decision (Hetzner Object Storage, verify items V19 to V24). Decided by Daniel on 2026-12-21: the copies of the SaaS witness are built only once V19 to V24 and the L-15 due diligence are closed (ADR-012, item 9 of "Decisions of 2026-12-21").
 - Retention: decided by Daniel on 2026-11-25 for the pilot: 35 days and at least 5 base backups (ADR-012). The object lock mode and period stay open until verify items V14 and V19 are answered.
 - Erasure never depends on retention. I-81, R-ID-03 and R-SW-02 hold through key destruction, whatever the retention (ADR-004, ADR-012).
 - Old backups are deleted only by bucket lifecycle rules, never by client DELETE calls.

@@ -311,3 +311,25 @@ Added after the code, 2026-11-24 (ADR-012 record of lane m10/backup-followups, p
 | --- | --- | --- |
 | Restart after archiving is turned on | When `setup` restarts a database cluster to turn archiving on, it then stops and starts the vault, the cell and the edge, in start order. Before, the cell kept a dead database connection and every keystore snapshot and erasure step 5 failed until its next start | I-81 |
 | Snapshot step in `status` | A failed keystore snapshot line ends with `(step: <word>)`, the step the service recorded in its status file | R-NF-02 |
+
+## Decision of 2026-12-21: the drill's counts on the System page
+
+Daniel decided on 2026-12-21 that the restore drill reports lost windows and possible deletions without failing, and that the System page shows both counts (ADR-012, item 3 of "Decisions of 2026-12-21").
+
+| Topic | Reading | Basis |
+| --- | --- | --- |
+| Drill status file | A pass writes `v2 <last try> <last pass> <step> <seconds> <lost> <doubt>`, the counts of both chains added together. A `v1` file still reads, with the counts unknown | ADR-012 item 3 |
+| Host status members | `drill_lost_windows` and `drill_possible_deletions`: a count from 0 to 999,999,999, or `null` when no drill with counts passed. Both are required, as for the members earlier lanes added. A file written before them is unreadable until the next `fstp-admin report`, at most 15 minutes later | R-NF-02; ADR-028 record of lane L20 |
+| Reply | `tenant.system` carries both counts in `host`, as nullable integers | R-NF-02 |
+| Page row | The "Restore test" row stays green after a pass. A second sentence says the last passed test found no gaps in the restored audit log, or gives both counts and points to the audit log findings on the same page. A late or failed drill keeps that sentence, since the counts are those of the last pass. With unknown counts it reads as before | Usability rule of 2026-11-21 |
+
+## Decision of 2026-12-21: new backup keys in one command
+
+Daniel decided on 2026-12-21 that one `fstp-admin` command makes new backup keys after a deliberate change, with no restore fallback (ADR-012, item 6 of "Decisions of 2026-12-21").
+
+| Topic | Reading | Basis |
+| --- | --- | --- |
+| New command | `fstp-admin rekey-backup <cluster>`, with `app` or `vault`. Any other word is a usage error. It needs `"backup"` in the configuration and an existing key file | ADR-012 item 6 |
+| Steps | The old key files move into `retired-<UTC time>` beside them. Then `init-keys`, the ownership of setup, a base backup and the custodian's key copy. Each step prints one `done` line. The host status file is written after it, whether it succeeded or not | ADR-028 "Status" |
+| Last words | The folder of the old keys and how long to keep it, and that a second custodian needs a new escrow | Usability rule of 2026-11-21 |
+| Next words | A changed backup key in `status`, and a backup refused for it, now name `fstp-admin rekey-backup` as the way on | ADR-012 record of lane m10/key-pin-reason |

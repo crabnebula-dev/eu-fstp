@@ -41,6 +41,7 @@ The cell reads one JSON file, named by `FSTP_CELL_CONFIG`. It holds no secret. E
   "mode": "saas",
   "registered_servers": [{"kind": "application", "spki_sha256": "<64 hex digits>"},
                          {"kind": "vault", "spki_sha256": "<64 hex digits>"}],
+  "restore_declarations": "control_plane",
   "shell": {"dkim_selector": "fstp", "platform_url": "https://grants.example.eu", "resolver": "10.0.0.53:53"},
   "vault": {"address": "10.0.0.6:7445"},
   "version": "0.3.0",
@@ -56,6 +57,7 @@ Notes on the members:
 - `mail.address` may pin the relay's socket address in place of a DNS lookup. Interim, pending Daniel: the public address and port 465 rules of ADR-018 then do not apply. Leave it out for a public relay.
 - `shell` names the DNS resolver, the DKIM selector and the platform address the onboarding checks and the Guide use (ADR-027). The Domains and email step checks the SPF, DKIM and DMARC records of the domain the admin types, with this DKIM selector. The Channels step checks that the `mail` relay greets the cell. The resolver listens on TCP port 53. Only tests and the devstack use a loopback resolver on another port (lead reading, 2026-11-22).
 - The member `organisation_active` is gone. A file that names it is refused. The organisation opens only through onboarding (ADR-026 record of lane L18).
+- `restore_declarations` is required. It says who signs the restore declarations the cell accepts: `control_plane` for a cell under `fstp-control`, or `witness_key` for a host whose local witness signs them, as the pilot does. With `control_plane` the credentials directory must hold `restore-declaration-keys`, which `fstp-control init-restore-declaration` writes. Without that file the cell refuses to start (ADR-012, decided by Daniel on 2026-12-21).
 
 The credentials directory holds these files, readable by the cell's OS user only:
 
@@ -131,6 +133,7 @@ The vault reads one file, named by `FSTP_VAULT_CONFIG`. It holds no secret. It m
  "origin_host":"id.grants.example.eu",
  "origin_listen":"10.0.0.6:7446",
  "registered_servers":[{"kind":"application","spki_sha256":"<64 hex digits>"},{"kind":"vault","spki_sha256":"<64 hex digits>"}],
+ "restore_declarations":"control_plane",
  "ticket_keys":["<the 64 hex digits of the cell's ticket.pub>"],
  "witness":{"address":"10.0.0.5:7443","ca_spki_sha256":"<64 hex digits>","receipt_keys":["<hex>"],"server_name":"witness.internal"}}
 ```
@@ -142,6 +145,7 @@ Notes on the members:
 - `origin_listen` is the tunnel listener the edge routes `id.<host>` to.
 - `ticket_keys` holds one to four keys. Put the cell's `ticket.pub` here. Add the next key before the cell rotates it.
 - `witness.receipt_keys` holds the witness receipt public keys, the same keys as the cell's `witness-receipt-keys` file.
+- `restore_declarations` is required and takes the cell's value. With `control_plane` the vault's credentials directory must hold `restore-declaration-keys` too.
 
 The credentials directory holds these files, readable by the vault's OS user only:
 
@@ -488,7 +492,9 @@ FSTP_BACKUP_CONFIG=/etc/fstp/backup-app.json fstp-backup init-keys
 
 It creates the ClusterBackup root through the console socket and writes `cluster-backup.key` and `cluster-backup-writer.key` with mode 0600. It refuses to overwrite an existing key file. A key file made before 2026-11-24 has no writer key: `fstp-backup upgrade-keys`, as root, binds one to it, and a base backup should follow at once, since a restore reads only containers of the new form. `fstp-admin setup` does both.
 
-It also writes `key-pin` in the state directory: the SHA-256 of `cluster-backup.key` in hex and a line feed. `upgrade-keys` and the adoption on a second custodian write it too. Every command that seals or uploads refuses while the pin does not name the key file, with exit status 6, or while there is no pin, with exit status 7. So a replaced key file pair stops the backups instead of sealing them to keys someone else holds. On a host set up before 2026-11-25, `fstp-backup pin-key`, as root, pins a bound pair once. `fstp-admin setup` runs it. Only root should be able to replace `key-pin` (ADR-012 record of lane m10/key-pin-reason).
+It also writes `key-pin` in the state directory: the SHA-256 of `cluster-backup.key` in hex and a line feed. `upgrade-keys` and the adoption on a second custodian write it too. Every command that seals or uploads refuses while the pin does not name the key file, with exit status 6, or while there is no pin, with exit status 7. So a replaced key file pair stops the backups instead of sealing them to keys someone else holds. `fstp-backup pin-key`, as root, pins a bound pair whenever no pin exists, for example on a host set up before 2026-11-25. Every `fstp-admin setup` runs it. It never replaces a pin. Only root should be able to replace `key-pin` (ADR-012 record of lane m10/key-pin-reason).
+
+After a deliberate change of the backup keys, or after `status` names a changed key file that nobody here should have, run `fstp-admin rekey-backup app` or `fstp-admin rekey-backup vault` as root. It moves both old key files into a dated `retired-` folder beside them, makes new pinned keys, takes a base backup under them and sends the custodian's copy. If that upload fails, the command fails and says so: the new keys stay, and `fstp-admin backup` sends the copy again. Keep that folder until every older backup has passed its retention. To restore one of them, put both old files back for the restore, then the new ones. A second custodian needs a new escrow afterwards, with steps 3 to 5 of the key ceremony below (ADR-012, item 6 of "Decisions of 2026-12-21").
 
 The root of that key lives in this host's `fstp-keyd`. Decided by Daniel on 2026-11-21: a backup must still open after the loss of this host. Two measures carry that, and the pilot uses both. A second custodian on another machine holds its own custody of the ClusterBackup chain ("Second custodian" below). An off-host sealed copy of each `fstp-keyd` entry keeps the App and Vault roots ("Off-host copy of a custody entry" below). The rows inside a backup open only with those roots.
 

@@ -71,6 +71,8 @@ function wire(over: Record<string, unknown> = {}, hostOver: Record<string, unkno
       last_drill_passed: (NOW - 240n * HOUR).toString(),
       drill_step: "none",
       drill_seconds: 400,
+      drill_lost_windows: 0,
+      drill_possible_deletions: 0,
       witness_copy: "ok",
       last_witness_copied: (NOW - 1n * MIN).toString(),
       ...hostOver,
@@ -220,6 +222,8 @@ test("adr028_l20_every_label_exists", () => {
     ...SNAPSHOT_STEPS.map((s) => decoded({}, { vault_snapshot_failed: true, vault_snapshot_step: s })),
     decoded({}, { last_drill_passed: null, drill_seconds: null }),
     decoded({}, { last_drill_passed: "1" }),
+    decoded({}, { drill_lost_windows: 2, drill_possible_deletions: 1 }),
+    decoded({}, { drill_lost_windows: null, drill_possible_deletions: null }),
     ...["not_configured", "missing", "unreadable"].map((f) => decoded({ host_file: f, host: null })),
     ...HOST_NEXT.map((n) => decoded({}, { next: n })),
   ];
@@ -485,6 +489,49 @@ test("adr012_kpr_snapshot_row_names_the_failed_step", () => {
     wire({}, { vault_snapshot_step: "Upload" }),
     wire({}, { vault_snapshot_step: null }),
     wire({}, { app_snapshot_step: undefined }),
+  ]) {
+    eq(decodeSystem(JSON.parse(JSON.stringify(bad))), null, JSON.stringify(bad));
+  }
+});
+
+/** I-24, ADR-012 record of lane m10/drill-chain, row "Findings" (decided by Daniel on 2026-12-21, item 3c): a passed drill stays green and says what it counted in the restored audit log, gaps lost in declared restores and possible deletions, as numbers. The host keeps the counts of the last pass, so a late or failed drill still shows them; an older host that did not count says nothing about them; the reply refuses counts out of their grammar. */
+test("i24_drill_row_counts_the_gaps", () => {
+  const clean = rowOf(decoded(), "drill");
+  eq(clean.light, "green", "a drill that found no gap");
+  eq(clean.text, "system.row.drill.passed", "the pass itself");
+  eq(clean.more, "system.more.drill.clean", "says the restored audit log has no gap");
+  const gaps = rowOf(decoded({}, { drill_lost_windows: 2, drill_possible_deletions: 1 }), "drill");
+  eq(gaps.light, "green", "gaps do not fail the drill");
+  eq(gaps.more, "system.more.drill.gaps", "names the gaps");
+  eq(gaps.moreParams["lost"], "2", "two windows lost in declared restores");
+  eq(gaps.moreParams["doubt"], "1", "one possible deletion");
+  eq(gaps.params["minutes"], "7", "the duration stays");
+  const old = rowOf(decoded({}, { drill_lost_windows: null, drill_possible_deletions: null }), "drill");
+  eq(old.text, "system.row.drill.passed", "an older host did not count");
+  eq(old.more, null, "no findings sentence");
+  eq(old.moreParams["lost"], undefined, "no count shown");
+  const failed = rowOf(decoded({}, { drill_step: "chain", drill_lost_windows: 2, drill_possible_deletions: 1 }), "drill");
+  eq(failed.light, "red", "the failure leads");
+  eq(failed.text, "system.row.drill.failed_chain", "names the failed step");
+  eq(failed.more, "system.more.drill.gaps", "and keeps the counts of the last pass");
+  eq(failed.moreParams["lost"], "2", "lost windows of the last pass");
+  eq(failed.moreParams["doubt"], "1", "possible deletions of the last pass");
+  const lateAt = { last_drill_passed: (NOW - 40n * 24n * HOUR).toString() };
+  const late = rowOf(decoded({}, { ...lateAt, drill_lost_windows: 0, drill_possible_deletions: 3 }), "drill");
+  eq(late.text, "system.row.drill.late", "late");
+  eq(late.more, "system.more.drill.gaps", "with the counts of the last pass");
+  eq(late.moreParams["doubt"], "3", "three possible deletions");
+  const never = rowOf(decoded({}, { last_drill_passed: null, drill_lost_windows: null, drill_possible_deletions: null }), "drill");
+  eq(never.more, null, "no pass, no counts");
+  for (const k of ["system.more.drill.clean", "system.more.drill.gaps"]) {
+    assert(typeof SYSTEM_LABELS[k] === "string", k);
+  }
+  for (const bad of [
+    wire({}, { drill_lost_windows: -1 }),
+    wire({}, { drill_lost_windows: 1.5 }),
+    wire({}, { drill_lost_windows: "2" }),
+    wire({}, { drill_possible_deletions: undefined }),
+    wire({}, { drill_possible_deletions: 1000000000 }),
   ]) {
     eq(decodeSystem(JSON.parse(JSON.stringify(bad))), null, JSON.stringify(bad));
   }

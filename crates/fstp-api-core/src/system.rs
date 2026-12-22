@@ -339,6 +339,12 @@ pub struct HostReport {
     pub drill_step: DrillStep,
     /// The restore duration of the last passed drill, in seconds.
     pub drill_seconds: Option<i64>,
+    /// The windows lost in declared restores that the last passed drill
+    /// counted, `None` when unknown (ADR-012, decided by Daniel on
+    /// 2026-12-21). Each one is also a finding below.
+    pub drill_lost_windows: Option<i64>,
+    /// The possible deletions the last passed drill counted.
+    pub drill_possible_deletions: Option<i64>,
     /// The state of the witness store's copy (ADR-028 record of lane
     /// `m10/witness-copy`).
     pub witness_copy: ArchiveState,
@@ -346,8 +352,9 @@ pub struct HostReport {
     pub last_witness_copied: Option<Timestamp>,
 }
 
-/// What the cell found of the host status file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the cell found of the host status file. The report is boxed, so
+/// the three empty answers stay small.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostFile {
     /// The cell's configuration names no file.
     NotConfigured,
@@ -356,7 +363,7 @@ pub enum HostFile {
     /// The file exists and is not in the grammar.
     Unreadable,
     /// The file's report.
-    Present(HostReport),
+    Present(Box<HostReport>),
 }
 
 /// Whether outgoing mail works: the ADR-027 channel probe.
@@ -618,6 +625,16 @@ fn report_json(r: &HostReport) -> Value {
         &mut o,
         "drill_seconds",
         r.drill_seconds.map_or(Value::Null, Value::from),
+    );
+    put(
+        &mut o,
+        "drill_lost_windows",
+        r.drill_lost_windows.map_or(Value::Null, Value::from),
+    );
+    put(
+        &mut o,
+        "drill_possible_deletions",
+        r.drill_possible_deletions.map_or(Value::Null, Value::from),
     );
     put(&mut o, "witness_copy", Value::from(r.witness_copy.wire()));
     put(

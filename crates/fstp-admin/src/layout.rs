@@ -92,6 +92,28 @@ impl Cluster {
     }
 }
 
+impl std::fmt::Display for Cluster {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A word that names no database cluster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnknownCluster;
+
+impl std::str::FromStr for Cluster {
+    type Err = UnknownCluster;
+
+    /// The cluster of its [`Cluster::name`], `app` or `vault`.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Cluster::ALL
+            .into_iter()
+            .find(|c| c.name() == s)
+            .ok_or(UnknownCluster)
+    }
+}
+
 /// The host's places.
 #[derive(Clone, Debug)]
 pub struct Layout {
@@ -295,5 +317,23 @@ impl Layout {
     #[must_use]
     pub fn unit_dir(&self) -> &'static Path {
         Path::new("/etc/systemd/system")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cluster;
+
+    /// ADR-012 "Decisions of 2026-12-21" item 6: `rekey-backup` takes a
+    /// database by its name, `app` or `vault`, and nothing else.
+    #[test]
+    fn adr012_cluster_names_parse_back() {
+        for c in Cluster::ALL {
+            assert_eq!(c.name().parse::<Cluster>(), Ok(c));
+            assert_eq!(c.to_string(), c.name());
+        }
+        for bad in ["", "App", "cell", "vault ", "witness"] {
+            assert!(bad.parse::<Cluster>().is_err(), "{bad:?}");
+        }
     }
 }

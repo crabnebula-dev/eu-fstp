@@ -774,6 +774,16 @@ CREATE TABLE cp.operator_ticket (id uuid PRIMARY KEY, cell_id bytea NOT NULL, ki
   case_ref bytea NOT NULL, approved_by bytea NOT NULL, issued_at bigint NOT NULL);
 CREATE TABLE cp.job (id uuid PRIMARY KEY, cluster_id bytea NOT NULL, kind smallint NOT NULL, state smallint NOT NULL,
   approved_by bytea, at bigint NOT NULL);
+-- Amended on 2026-12-21 (ADR-011 record of that day, migration 3 of the cp set):
+-- cp.job gains digest, cell_id and second_by; cluster_id may be null.
+CREATE TABLE cp.job_event (seq bigint PRIMARY KEY, event smallint NOT NULL, digest bytea NOT NULL,
+  staff bytea, second_by bytea, request bytea, step smallint, cluster_id bytea, db smallint,
+  count integer, at bigint NOT NULL);   -- refuses UPDATE, DELETE and TRUNCATE for every role
+CREATE TABLE cp.job_approval (id uuid PRIMARY KEY, staff bytea NOT NULL, at bigint NOT NULL,
+  batch boolean NOT NULL, issued_at bigint, nonce bytea, cred_id bytea, authenticator_data bytea,
+  client_data bytea, signature bytea);
+CREATE TABLE cp.job_approval_digest (approval_id uuid REFERENCES cp.job_approval ON DELETE CASCADE,
+  position smallint, digest bytea NOT NULL, open boolean NOT NULL, PRIMARY KEY (approval_id, position));
 
 CREATE SCHEMA witness;
 CREATE TABLE witness.anchor (cell_id bytea, chain smallint, n bigint, link bytea NOT NULL, at bigint NOT NULL,
@@ -793,6 +803,7 @@ CREATE TABLE witness.anchor_key (cell_id bytea REFERENCES witness.cell_ca, chain
 
 - `org_ref` is an opaque reference into CrabNebula's accounting system. No legal name or contact is stored here (Q20).
 - `operator_ticket.case_ref` is the cell's opaque recovery or break-glass case reference, never an account id (I-20).
+- `job`, `job_event`, `job_approval` and `job_approval_digest` hold the two-operator record of ADR-011 (record of 2026-12-21): job digests, staff and credential ids, times, closed enums and counts, and the three parts of each open approval's passkey assertion in the interim class `PasskeyAssertion`, pending Daniel. None names a tenant account or holds tenant content.
 - A database CHECK and the `Placement` type both forbid one cluster for both roles (I-83).
 - The witness tables are lane int5's shape, accepted by Daniel on 2026-10-30 (section 21.0, ADR-010 open point 4). The code is `crates/fstp-witness/migrations/witness/0003_witness.sql`.
 - Prepares in `witness.anchor` and withdrawals in `witness.withdrawal` share one `witness_seq` per cell and chain. It counts from 1 with no gap, under an advisory lock per cell and chain.

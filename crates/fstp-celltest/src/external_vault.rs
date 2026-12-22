@@ -199,7 +199,7 @@ pub(crate) fn launch(
         .collect();
     // The canonical form of RFC 8785: members in key order, no space.
     let config = format!(
-        r#"{{"cell":"{cell}","credentials_dir":"{creds}","database":{{"dbname":"{dbname}","host":"{db_host}","port":{db_port}}},"internal_listen":"{internal}","keyd_socket":"{keyd}","origin_host":"{origin_host}","origin_listen":"{origin}","registered_servers":[{registered}],"ticket_keys":["{ticket}"],"witness":{{"address":"{waddr}","ca_spki_sha256":"{wdigest}","receipt_keys":[{receipt}],"server_name":"{wname}"}}}}"#,
+        r#"{{"cell":"{cell}","credentials_dir":"{creds}","database":{{"dbname":"{dbname}","host":"{db_host}","port":{db_port}}},"internal_listen":"{internal}","keyd_socket":"{keyd}","origin_host":"{origin_host}","origin_listen":"{origin}","registered_servers":[{registered}],"restore_declarations":"witness_key","ticket_keys":["{ticket}"],"witness":{{"address":"{waddr}","ca_spki_sha256":"{wdigest}","receipt_keys":[{receipt}],"server_name":"{wname}"}}}}"#,
         cell = hex(&f.cell),
         creds = creds.display(),
         dbname = f.dbname,

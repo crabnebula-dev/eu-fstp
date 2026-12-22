@@ -529,6 +529,13 @@ fn adr012_bh_backup_wal_archive_and_drill_over_real_postgres() {
         st.last_pass.is_some() && st.seconds.is_some_and(|s| s >= 1),
         "{st:?}"
     );
+    // I-24, ADR-012 (decided by Daniel on 2026-12-21, item 3c): a clean
+    // restore counts no lost window and no possible deletion.
+    assert_eq!(
+        st.findings,
+        Some(fstp_obs::drill_status::DrillFindings::default()),
+        "{st:?}"
+    );
 
     // Production is as it was: every service answers, no scratch copy is
     // left, and the drill ports are closed again.
@@ -570,6 +577,10 @@ fn adr012_bh_backup_wal_archive_and_drill_over_real_postgres() {
     assert!(file.last_wal_archived.is_some());
     assert_eq!(file.drill_step, None);
     assert!(file.last_drill_passed.is_some() && file.drill_seconds.is_some());
+    assert_eq!(
+        (file.drill_lost_windows, file.drill_possible_deletions),
+        (Some(0), Some(0))
+    );
 
     // A restore along the drill's path holds the row only the WAL carried.
     let rows = markers_of_a_restore(&h, &l, &h.root.join("check"));
@@ -676,6 +687,11 @@ fn adr012_bh_backup_wal_archive_and_drill_over_real_postgres() {
     let st = drill_status::read(&l.admin_dir());
     assert_eq!(st.failed, Some(Step::Restore), "{st:?}");
     assert!(st.last_pass.is_some(), "the last pass stays");
+    assert_eq!(
+        st.findings,
+        Some(fstp_obs::drill_status::DrillFindings::default()),
+        "the counts of the last pass stay"
+    );
     assert!(!fstp_admin::drill::root(&l).join("app").exists());
     let status = Host::text(&h.admin(&["status"]));
     assert!(
@@ -720,9 +736,10 @@ fn adr012_bh_backup_wal_archive_and_drill_over_real_postgres() {
 /// both backup key files. A party without custody replaces the app
 /// database's key file pair with a bound pair of its own. `fstp-admin
 /// backup` refuses in plain words before any upload of that database,
-/// and `status` and the host status file name it. The operator's way on,
-/// moving both files aside and running setup, makes new keys that back
-/// up again.
+/// and `status` and the host status file name it. The operator's way on is
+/// `fstp-admin rekey-backup app` (ADR-012 "Decisions of 2026-12-21",
+/// item 6, decided by Daniel on 2026-12-21): it keeps the replaced pair
+/// in a dated folder, makes new pinned keys and backs up under them.
 fn replaced_key_pair_stops_backups_until_new_keys(
     h: &Host,
     l: &Layout,
@@ -785,12 +802,40 @@ fn replaced_key_pair_stops_backups_until_new_keys(
     );
     assert_eq!(host_file(l).next, host_status::Next::BackupKey);
 
-    // The operator's way on: both files aside, then setup and a backup.
-    let aside = h.root.join("replaced-app-keys");
-    std::fs::create_dir_all(&aside).unwrap();
-    std::fs::rename(&key, aside.join(keyfile::KEY_FILE)).unwrap();
-    std::fs::rename(&writer, aside.join(fstp_backup::writer::WRITER_FILE)).unwrap();
-    h.expect_ok(&["setup"]);
+    // The operator's way on: one command.
+    let before_rekey = app_objects().len();
+    let rekeyed = h.expect_ok(&["rekey-backup", "app"]);
+    assert!(
+        rekeyed.contains("done     base backup of the app database under the new keys"),
+        "{rekeyed}"
+    );
+    assert!(
+        rekeyed.contains("escrow opens the old keys only"),
+        "{rekeyed}"
+    );
+    assert!(
+        app_objects().len() > before_rekey,
+        "a base backup under the new keys"
+    );
+    let retired: Vec<_> = std::fs::read_dir(&creds)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("retired-"))
+        })
+        .collect();
+    assert_eq!(retired.len(), 1, "{retired:?}");
+    assert_eq!(
+        std::fs::read(retired[0].join(keyfile::KEY_FILE)).unwrap(),
+        theirs.key_file,
+        "the replaced key file is kept"
+    );
+    assert_ne!(std::fs::read(&key).unwrap(), theirs.key_file, "new keys");
+    assert!(writer.is_file());
+    assert!(!rekeyed.contains("vault database"), "{rekeyed}");
+    assert!(h.admin(&["rekey-backup", "cell"]).status.code() != Some(0));
     for c in Cluster::ALL {
         assert_eq!(key_pin(l, c), KeyPin::Pinned, "{c:?}");
     }

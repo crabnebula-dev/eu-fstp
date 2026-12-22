@@ -2145,6 +2145,10 @@ pub const REPLIES: &[(&str, Shape)] = &[
                         ]),
                     ),
                     m("drill_seconds", Shape::Nullable(&Shape::Int)),
+                    // ADR-012, decided by Daniel on 2026-12-21: the counts of
+                    // the last passed drill.
+                    m("drill_lost_windows", Shape::Nullable(&Shape::Int)),
+                    m("drill_possible_deletions", Shape::Nullable(&Shape::Int)),
                     // ADR-028 record of lane `m10/witness-copy`: the witness copy.
                     m(
                         "witness_copy",

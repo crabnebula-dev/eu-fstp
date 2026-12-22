@@ -265,7 +265,7 @@ fn config_bytes(cell: [u8; 16], mode: Mode) -> Vec<u8> {
         Mode::Saas => "saas",
         Mode::SelfHosted => "self_hosted",
     };
-    format!("{{\"cell\":\"{hex}\",\"mode\":\"{mode}\",\"version\":\"0.3.0\"}}").into_bytes()
+    format!("{{\"cell\":\"{hex}\",\"mode\":\"{mode}\",\"restore_declarations\":\"witness_key\",\"version\":\"0.3.0\"}}").into_bytes()
 }
 
 /// The subject OU of an application cluster's server certificate (design

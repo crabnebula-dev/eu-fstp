@@ -18,13 +18,14 @@ use std::path::PathBuf;
 use fstp_json::{Object, ParseLimits, Value};
 use fstp_vault_core::MAX_PINNED_KEYS;
 use fstp_vault_proto::json::{self, parse_canonical};
+use fstp_witness::config::RestoreDeclarations;
 
 use crate::VaultError;
 use crate::service::RegisteredSpki;
 use crate::start::ClusterRole;
 
 /// The members of a configuration, in key order.
-pub const CONFIG_MEMBERS: [&str; 10] = [
+pub const CONFIG_MEMBERS: [&str; 11] = [
     "cell",
     "credentials_dir",
     "database",
@@ -33,6 +34,7 @@ pub const CONFIG_MEMBERS: [&str; 10] = [
     "origin_host",
     "origin_listen",
     "registered_servers",
+    "restore_declarations",
     "ticket_keys",
     "witness",
 ];
@@ -42,16 +44,7 @@ pub const CONFIG_MEMBERS: [&str; 10] = [
 /// bucket of the keystore snapshots (ADR-012 record of lane L17), in the
 /// shape `fstp-backup` uses, or `object_stores` lists one to three
 /// (record of lane m10/backup-followups).
-/// `restore_declarations` is `witness_key` or `control_plane`, and absent
-/// means `witness_key` (ADR-012 record of lane m10/saas-declare): a
-/// `control_plane` vault fails closed without its pinned restore
-/// declaration keys.
-pub const OPTIONAL_MEMBERS: [&str; 4] = [
-    "assets_dir",
-    "object_store",
-    "object_stores",
-    "restore_declarations",
-];
+pub const OPTIONAL_MEMBERS: [&str; 3] = ["assets_dir", "object_store", "object_stores"];
 
 /// The members of the database part, in key order.
 pub const DATABASE_MEMBERS: [&str; 3] = ["dbname", "host", "port"];
@@ -159,12 +152,11 @@ pub struct VaultConfig {
     /// The further stores of `object_stores`, after the first, in order
     /// (ADR-012 record of lane m10/backup-followups, row "Every store").
     pub more_stores: Vec<fstp_backup::s3::Endpoint>,
-    /// Whether `fstp-control` states the restore declarations the vault
-    /// accepts (`"restore_declarations": "control_plane"`). The vault then
-    /// starts only with a pinned `restore-declaration-keys` file (ADR-012
-    /// record of lane m10/saas-declare). Absent means `witness_key`: the
-    /// witness receipt key alone, as for the pilot.
-    pub control_plane_declarations: bool,
+    /// Who signs the restore declarations the vault accepts: the required
+    /// member `restore_declarations`. With `control_plane` the vault starts
+    /// only with a pinned `restore-declaration-keys` file (ADR-012 record of
+    /// lane m10/saas-declare, decided by Daniel on 2026-12-21).
+    pub restore_declarations: RestoreDeclarations,
 }
 
 /// The vault database name of `cell`: `v_` and 32 lowercase hex digits.
@@ -283,6 +275,12 @@ pub fn decode_config(bytes: &[u8]) -> Result<VaultConfig, VaultError> {
     let v = parse_canonical(body, &limits()).map_err(|_| bad("canonical JSON"))?;
     let mut names: Vec<&str> = CONFIG_MEMBERS.to_vec();
     if let Some(o) = v.as_object() {
+        // ADR-012 record of lane m10/saas-declare (Daniel, 2026-12-21): the
+        // refusal names this required member, so an operator whose file
+        // predates the rule sees what to add.
+        if !o.contains_key(RestoreDeclarations::MEMBER) {
+            return Err(bad(RestoreDeclarations::MEMBER));
+        }
         names.extend(OPTIONAL_MEMBERS.iter().filter(|n| o.contains_key(n)));
     }
     let o = obj(&v, &names, "members")?;
@@ -317,14 +315,9 @@ pub fn decode_config(bytes: &[u8]) -> Result<VaultConfig, VaultError> {
     }
     let internal_listen = addr(o, "internal_listen")?;
     let origin_listen = addr(o, "origin_listen")?;
-    let control_plane_declarations = match o.get("restore_declarations") {
-        None => false,
-        Some(_) => match string(o, "restore_declarations")? {
-            "control_plane" => true,
-            "witness_key" => false,
-            _ => return Err(bad("restore_declarations")),
-        },
-    };
+    let restore_declarations = string(o, RestoreDeclarations::MEMBER)?
+        .parse::<RestoreDeclarations>()
+        .map_err(|_| bad(RestoreDeclarations::MEMBER))?;
     let assets_dir = if has_assets {
         Some(path(o, "assets_dir")?)
     } else {
@@ -349,7 +342,7 @@ pub fn decode_config(bytes: &[u8]) -> Result<VaultConfig, VaultError> {
         witness: witness(o)?,
         object_store,
         more_stores,
-        control_plane_declarations,
+        restore_declarations,
     })
 }
 
@@ -365,7 +358,7 @@ pub(crate) mod tests {
     pub(crate) fn text(edit: impl Fn(String) -> String) -> String {
         let receipt = "ab".repeat(1984);
         edit(format!(
-            "{{\"cell\":\"{CELL}\",\"credentials_dir\":\"/etc/fstp/vault\",\"database\":{{\"dbname\":\"v_{CELL}\",\"host\":\"vdb.internal\",\"port\":5433}},\"internal_listen\":\"10.0.0.6:7445\",\"keyd_socket\":\"/run/fstp-keyd/vault.sock\",\"origin_host\":\"id.grants.example.eu\",\"origin_listen\":\"10.0.0.6:7446\",\"registered_servers\":[{{\"kind\":\"application\",\"spki_sha256\":\"{a}\"}},{{\"kind\":\"vault\",\"spki_sha256\":\"{v}\"}}],\"ticket_keys\":[\"{t}\"],\"witness\":{{\"address\":\"10.0.0.5:7443\",\"ca_spki_sha256\":\"{w}\",\"receipt_keys\":[\"{receipt}\"],\"server_name\":\"witness.internal\"}}}}",
+            "{{\"cell\":\"{CELL}\",\"credentials_dir\":\"/etc/fstp/vault\",\"database\":{{\"dbname\":\"v_{CELL}\",\"host\":\"vdb.internal\",\"port\":5433}},\"internal_listen\":\"10.0.0.6:7445\",\"keyd_socket\":\"/run/fstp-keyd/vault.sock\",\"origin_host\":\"id.grants.example.eu\",\"origin_listen\":\"10.0.0.6:7446\",\"registered_servers\":[{{\"kind\":\"application\",\"spki_sha256\":\"{a}\"}},{{\"kind\":\"vault\",\"spki_sha256\":\"{v}\"}}],\"restore_declarations\":\"witness_key\",\"ticket_keys\":[\"{t}\"],\"witness\":{{\"address\":\"10.0.0.5:7443\",\"ca_spki_sha256\":\"{w}\",\"receipt_keys\":[\"{receipt}\"],\"server_name\":\"witness.internal\"}}}}",
             a = "11".repeat(32),
             v = "22".repeat(32),
             t = "33".repeat(32),
@@ -621,34 +614,47 @@ pub(crate) mod tests {
         }
     }
 
-    /// ADR-012 record of lane m10/saas-declare: the optional
-    /// `restore_declarations` is `witness_key` or `control_plane`, absent
-    /// means `witness_key`, as in the configuration `fstp-admin` writes
-    /// for the pilot, and any other value is refused by name.
+    /// ADR-012 record of lane m10/saas-declare (decided by Daniel on
+    /// 2026-12-21): `restore_declarations` is `witness_key`, as in the
+    /// configuration `fstp-admin` writes for the pilot, or `control_plane`,
+    /// and any other value is refused by name.
     #[test]
     fn adr012_vault_config_names_who_signs_restore_declarations() {
         let with = |v: &str| {
             decode_config(
                 text(|s| {
                     s.replacen(
-                        "\"ticket_keys\"",
-                        &format!("\"restore_declarations\":\"{v}\",\"ticket_keys\""),
+                        "\"restore_declarations\":\"witness_key\"",
+                        &format!("\"restore_declarations\":\"{v}\""),
                         1,
                     )
                 })
                 .as_bytes(),
             )
-            .map(|c| c.control_plane_declarations)
+            .map(|c| c.restore_declarations)
         };
-        assert!(
-            !decode_config(text(|s| s).as_bytes())
-                .unwrap()
-                .control_plane_declarations
+        assert_eq!(
+            decode_config(text(|s| s).as_bytes()).map(|c| c.restore_declarations),
+            Ok(RestoreDeclarations::WitnessKey)
         );
-        assert_eq!(with("control_plane"), Ok(true));
-        assert_eq!(with("witness_key"), Ok(false));
+        assert_eq!(with("control_plane"), Ok(RestoreDeclarations::ControlPlane));
+        assert_eq!(with("witness_key"), Ok(RestoreDeclarations::WitnessKey));
         assert_eq!(
             with("saas"),
+            Err(VaultError::Config("restore_declarations"))
+        );
+    }
+
+    /// I-24, ADR-012 record of lane m10/saas-declare (decided by Daniel on
+    /// 2026-12-21, item 7b): a vault configuration without
+    /// `restore_declarations` is refused by name, so no SaaS vault takes
+    /// receipt-key declarations by omission.
+    #[test]
+    fn i24_vault_config_requires_restore_declarations() {
+        let without = text(|s| s.replacen("\"restore_declarations\":\"witness_key\",", "", 1));
+        assert!(!without.contains("restore_declarations"));
+        assert_eq!(
+            decode_config(without.as_bytes()).map(|c| c.cell),
             Err(VaultError::Config("restore_declarations"))
         );
     }
