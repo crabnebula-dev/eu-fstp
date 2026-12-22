@@ -74,7 +74,7 @@
 | I-61 | Random amendments never lower a milestone below paid plus pending |
 | I-62 | No milestone reaches fully claimed without public deliverables under P-26, under both P-65 options |
 | I-63 | Random reallocation sequences preserve every task total and never strand paid or pending amounts |
-| I-98, SoD-19 | Random review, acceptance and approval sequences never approve a request with an approved line whose milestone lacks P-80 deliverable acceptances, or with a rejection; a P-80 changed after the coordinator's acceptance does not strand the request; no deliverable acceptor approves or releases the same request |
+| I-98, SoD-19 | Random review, acceptance and approval sequences never approve a request with an approved line whose milestone lacks P-80 deliverable acceptances, or with a rejection; a P-80 changed after the coordinator's acceptance does not strand the request; under a P-80 of 0 a request needs no acceptance and a recorded rejection still blocks it; no deliverable acceptor approves or releases the same request |
 | I-99, SoD-20 | Random review, acceptance and approval sequences never approve a request without a coordinator's milestone acceptance; the accepting coordinator decided no line or deliverable of the request and neither approves nor releases it |
 | I-65, I-66, I-67 | No imported value or failing programme reaches an active programme. No single-person activation does either, except a tenant admin override with its reason recorded (ADR-022) |
 | I-68, I-69, I-70 | Fuzzed branding packages never execute code, never hide mandatory elements and never pass with failing contrast |
