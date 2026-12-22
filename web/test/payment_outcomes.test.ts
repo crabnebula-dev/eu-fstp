@@ -388,3 +388,29 @@ test("r_pr_13_finance_reads_that_a_rejected_request_cannot_be_paid", async () =>
     assert(fakeDocument.getElementById("pay-approve-submit") === null, "no approval");
   }
 });
+
+/** R-PR-14: a coordinator who also holds an Operations role reads `payment.status`, and still sees the evidence of each line beside their Operations action. */
+test("r_pr_14_coordinator_with_an_operations_role_sees_the_evidence", async () => {
+  const status = "GET /grants/3/payment-requests";
+  const row = request("41", "60.00", { milestones_accepted: true });
+  const line = { ...(row["lines"] as readonly Record<string, unknown>[])[0], location: "https://forge.example/synthetic/repo", release: "v1.0.0", licence: "MIT", report: "SYNTHETIC DELIVERY REPORT" };
+  await open("/app/grants/3/payments/41", { [status]: [row], [REVIEW]: { ...row, can_decide: false, lines: [line] } });
+  const lines = text("pay-lines-table");
+  for (const said of ["60.00", "https://forge.example/synthetic/repo", "v1.0.0", "MIT", "SYNTHETIC DELIVERY REPORT"]) {
+    assert(lines.includes(said), `${said}: ${lines}`);
+  }
+  assert(fakeDocument.getElementById("pay-approve-submit") !== null, "the finance action stays");
+});
+
+/** R-PR-14, I-03: a refused evidence read leaves the page as it was, and one that failed says so. */
+test("r_pr_14_a_missing_evidence_read_keeps_the_request_page", async () => {
+  const status = "GET /grants/3/payment-requests";
+  const rows = [request("41", "60.00", { milestones_accepted: true })];
+  await open("/app/grants/3/payments/41", { [status]: rows });
+  assert(text("pay-lines-table").includes("60.00") && !text("pay-lines-table").includes("Deliverable location"), text("pay-lines-table"));
+  eq(fakeDocument.getElementById("pay-evidence-failed"), null, "a refusal is silent");
+  await open("/app/grants/3/payments/41", { [status]: rows, [REVIEW]: NETWORK });
+  assert(text("pay-lines-table").includes("60.00"), text("pay-lines-table"));
+  assert(fakeDocument.getElementById("pay-evidence-failed") !== null, "a failure is said");
+  assert(fakeDocument.getElementById("pay-approve-submit") !== null, "the finance action stays");
+});

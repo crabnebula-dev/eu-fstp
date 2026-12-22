@@ -149,6 +149,7 @@ export const PAYMENTS_LABELS: Readonly<Record<string, string>> = {
   "pay.reviewer.retry": "Load the request again",
   "pay.reviewer.left":
     "This request is no longer waiting for your review. The automated checks may have failed, or the request went back to the grantee. The grantee acts next.",
+  "pay.evidence.failed": "The evidence of this request could not be loaded. You can try again.",
   "pay.reviewer.location": "Deliverable location",
   "pay.reviewer.release": "Release",
   "pay.reviewer.licence": "Licence",
