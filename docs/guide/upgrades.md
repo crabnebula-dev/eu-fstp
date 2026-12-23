@@ -62,7 +62,8 @@ and accepts inactive or failed units. If it cannot list or query them,
 it switches nothing. It then writes the restore point to `upgrades.log`
 and synchronizes it to disk. If that write fails, it stops before
 switching, with the services stopped: fix the disk, start them again
-with `sudo fstp-admin setup`, and retry.
+with `sudo fstp-admin setup`, remove the marker described below, and
+retry.
 
 `fstp-admin status` shows the live release.
 
@@ -89,9 +90,11 @@ time. If switching back fails too, it says the services may be stopped
 and names the `fstp-admin rollback` to run.
 
 An upgrade that is killed half way, for example by a power cut, leaves
-`/opt/fstp/upgrade-from`, which names the release it started from. While
-that marker remains, `fstp-admin upgrade` refuses with a non-zero status
-and changes nothing. Recover by hand:
+`/opt/fstp/upgrade-from`, which names the release it started from. An
+upgrade that fails after the stop begins keeps that marker too, unless
+it switched back and the previous release's setup passed. While the
+marker remains, `fstp-admin upgrade` refuses with a non-zero status and
+changes nothing. Recover by hand:
 
 1. Check the live release with `fstp-admin releases` and the services
    with `fstp-admin status`.

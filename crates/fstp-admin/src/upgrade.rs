@@ -1723,8 +1723,20 @@ pub fn upgrade(
         req.databases,
         admin.as_deref(),
     );
-    let _ = unmark(places);
+    // After a failure the services may be stopped, switched or migrated,
+    // so the marker stays for the operator unless the host is known good.
+    if settled(&r) {
+        let _ = unmark(places);
+    }
     host.timers(true);
+    if r.is_err() && !settled(&r) {
+        err(&[
+            Part::P(&marker(places)),
+            Part::T(
+                " stays, so the next upgrade waits until the host is checked. Run fstp-admin upgrade again for the steps.",
+            ),
+        ]);
+    }
     r?;
     let mut keep = vec![&v];
     keep.extend(prev.as_ref());
@@ -1735,6 +1747,15 @@ pub fn upgrade(
         Part::T(" is live"),
     ]);
     Ok(v)
+}
+
+/// Whether a switch-over ended with the host known good: the new release
+/// is live and healthy, or the previous one is back and its setup passed.
+const fn settled(r: &Result<(), UpgradeFail>) -> bool {
+    matches!(
+        r,
+        Ok(()) | Err(UpgradeFail::RolledBack { setup: Some(0), .. })
+    )
 }
 
 /// Whether release `to` ships a migration file that release `from` does
@@ -2648,6 +2669,9 @@ mod tests {
             );
             let log = fs::read_to_string(&p.log).unwrap();
             assert!(!log[old_log.len()..].contains("upgrade-start"), "{log}");
+            // The services were asked to stop: the operator checks them.
+            assert!(marker(&p).exists());
+            fs::remove_file(marker(&p)).unwrap();
         }
     }
 
@@ -2679,6 +2703,9 @@ mod tests {
             assert!(marker_of_live_admin(&p).contains("# hand"));
             let log = fs::read_to_string(&p.log).unwrap();
             assert!(!log[old_log.len()..].contains("upgrade-start"), "{log}");
+            // The services were asked to stop: the operator checks them.
+            assert!(marker(&p).exists());
+            fs::remove_file(marker(&p)).unwrap();
             assert_eq!(
                 host.words(),
                 [
@@ -3483,6 +3510,92 @@ mod tests {
             Ok(v("v0.2.0"))
         );
         assert!(!marker(&p).exists());
+    }
+
+    /// ADR-028 "Interrupted upgrade": once the marker is written, every
+    /// failure keeps it, so the next upgrade waits for the operator's
+    /// check. Only a finished upgrade, or a switch back whose setup
+    /// passed, removes it.
+    #[test]
+    fn adr028_ci_the_marker_stays_after_a_failure_once_shutdown_began() {
+        type Arrange = fn(&Places) -> FakeHost;
+        let cases: [(&str, Arrange, bool); 7] = [
+            (
+                "stop fails",
+                |p| FakeHost::new(p).on("stop", &[Some(7)]),
+                true,
+            ),
+            (
+                "a unit still runs",
+                |p| {
+                    let mut h = FakeHost::new(p);
+                    h.running.push_back(Some(vec!["fstp-cell.service".into()]));
+                    h
+                },
+                true,
+            ),
+            (
+                "systemd cannot say",
+                |p| {
+                    let mut h = FakeHost::new(p);
+                    h.running.push_back(None);
+                    h
+                },
+                true,
+            ),
+            (
+                "no restore point",
+                |p| {
+                    let mut h = FakeHost::new(p);
+                    h.break_log_at_stop = true;
+                    h
+                },
+                true,
+            ),
+            (
+                "back, but its setup fails",
+                |p| FakeHost::new(p).on("setup", &[Some(1), Some(1)]),
+                true,
+            ),
+            (
+                "back, and its setup passes",
+                |p| FakeHost::new(p).on("setup", &[Some(1), Some(0)]),
+                false,
+            ),
+            ("done", |p| FakeHost::new(p), false),
+        ];
+        for (what, arrange, kept) in cases {
+            let s = Scratch::new("marker-kept");
+            let p = on_v009(&s);
+            let (tb, d) = release_tarball(&s, "v0.1.0", "one");
+            let mut host = arrange(&p);
+            let r = upgrade(&p, &mut host, &req(tb, d, false));
+            assert_eq!(r.is_ok(), what == "done", "{what}: {r:?}");
+            assert_eq!(marker(&p).exists(), kept, "{what}");
+            if kept {
+                assert_eq!(fs::read_to_string(marker(&p)).unwrap(), "v0.0.9\n");
+                let (tb2, d2) = release_tarball(&s, "v0.2.0", "two");
+                let mut next = FakeHost::new(&p);
+                assert!(
+                    matches!(
+                        upgrade(&p, &mut next, &req(tb2, d2, false)),
+                        Err(UpgradeFail::Refused(Refusal::Interrupted { .. }))
+                    ),
+                    "{what}"
+                );
+                assert!(next.calls.is_empty(), "{what}");
+            }
+        }
+        // A failed release that migrated stays live, and so does the marker.
+        let s = Scratch::new("marker-migrated");
+        let p = on_v009(&s);
+        let (tb, d) = release_tarball(&s, "v0.1.0", "one-migrates");
+        let mut host = FakeHost::new(&p).on("setup", &[Some(1)]);
+        assert!(matches!(
+            upgrade(&p, &mut host, &req(tb, d, false)),
+            Err(UpgradeFail::MigratedStays { .. })
+        ));
+        assert!(marker(&p).exists());
     }
 
     /// ADR-028 "Order": the restore point is on disk before the switch.
