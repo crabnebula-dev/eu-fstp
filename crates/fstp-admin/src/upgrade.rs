@@ -1205,7 +1205,8 @@ fn same_entry(a: &Path, b: &Path, depth: usize, count: &mut usize) -> std::io::R
     }
 }
 
-/// Whether `a` and `b` read the same bytes, 64 KiB at a time.
+/// Whether `a` and `b` read the same bytes, 64 KiB at a time. A read
+/// that fails is an error, not a difference.
 fn same_bytes(a: &mut File, b: &mut File) -> std::io::Result<bool> {
     let mut ba = vec![0u8; 1 << 16];
     let mut bb = vec![0u8; 1 << 16];
@@ -1217,8 +1218,12 @@ fn same_bytes(a: &mut File, b: &mut File) -> std::io::Result<bool> {
         if n == 0 {
             return Ok(b.read(&mut bb)? == 0);
         }
-        if b.read_exact(chunk_b).is_err() || chunk_a != chunk_b {
-            return Ok(false);
+        match b.read_exact(chunk_b) {
+            // `b` ends first: it changed since its length was read.
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(false),
+            Err(e) => return Err(e),
+            Ok(()) if chunk_a != chunk_b => return Ok(false),
+            Ok(()) => {}
         }
     }
 }
@@ -3198,6 +3203,27 @@ mod tests {
                     .exists()
             );
         }
+    }
+
+    /// ADR-028 "Check of the tarball": a file of the installed release
+    /// that cannot be read is an I/O failure, never another build. A
+    /// shorter second file is a difference.
+    #[test]
+    fn adr028_ci_the_same_build_check_reports_a_read_error() {
+        let s = Scratch::new("same-bytes");
+        let a = s.0.join("a");
+        let b = s.0.join("b");
+        fs::write(&a, "same").unwrap();
+        fs::write(&b, "same").unwrap();
+        let open = |p: &Path| File::open(p).unwrap();
+        assert!(same_bytes(&mut open(&a), &mut open(&b)).unwrap());
+        // Opened for writing only, so every read fails.
+        let mut unreadable = fs::OpenOptions::new().write(true).open(&b).unwrap();
+        assert!(same_bytes(&mut open(&a), &mut unreadable).is_err());
+        fs::write(&b, "sam").unwrap();
+        assert!(!same_bytes(&mut open(&a), &mut open(&b)).unwrap());
+        fs::write(&b, "").unwrap();
+        assert!(!same_bytes(&mut open(&a), &mut open(&b)).unwrap());
     }
 
     #[test]
