@@ -9,8 +9,8 @@
 
 use fstp_domain::record::Record;
 use fstp_domain_testkit::r#gen::review::{
-    L4, NOTICE, PR4, ethics, machine_accounts, machine_setup, plan_of, review_truth, run_records,
-    scenario_from, submit,
+    DECLARATION, L4, NOTICE, PR4, ethics, machine_accounts, machine_setup, plan_of, review_truth,
+    run_records, scenario_from, submit,
 };
 use fstp_domain_testkit::r#gen::roster::T0;
 
@@ -28,6 +28,7 @@ fn r_sb_05_submission_records_the_ethics_declaration_and_notice() {
         plan: plan_of(PR4),
         ethics: ethics(PR4, true),
         notice: NOTICE,
+        declaration: Some(DECLARATION),
     };
     assert!(
         records.contains(&expected),

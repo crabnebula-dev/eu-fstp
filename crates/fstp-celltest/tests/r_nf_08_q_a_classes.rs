@@ -14,7 +14,8 @@ use fstp_celltest::world::ClusterHandle;
 use fstp_migrate::catalogue::{ColumnClass, TableSpec};
 
 use ColumnClass::{
-    Infrastructure, KeyedDigest, OpaqueReference, PublicDigest, PublicKeyMaterial, Signature,
+    Infrastructure, KeyedDigest, OpaqueReference, PasskeyAssertion, PublicDigest,
+    PublicKeyMaterial, Signature,
 };
 
 fn class_of(cat: &[TableSpec], schema: &str, table: &str, column: &str) -> Option<ColumnClass> {
@@ -95,7 +96,8 @@ fn r_nf_08_q_a_columns_take_daniels_classes() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// R-NF-08, I-19, Q-A: each `OpaqueReference` column is a `bytea` with a
+/// R-NF-08, I-19, Q-A: each `OpaqueReference` column, and each interim
+/// `PasskeyAssertion` column of ADR-011 (2026-12-21), is a `bytea` with a
 /// length CHECK, and each `Infrastructure` column is a `text` with a
 /// grammar CHECK, in the database its migration set creates. A column of
 /// either class without a check holds anything, content included.
@@ -108,7 +110,7 @@ fn r_nf_08_opaque_reference_and_infrastructure_columns_are_checked() {
             .iter()
             .flat_map(|t| {
                 t.columns.iter().filter_map(move |c| match c.class {
-                    Some(k @ (OpaqueReference | Infrastructure)) => {
+                    Some(k @ (OpaqueReference | Infrastructure | PasskeyAssertion)) => {
                         Some((t.schema, t.name, c.name, k))
                     }
                     _ => None,
@@ -139,7 +141,7 @@ fn r_nf_08_opaque_reference_and_infrastructure_columns_are_checked() {
             .unwrap();
         for (schema, table, col, class) in cols {
             let (ty, needle) = match class {
-                OpaqueReference => ("bytea", format!("octet_length({col})")),
+                OpaqueReference | PasskeyAssertion => ("bytea", format!("octet_length({col})")),
                 _ => ("text", format!("({col} ~ ")),
             };
             let typed = types

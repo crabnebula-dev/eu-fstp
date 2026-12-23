@@ -1242,8 +1242,9 @@ impl World {
     ///   helper exists, so `CreateRoles` takes its branch for an existing
     ///   role.
     /// - The cluster ids are random per cluster and process. No
-    ///   `cp.cluster`, `cp.cell` or `cp.job` row is written, since no
-    ///   production code writes them yet.
+    ///   `cp.cluster`, `cp.cell` or `cp.job` row is written. Since
+    ///   2026-12-21 `fstp_control::jobstore` can write `cp.job`, but no
+    ///   process calls it yet, and no world part runs the control plane.
     /// - Of the service roles of design section 4.1, only
     ///   `witness_service` is created, with INSERT and SELECT on the
     ///   witness records and SELECT only on the registry of cell CAs and

@@ -33,8 +33,8 @@ pub mod record;
 pub use decide::{ContractCommand, ContractFoldError, ContractRefusal, apply, decide};
 pub use digest::Digest;
 pub use model::{
-    ChangeStatus, Contract, ContractStatus, ContractStore, Party, PartyRole, Route, Side, Version,
-    VersionState,
+    ChangeStatus, Contract, ContractStatus, ContractStore, Party, PartyRole, Route, Side,
+    SignatureDeclaration, Version, VersionState,
 };
 pub use notice::{
     NoticeCompanionSigned, NoticeId, StoredFormError, decode_notice_companion,

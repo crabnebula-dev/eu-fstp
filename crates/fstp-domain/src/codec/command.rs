@@ -32,7 +32,7 @@ tagged_enum! {
         CreateDraft { proposal, call, binding, minor },
         AddTeamMember { proposal, account, binding },
         AddGuardian { proposal, account, binding },
-        Submit { proposal, plan, ethics, notice },
+        Submit { proposal, plan, ethics, notice; declaration },
         DeclareConflict { subject, conflicted, notifiable },
         Assign { assignment, proposal, reviewer, kind, handle },
         Unassign { assignment },
@@ -89,6 +89,8 @@ tagged_enum! {
         WithdrawTeamInvitation { proposal, invitation },
         AcceptTeamInvitation { proposal, invitation, binding },
         DeclineTeamInvitation { proposal, invitation },
+        DecideDeliverables { request, milestone, outcome },
+        AcceptMilestones { request },
     }
     money {
         DraftCall { call, programme, opens, deadline, deadline_zone, budget, text },

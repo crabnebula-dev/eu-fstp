@@ -182,28 +182,56 @@ pub(super) fn determination<P: Seams>(call: &Call<'_, P>, p: ProposalId) -> Gran
 
 /// `payment.line_review_view` of request `{request}` of grant `p`, after
 /// `authorize_read` cleared the caller as the declared, conflict-free
-/// assigned reviewer of `p` while it is IN_EXECUTION (R-PR-08, lane
-/// m5/polish-access). It serves only a request of `p` in UNDER_REVIEW,
-/// the one status in which a line can be decided. Any other request,
-/// whether it exists or not, is refused as the rule refuses (R-AC-01), so
-/// the view reveals no other request.
+/// assigned reviewer of `p`, or as the conflict-free FSTP coordinator of
+/// its programme, while it is IN_EXECUTION (R-PR-08, lane
+/// m5/polish-access). It serves the reviewer a request of `p` in
+/// UNDER_REVIEW, the one status in which a line can be decided, or in
+/// ACCEPTED while the deliverables of a milestone wait for the caller's
+/// outcome (R-PR-13). It serves the coordinator every request of `p`, to
+/// read only (R-PR-14, decided by Daniel on 2026-12-21). Any other
+/// request, whether it exists or not, is refused as the rule refuses
+/// (R-AC-01), so the view reveals no other request.
 pub(super) fn line_review<P: Seams>(
     call: &Call<'_, P>,
     op: &crate::Op,
     p: ProposalId,
+    clearance: &fstp_access::ReadClearance,
 ) -> Result<GrantModel, ApiError> {
+    use fstp_access::ReadRule;
     use fstp_domain::payment::RequestStatus;
     let refused = || super::read_denied(fstp_access::DenyRule::Rac01);
     let r = crate::forms::id_param(&op.request, "request")
         .map(fstp_domain::id::RequestId::from_raw)
         .ok_or_else(|| ApiError::bad_request(crate::forms::REQUEST_RULE))?;
+    let account = call.account().ok_or_else(refused)?;
     let summary = call
         .state
         .core
         .payments()
         .summaries()
-        .find(|s| s.request == r && s.grant == p && s.status == RequestStatus::UnderReview)
+        .find(|s| s.request == r && s.grant == p)
         .ok_or_else(refused)?;
+    let can_decide = clearance.rule() == ReadRule::ProposalReviewer
+        && (summary.status == RequestStatus::UnderReview
+            || (summary.status == RequestStatus::Accepted
+                && fstp_domain::payment::deliverables_wait_for(
+                    &call.state.core,
+                    summary.request,
+                    account,
+                )));
+    // The rule names one reader. A coordinator who also reviews this grant
+    // is cleared as its reviewer, so the role is asked again here. The rule
+    // refused a conflict of either (I-03).
+    let coordinator = super::grant::holds(
+        &call.state,
+        account,
+        Role::FstpCoordinator,
+        super::grant::programme_of(&call.state, p),
+        call.now,
+    );
+    if !can_decide && !coordinator {
+        return Err(refused());
+    }
     let content = super::lock(&call.st.content);
     let text =
         |t: Option<fstp_domain::id::TextRef>| t.and_then(|t| content.text(t).map(str::to_owned));
@@ -225,9 +253,13 @@ pub(super) fn line_review<P: Seams>(
                 .unwrap_or_default()
         })
         .collect();
+    let mut request = super::grant::request_row(&call.state.core, &summary, account);
+    // The reasons stay with the grantee's team (R-PR-13).
+    let _ = super::grant::show_returns(&journal, summary.status, &mut request);
     Ok(GrantModel::LineReview(Box::new(
         crate::grant_lists::LineReviewView {
-            request: super::grant::request_row(&summary),
+            request,
+            can_decide,
             texts,
         },
     )))

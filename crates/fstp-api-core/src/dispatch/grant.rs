@@ -36,23 +36,29 @@ use std::sync::Arc;
 use fstp_access::{GrantKind, ReadKind, ReadOp, ReadTarget};
 use fstp_contract::{
     BlobKind, BlobStore, ContractCommand, ContractStatus, ContractTerms, Digest, MemBlobStore,
-    Party, PartyRole, Route, Side, SignaturePort, SignerRef, TermsBlock, VersionState,
+    Party, PartyRole, Route, Side, SignatureDeclaration, SignaturePort, SignerRef, TermsBlock,
+    VersionState,
 };
 use fstp_domain::assignment::{AssignmentKind, AssignmentStatus};
+use fstp_domain::command::Via;
 use fstp_domain::id::{AccountId, CallId, ContractId, ProgrammeId, ProposalId, RequestId};
 use fstp_domain::payment::{RequestStatus, RequestSummary};
+use fstp_domain::proposal::DeclarationWording;
 use fstp_domain::roles::{BindingScope, Role};
 use fstp_domain::time::Timestamp;
 use fstp_engine::{Command, EngineState};
 use fstp_json::Value;
 use fstp_ledger::Seq;
+use fstp_report::pending_wording::APPLICANT_DECLARATION;
 
+use super::creator_ops::per_grant;
 use super::{Call, Seams, dry_run, exec_failed, lock, step_up};
 use crate::forms;
 use crate::grant::{
     ContractView, GrantModel, GrantOverview, LineRow, PartyRow, QueueRow, ReportRow, RequestRow,
     VersionRow,
 };
+use crate::port::PortError;
 use crate::port::{
     AsyncEngine, ExecMeta, OpName, Outcome, Vault, VerificationPurpose, VerificationRedirect,
 };
@@ -116,7 +122,7 @@ pub(crate) fn programme_of(state: &EngineState, p: ProposalId) -> Option<Program
 }
 
 /// Whether `account` holds `role` in `programme` at `now`.
-fn holds(
+pub(super) fn holds(
     state: &EngineState,
     account: AccountId,
     role: Role,
@@ -226,8 +232,68 @@ pub(super) fn party_role(r: PartyRole) -> &'static str {
     }
 }
 
-pub(super) fn request_row(s: &RequestSummary) -> RequestRow {
+/// The row of `s` as `account` reads it, with the committee outcome on each
+/// milestone's deliverables read from `core` (R-PR-13). It is empty when
+/// P-80 cannot be read, which also holds the approval back (I-98). It
+/// gives no reason of an outcome: `payment.status` adds that.
+pub(super) fn request_row(
+    core: &fstp_domain::State,
+    s: &RequestSummary,
+    account: AccountId,
+) -> RequestRow {
+    use fstp_domain::payment::DeliverableStatus;
+    let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+    // R-PR-13: a milestone whose lines all ended at zero needs no acceptance.
+    let at_zero = |m| {
+        s.lines
+            .iter()
+            .filter(|l| l.milestone == m)
+            .all(|l| l.decision.is_some_and(|(_, a)| a.amount().minor() == 0))
+    };
+    let deliverables = fstp_domain::payment::deliverables_of(core, s.request)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(milestone, d)| {
+            let (status, acceptances, needed) = match d {
+                DeliverableStatus::Open {
+                    acceptances,
+                    needed,
+                } if at_zero(milestone) => ("not_required", acceptances, needed),
+                DeliverableStatus::Open {
+                    acceptances,
+                    needed,
+                } => ("open", acceptances, needed),
+                // P-80 at 0: the programme has no committee review, and
+                // nobody accepted these deliverables.
+                DeliverableStatus::Accepted {
+                    acceptances: 0,
+                    needed,
+                } => ("not_required", 0, needed),
+                DeliverableStatus::Accepted {
+                    acceptances,
+                    needed,
+                } => ("accepted", acceptances, needed),
+                DeliverableStatus::Rejected {
+                    acceptances,
+                    needed,
+                } => ("rejected", acceptances, needed),
+            };
+            crate::grant::DeliverableRow {
+                milestone,
+                status,
+                acceptances: count(acceptances),
+                needed: count(needed),
+                accepted_by_me: core
+                    .payments()
+                    .accepted_deliverables(s.request, milestone, account),
+                reason: None,
+                reason_failed: false,
+            }
+        })
+        .collect();
     RequestRow {
+        deliverables,
+        milestones_accepted: core.payments().milestone_acceptor(s.request).is_some(),
         request: s.request,
         proposal: s.grant,
         status: request_status(s.status),
@@ -271,10 +337,11 @@ pub(super) fn paid_total(state: &EngineState, p: ProposalId) -> String {
 
 /// `grant.overview`, `contract.view`, `payment.status` and
 /// `payment.queue`, after `authorize_read` cleared them.
-pub(super) fn read<P: Seams>(
+pub(super) async fn read<P: Seams>(
     call: &Call<'_, P>,
     op: &Op,
     kind: ReadKind,
+    clearance: &fstp_access::ReadClearance,
 ) -> Result<GrantModel, ApiError> {
     let state = &call.state;
     let account = call.account().ok_or_else(actor)?;
@@ -326,6 +393,10 @@ pub(super) fn read<P: Seams>(
                 proposal: p,
                 contract: found.map(|(id, _)| id),
                 status: found.map(|(_, c)| contract_status(c.status())),
+                declaration: found
+                    .and_then(|(_, c)| c.latest())
+                    .filter(|v| lead_must_declare(v, account))
+                    .map(|_| APPLICANT_DECLARATION),
                 versions: found
                     .map(|(_, c)| {
                         c.versions()
@@ -357,17 +428,132 @@ pub(super) fn read<P: Seams>(
                     .unwrap_or_default(),
             })
         }
-        ReadKind::GetPaymentStatus => GrantModel::Payments(
-            state
-                .core
-                .payments()
-                .summaries()
-                .filter(|s| s.grant == p)
-                .map(|s| request_row(&s))
-                .collect(),
-        ),
+        ReadKind::GetPaymentStatus => {
+            GrantModel::Payments(payment_status(call, p, account, clearance).await)
+        }
         _ => return Err(bad()),
     })
+}
+
+/// `payment.status` of grant `p`. A milestone whose deliverables were
+/// returned or rejected shows that outcome. The grantee's own team, whom
+/// the outcome addresses, also reads its reason on the web (R-PR-13). The
+/// other readers of the view get no reason, and no agent gets one: it is
+/// free text written by staff, which may name a bank detail (I-86).
+async fn payment_status<P: Seams>(
+    call: &Call<'_, P>,
+    p: ProposalId,
+    account: AccountId,
+    clearance: &fstp_access::ReadClearance,
+) -> Vec<RequestRow> {
+    use fstp_access::ReadRule;
+    let state = &call.state;
+    let mut rows = Vec::new();
+    for s in state.core.payments().summaries().filter(|s| s.grant == p) {
+        rows.push((s.status, request_row(&state.core, &s, account)));
+    }
+    // The journal's lock ends before the text store is asked.
+    let mut reasons = Vec::new();
+    {
+        let journal = super::journal(call);
+        for (i, (status, row)) in rows.iter_mut().enumerate() {
+            for (j, reason) in show_returns(&journal, *status, row) {
+                reasons.push((i, j, reason));
+            }
+        }
+    }
+    let told = call.caller.via() == Via::Web
+        && matches!(clearance.rule(), ReadRule::Team | ReadRule::FormerTeam);
+    if told {
+        for (i, j, r) in reasons {
+            let reason = outcome_reason(call, r, clearance).await;
+            if let Some(d) = rows
+                .get_mut(i)
+                .and_then(|(_, row)| row.deliverables.get_mut(j))
+            {
+                d.reason_failed = reason.is_err();
+                d.reason = reason.unwrap_or_default();
+            }
+        }
+    }
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+/// Shows on each milestone of `row` the return the journal kept, and gives
+/// the reason of each with the milestone's place in the row. The caller
+/// decides who reads a reason.
+pub(super) fn show_returns(
+    journal: &crate::journal::Journal,
+    status: RequestStatus,
+    row: &mut RequestRow,
+) -> Vec<(usize, fstp_domain::id::TextRef)> {
+    let mut reasons = Vec::new();
+    for (j, d) in row.deliverables.iter_mut().enumerate() {
+        let back = journal.deliverable_return(row.request, d.milestone);
+        d.status = shown_outcome(d.status, status, back);
+        if let Ok(Some(back)) = back {
+            reasons.push((j, back.reason()));
+        }
+    }
+    reasons
+}
+
+/// The outcome a milestone's row shows: `shown`, as the domain holds it,
+/// or the return the journal kept. The domain keeps a return as the
+/// request's own status only. So when the journal may have dropped it, a
+/// request that can have been returned shows `unknown` and not `open`.
+fn shown_outcome(
+    shown: &'static str,
+    request: RequestStatus,
+    back: Result<Option<crate::journal::DeliverableReturn>, crate::journal::Unknown>,
+) -> &'static str {
+    use crate::journal::{DeliverableReturn, Unknown};
+    match back {
+        Ok(Some(DeliverableReturn::ChangesRequested(_))) => "changes_requested",
+        Ok(Some(DeliverableReturn::Rejected(_))) => "rejected",
+        Ok(None) => shown,
+        Err(Unknown)
+            if shown == "open"
+                && matches!(
+                    request,
+                    RequestStatus::ChangesRequested
+                        | RequestStatus::Withdrawn
+                        | RequestStatus::Closed
+                ) =>
+        {
+            "unknown"
+        }
+        Err(Unknown) => shown,
+    }
+}
+
+/// The reason behind `r`, read from the text store under the team's own
+/// `clearance`, so it survives a restart and ends with its erasure
+/// (ADR-007). The process's copy is never asked. An erased text is
+/// `None`. A store that cannot open the text now is an error the reader
+/// can retry, and so is a text whose digest is not the recorded one,
+/// which is never shown.
+async fn outcome_reason<P: Seams>(
+    call: &Call<'_, P>,
+    r: fstp_domain::id::TextRef,
+    clearance: &fstp_access::ReadClearance,
+) -> Result<Option<String>, PortError> {
+    use crate::port::TextStore as _;
+    let bytes = match call
+        .ports
+        .texts()
+        .get(crate::port::TextRef(r.id().raw()), clearance)
+        .await
+    {
+        Ok(bytes) => bytes,
+        Err(PortError::Refused) => return Ok(None),
+        Err(PortError::Unavailable) => return Err(PortError::Unavailable),
+    };
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|t| forms::text_digest(t) == r.digest())
+        .map(Some)
+        .ok_or(PortError::Unavailable)
 }
 
 /// The caller's own payment work: line review on grants with an active
@@ -386,18 +572,51 @@ fn queue(state: &EngineState, account: AccountId, now: Timestamp) -> Vec<QueueRo
         })
         .map(|a| a.proposal)
         .collect();
+    let payments = state.core.payments();
     let mut out = Vec::new();
     for s in state.core.payments().summaries() {
         let programme = programme_of(state, s.grant);
         let task = match s.status {
             RequestStatus::UnderReview if reviews.contains(&s.grant) => Some("review"),
+            // R-PR-13: an accepted request stays with its reviewers while the
+            // deliverables of a milestone wait for their own outcome (P-80). I-98, SoD-19: it
+            // reaches finance once they are accepted, but not a finance
+            // approver who accepted some of them.
             RequestStatus::Accepted
-                if holds(state, account, Role::FinanceApprover, programme, now) =>
+                if reviews.contains(&s.grant)
+                    && fstp_domain::payment::deliverables_wait_for(
+                        &state.core,
+                        s.request,
+                        account,
+                    ) =>
+            {
+                Some("review")
+            }
+            // R-PR-14, I-99, SoD-20: then the coordinator accepts the
+            // milestones, unless they decided a line or deliverable of it or
+            // have a conflict on the proposal (I-03).
+            RequestStatus::Accepted
+                if holds(state, account, Role::FstpCoordinator, programme, now)
+                    && fstp_domain::payment::milestones_waiting(&state.core, s.request)
+                    && !payments.decided_by(s.request, account)
+                    && !state.core.review().conflict_fact(account, s.grant) =>
+            {
+                Some("accept")
+            }
+            RequestStatus::Accepted
+                if holds(state, account, Role::FinanceApprover, programme, now)
+                    && fstp_domain::payment::deliverables_ready(&state.core, s.request)
+                    && payments
+                        .milestone_acceptor(s.request)
+                        .is_some_and(|c| c != account)
+                    && !payments.deliverable_acceptors(s.request).contains(&account) =>
             {
                 Some("approve")
             }
             RequestStatus::PaymentApproved
-                if holds(state, account, Role::PaymentReleaser, programme, now) =>
+                if holds(state, account, Role::PaymentReleaser, programme, now)
+                    && payments.milestone_acceptor(s.request) != Some(account)
+                    && !payments.deliverable_acceptors(s.request).contains(&account) =>
             {
                 Some("release")
             }
@@ -411,7 +630,7 @@ fn queue(state: &EngineState, account: AccountId, now: Timestamp) -> Vec<QueueRo
         if let Some(task) = task {
             out.push(QueueRow {
                 task,
-                request: request_row(&s),
+                request: request_row(&state.core, &s, account),
             });
         }
     }
@@ -646,6 +865,9 @@ pub(super) async fn command<P: Seams>(
     result.map_err(|e| call.refuse(e))
 }
 
+/// The currency the agreement and the open call package show.
+const AGREEMENT_CURRENCY: &str = "EUR";
+
 /// The terms of version `version` of a contract for proposal `p`.
 fn base_terms(
     state: &EngineState,
@@ -671,7 +893,7 @@ fn base_terms(
         // agreement and legal review (`contracts.md`, I-49).
         blocks: fstp_contract::render::agreement_blocks(&fstp_contract::AgreementValues {
             proposal: &p.raw().to_string(),
-            currency: "EUR",
+            currency: AGREEMENT_CURRENCY,
             amount: &amount,
             plan: &plan,
         }),
@@ -925,6 +1147,64 @@ fn route_of(s: &str) -> Option<Route> {
     }
 }
 
+/// Whether `account` is a lead who still has to sign the open version
+/// `v`, and so makes the applicant declaration (`contracts.md`
+/// Declaration at signature).
+fn lead_must_declare(v: &fstp_contract::Version, account: AccountId) -> bool {
+    matches!(
+        v.state(),
+        VersionState::Sent | VersionState::SignedByGrantee
+    ) && v
+        .parties()
+        .iter()
+        .any(|x| x.account == account && x.role.declares() && !v.signed(&x.field))
+}
+
+/// The applicant declaration of a `contract.sign` request
+/// (`contracts.md` Declaration at signature). The request member
+/// `declaration` is `{"version": n, "wording": w}`: the version whose
+/// terms the lead read when confirming, and the version of the
+/// declaration text that `contract.view` sent (R-SB-05). A party that
+/// declares must send it for the version being signed; any other party
+/// must not send it.
+fn signature_declaration(
+    op: &Op,
+    contract: ContractId,
+    v: &fstp_contract::Version,
+    role: PartyRole,
+) -> Result<Option<SignatureDeclaration>, ApiError> {
+    let confirmed = match op.request.get("declaration") {
+        None | Some(Value::Null) => None,
+        Some(d) => {
+            let number = |k| {
+                d.get(k)
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|n| *n > 0)
+                    .ok_or_else(bad)
+            };
+            Some((number("version")?, DeclarationWording(number("wording")?)))
+        }
+    };
+    match (role.declares(), confirmed) {
+        (false, None) => Ok(None),
+        (false, Some(_)) => Err(bad()),
+        (true, None) => Err(ApiError::refused(ErrorCode::Refused, "declaration")),
+        // The lead confirmed for other terms: the page is stale.
+        // The same holds for another wording than `contract.view` sends,
+        // the only one a new declaration may name (ADR-036 section 10).
+        (true, Some((n, w))) if n != v.number || w != DeclarationWording::CURRENT => {
+            Err(ApiError::refused(ErrorCode::Refused, "declaration"))
+        }
+        (true, Some((version, wording))) => Ok(Some(SignatureDeclaration {
+            contract,
+            version,
+            revision0: *v.revisions().first().ok_or_else(wrong_state)?,
+            wording,
+        })),
+    }
+}
+
 /// `contract.sign`: the caller's own field of the latest version, through
 /// the signature port (I-30, M5 design section 3.1 steps 4 to 8).
 async fn sign<P: Seams>(
@@ -939,13 +1219,12 @@ async fn sign<P: Seams>(
         .contract(contract)
         .ok_or_else(not_found)?;
     let v = c.latest().ok_or_else(not_found)?;
-    let party = v
+    let me = v
         .parties()
         .iter()
         .find(|x| x.account == account)
-        .ok_or_else(actor)?
-        .field
-        .clone();
+        .ok_or_else(actor)?;
+    let party = me.field.clone();
     // The input rule comes after the actor rule (issue 6 L18).
     let route = str_member(op, "route")
         .ok()
@@ -953,6 +1232,9 @@ async fn sign<P: Seams>(
         .ok_or_else(bad)?;
     let base_digest = *v.revisions().last().ok_or_else(wrong_state)?;
     let version = v.number;
+    // The declaration is checked before the signature port runs, so no
+    // signature is created for a lead who did not confirm it.
+    let declaration = signature_declaration(op, contract, v, me.role)?;
     let Some(signing) = call.st.signing.clone() else {
         // 12.1 Q2: no production adapter yet, and nothing falls back.
         return Err(ApiError::refused(ErrorCode::Unavailable, "signature_port"));
@@ -991,6 +1273,7 @@ async fn sign<P: Seams>(
         revision: signed.revision_digest,
         signer_certificate: signed.signer_certificate,
         report: signed.report_digest,
+        declaration,
     };
     let seq = execute(call, account, Command::Contract(cmd)).await?;
     Ok(done(seq, ReadModel::Accepted))
@@ -1258,15 +1541,36 @@ fn package_parts(state: &EngineState, call: CallId) -> Result<PackageParts, ApiE
         )],
         // TODO(legal): the clause texts come from the signed grant
         // agreement and legal review (`contracts.md`, I-49).
-        contract_template: vec![
-            para("Sub-grant agreement: granted amount, agreed plan version."),
-            para("Clause texts pending legal review."),
-        ],
+        contract_template: contract_template(),
         data_protection: vec![para(format!(
             "{summary} Portal Privacy Statement: {privacy_url}"
         ))],
         privacy_url,
     })
+}
+
+/// The agreement as the open call package shows it: the blocks the
+/// contract PDF renders, with a marker for each value only a grant sets
+/// (R-RP-04, R-CT-01).
+fn contract_template() -> Vec<fstp_pdf::Block> {
+    let blocks = fstp_contract::render::agreement_blocks(&fstp_contract::AgreementValues {
+        proposal: &per_grant("proposal"),
+        currency: AGREEMENT_CURRENCY,
+        amount: &per_grant("granted amount"),
+        plan: &per_grant("agreed plan version"),
+    });
+    blocks
+        .into_iter()
+        .map(|b| match b {
+            // Under the package's own "Contract template" heading.
+            TermsBlock::Heading(text) => fstp_pdf::Block {
+                kind: fstp_pdf::BlockKind::Heading2,
+                text,
+            },
+            TermsBlock::Clause(text) => para(text),
+            TermsBlock::Slot(s) => para(s.text()),
+        })
+        .collect()
 }
 
 /// `report.approve`: a Financial signatory who did not generate the
@@ -1379,3 +1683,73 @@ async fn ticket<P: Seams>(
 
 /// The signature services as `super::State` holds them.
 pub(crate) type SharedSigning = Option<Arc<Signing>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::journal::{DeliverableReturn, Unknown};
+
+    /// R-RP-04, R-CT-01: the open call package shows the agreement that is
+    /// sent for signature, block by block, with markers for the values
+    /// only a grant sets. So it holds every clause the agreement must.
+    #[test]
+    fn r_rp_04_package_contract_template_is_the_agreement() {
+        let shown: Vec<String> = contract_template().into_iter().map(|b| b.text).collect();
+        for slot in fstp_contract::ClauseSlot::ALL {
+            assert!(
+                shown.iter().any(|t| t == slot.text()),
+                "{slot:?}: {shown:?}"
+            );
+        }
+        let agreement = fstp_contract::render::agreement_blocks(&fstp_contract::AgreementValues {
+            proposal: "[proposal: set for each grant]",
+            currency: AGREEMENT_CURRENCY,
+            amount: "[granted amount: set for each grant]",
+            plan: "[agreed plan version: set for each grant]",
+        });
+        let agreement: Vec<String> = agreement
+            .into_iter()
+            .map(|b| match b {
+                TermsBlock::Heading(t) | TermsBlock::Clause(t) => t,
+                TermsBlock::Slot(s) => s.text().to_owned(),
+            })
+            .collect();
+        assert_eq!(shown, agreement);
+    }
+
+    /// R-PR-13: a return the journal may have dropped shows as unknown on
+    /// a request that can have been returned, and never as open. A request
+    /// still in review cannot have been returned, so it stays open.
+    #[test]
+    fn r_pr_13_a_return_that_may_be_lost_is_not_shown_as_open() {
+        for s in [
+            RequestStatus::ChangesRequested,
+            RequestStatus::Withdrawn,
+            RequestStatus::Closed,
+        ] {
+            assert_eq!(shown_outcome("open", s, Err(Unknown)), "unknown", "{s:?}");
+            assert_eq!(shown_outcome("open", s, Ok(None)), "open", "{s:?}");
+            assert_eq!(shown_outcome("rejected", s, Err(Unknown)), "rejected");
+        }
+        for s in [RequestStatus::UnderReview, RequestStatus::Accepted] {
+            assert_eq!(shown_outcome("open", s, Err(Unknown)), "open", "{s:?}");
+        }
+    }
+
+    /// R-PR-13: a return the journal holds is the outcome shown, also on a
+    /// milestone that ended at zero.
+    #[test]
+    fn r_pr_13_a_kept_return_is_the_outcome_shown() {
+        let r = fstp_domain::id::TextRef::new(
+            fstp_domain::id::TextId::from_raw(1),
+            fstp_domain::id::ContentDigest::from_bytes([0; 32]),
+        );
+        let s = RequestStatus::ChangesRequested;
+        for shown in ["open", "not_required"] {
+            let back = Ok(Some(DeliverableReturn::ChangesRequested(r)));
+            assert_eq!(shown_outcome(shown, s, back), "changes_requested");
+            let back = Ok(Some(DeliverableReturn::Rejected(r)));
+            assert_eq!(shown_outcome(shown, s, back), "rejected");
+        }
+    }
+}

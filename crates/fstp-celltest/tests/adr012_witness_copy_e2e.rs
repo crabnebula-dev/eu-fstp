@@ -36,11 +36,11 @@
 mod fake_s3;
 
 use std::collections::BTreeMap;
-use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use fstp_admin::layout::{Cluster, Layout};
+use fstp_celltest::host_ports::HostPorts;
 use fstp_obs::drill_status;
 use fstp_obs::host_status::{self, WalArchive};
 use fstp_rt::tokio::TokioRuntime;
@@ -68,23 +68,6 @@ fn pg_bin() -> PathBuf {
     }
     let out = Command::new("pg_config").arg("--bindir").output().unwrap();
     PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
-}
-
-/// A base port with the ten ports above it, and the drill ports 100
-/// above those, free; and a public port.
-fn ports() -> (u16, u16) {
-    for _ in 0..200 {
-        let r = fstp_crypto::random_array::<2>().unwrap();
-        let base = 20_000 + u16::from_be_bytes(r) % 20_000;
-        let held: Vec<_> = (0..11u16)
-            .chain(106..108)
-            .map(|i| TcpListener::bind((Ipv4Addr::LOCALHOST, base + i)))
-            .collect();
-        if held.iter().all(Result::is_ok) {
-            return (base, base + 10);
-        }
-    }
-    panic!("no free port range");
 }
 
 struct Host {
@@ -203,7 +186,7 @@ fn host(s3_port: u16) -> Host {
         std::fs::create_dir_all(etc.join(dir)).unwrap();
         std::fs::write(etc.join(dir).join("s3-ca.pem"), fake_s3::CA_PEM).unwrap();
     }
-    let (base, public) = ports();
+    let HostPorts { base, public } = HostPorts::free().unwrap();
     let config = etc.join("fstp.json");
     let text = format!(
         r#"{{

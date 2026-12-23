@@ -38,6 +38,7 @@ export const MAILBOX_LABELS: Readonly<Record<string, string>> = Object.freeze({
   "mailbox.kind.admin.override_activation": "An override is available for the activation of programme {programme}, which you built",
   "mailbox.kind.contract.sign": "Sign the contract of proposal {proposal}",
   "mailbox.kind.payment.review": "Review the lines of the payment request of proposal {proposal}",
+  "mailbox.kind.payment.accept": "Accept the milestones of the payment request of proposal {proposal}",
   "mailbox.kind.payment.approve": "Approve the payment request of proposal {proposal}",
   "mailbox.kind.payment.release": "Release the payment request of proposal {proposal}",
   "mailbox.kind.payment.confirm": "Confirm that the payment request of proposal {proposal} was paid",

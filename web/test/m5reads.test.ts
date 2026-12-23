@@ -10,7 +10,7 @@ import { mountPostGrant } from "../src/grant/routes.js";
 import { decodeDetermination, decodeGrantList, decodeLineReview, decodeOverview, decodeReportProgrammes, decodeToSign } from "../src/grant/models.js";
 import type { PageEnv } from "../src/reviewer/kit.js";
 import { VALIDATORS } from "../src/gen/api.js";
-import { assert, test } from "./support/harness.js";
+import { assert, eq, test } from "./support/harness.js";
 import { fakeDocument, freshDom, FakeElement } from "./support/fakedom.js";
 
 const g = globalThis as unknown as Record<string, unknown>;
@@ -188,6 +188,8 @@ const LINE_REVIEW = {
   kind: "milestone",
   submission_checks: true,
   acceptance_checks: false,
+  can_decide: true,
+  deliverables: [{ milestone: "7", status: "open", acceptances: 0, needed: 1, accepted_by_me: false, reason: null, reason_failed: false }],
   lines: [
     {
       line: "11",
@@ -209,6 +211,26 @@ test("r_pr_08_line_review_view_decodes", () => {
   const v = decodeLineReview(LINE_REVIEW);
   assert(v !== null && v.request.lines.length === 1 && v.evidence[0]?.licence === "MIT", "decoded");
   assert(decodeLineReview({ ...LINE_REVIEW, lines: [{ ...LINE_REVIEW.lines[0], requested: 60000 }] }) === null, "ADR-006: a number amount is refused");
+  const { can_decide: _, ...older } = LINE_REVIEW;
+  assert(decodeLineReview(older) === null, "a view that does not say whether the caller decides is refused");
+});
+
+/** R-PR-14: the FSTP coordinator opens a request from the queue link and reads its evidence. The page offers no decision, whatever its status. */
+test("r_pr_14_coordinator_reads_the_request_and_its_evidence_only", async () => {
+  for (const status of ["UNDER_REVIEW", "ACCEPTED", "PAID"]) {
+    prepare("/app/grants/3/payments/9");
+    const view = { ...LINE_REVIEW, status, can_decide: false };
+    await mountPostGrant(env({ "GET /grants/3/payment-requests/9/line-review": view }, []), "/app/grants/3/payments/9");
+    await settle();
+    const t = text();
+    assert(t.includes("https://forge.example/synthetic/repo") && t.includes("MIT") && t.includes("SYNTHETIC DELIVERY REPORT"), `${status}: the evidence`);
+    assert(t.includes("You can read this request and its evidence"), t);
+    assert(!t.includes("You are an assigned reviewer"), t);
+    const controls = fakeDocument.documentElement.descendants().filter((e) => ["form", "button", "input", "select"].includes(e.localName));
+    eq(controls.filter((e) => (e.getAttribute("id") ?? "").startsWith("pay-")).length, 0, `${status}: no control`);
+    assert(links().some(([href]) => href === "/app/operations"), "the way back");
+    assert(!links().some(([href]) => href === "/app/grants/3"), "the grant overview stays closed to the coordinator");
+  }
 });
 
 /** R-PR-08, R-AC-01: the assigned reviewer, refused the payment status, reaches the line review of the request through the line review view. */
@@ -225,6 +247,8 @@ test("r_pr_08_reviewer_reaches_the_line_review_by_clicking", async () => {
   assert(t.includes("https://forge.example/synthetic/repo") && t.includes("MIT") && t.includes("SYNTHETIC DELIVERY REPORT"), "the evidence");
   assert(t.includes("Line review"), "the line review section");
   assert(fakeDocument.getElementById("pay-review-form-11") !== null, "the decision form of line 11");
+  assert(fakeDocument.getElementById("pay-deliverables-form-7") !== null, "R-PR-13: the deliverables decision of milestone 7");
+  assert(t.includes("Waiting for review: 0 of 1 acceptances"), "R-PR-13: the deliverables status in words");
   assert(t.includes("Back to Operations"), "the way back is Operations, not the payments list");
   assert(!/bank|iban|payee/i.test(t), "I-86: nothing about bank details");
 });

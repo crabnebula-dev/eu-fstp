@@ -111,10 +111,11 @@ const ELFA_KNOCK_OUTS: [&str; 3] = [
 const SECOND: i64 = 1_000_000;
 /// One day, in microseconds.
 const DAY: i64 = 86_400 * SECOND;
-/// 2026-09-01T08:00:00Z: the programme and its people.
-const T_SETUP: i64 = 1_788_249_600 * SECOND;
-/// 2026-09-15T00:00:00Z: the call opens.
-const CALL_OPENS: i64 = 1_789_430_400 * SECOND;
+/// 2026-08-20T08:00:00Z: the programme and its people.
+const T_SETUP: i64 = 1_787_212_800 * SECOND;
+/// 2026-08-25T00:00:00Z: the call opens, more than the two months of P-81
+/// before [`DEADLINE`].
+const CALL_OPENS: i64 = 1_787_616_000 * SECOND;
 /// 2026-10-29T11:00:00Z, noon in Brussels: the call deadline.
 const DEADLINE: i64 = 1_793_271_600 * SECOND;
 /// 2026-10-01T09:00:00Z: the drafts.
@@ -828,7 +829,7 @@ async fn elfa(seed: &mut Seeder<'_>, opens: i64, deadline: i64) -> Result<(), St
             ),
             ("funder.action_number", "101298715"),
             ("funder.action_acronym", "ELFA"),
-            ("funder.coordinator_name", "CrabNebula Ltd"),
+            ("funder.coordinator_name", "CrabNebula Ltd."),
             ("funder.coordinator_contact", "privacy@crabnebula.dev"),
         ],
     )
@@ -1068,6 +1069,7 @@ async fn submit_one(seed: &mut Seeder<'_>, s: &Seeded) -> Result<(), String> {
                     ]),
                 ),
                 ("notice", wire::int(1)),
+                ("declaration", obj(vec![("wording", wire::int(1))])),
                 ("plan", dec(plan_of(s.proposal).raw())),
             ]),
         )
@@ -2028,7 +2030,7 @@ mod tests {
             let card = fstp_api_core::port::funding_card(&state, PROGRAMME).unwrap();
             assert_eq!(card.name, "SuperSAFE");
             assert_eq!(card.grant_number.as_deref(), Some("101342989"));
-            assert_eq!(card.coordinator_name.as_deref(), Some("CrabNebula Ltd"));
+            assert_eq!(card.coordinator_name.as_deref(), Some("CrabNebula Ltd."));
             assert_eq!(
                 card.coordinator_contact.as_deref(),
                 Some("privacy@crabnebula.dev")
@@ -2071,7 +2073,7 @@ mod tests {
             let card = fstp_api_core::port::funding_card(&state, ELFA).unwrap();
             assert_eq!(card.name, "ELFA");
             assert_eq!(card.grant_number.as_deref(), Some("101298715"));
-            assert_eq!(card.coordinator_name.as_deref(), Some("CrabNebula Ltd"));
+            assert_eq!(card.coordinator_name.as_deref(), Some("CrabNebula Ltd."));
             assert_eq!(
                 card.coordinator_contact.as_deref(),
                 Some("privacy@crabnebula.dev")
@@ -2279,6 +2281,81 @@ mod tests {
             command: 1_000,
             cookies: BTreeMap::new(),
         }
+    }
+
+    /// R-EV-01, NOTE 3, NOTE 6 (issue #100): the call board through the
+    /// API gives each submitted proposal its recorded stage 1 outcome.
+    /// Only a recorded pass reads true: z is withdrawn before its close,
+    /// x after its pass, w is not selected at stage 1, u is not selected
+    /// below the cut-off, and v goes on to IRC_REVIEW.
+    #[test]
+    fn r_ev_01_note_3_board_reads_every_recorded_outcome() {
+        use fstp_domain_testkit::r#gen::review::withdraw;
+        use fstp_domain_testkit::mc::life_model::{ballots, cut_off, cut_off_decision};
+        let (inner, _, _) = fresh_review(&info()).unwrap();
+        let mut seed = seeder(&inner);
+        let [x, z, w, v, u] = PROPOSALS;
+        let both = [R1, R2];
+        block_on(async {
+            programme(&mut seed, DEADLINE).await?;
+            submit(&mut seed, &PROPOSALS).await?;
+            seed.step(&withdraw(z.lead, z.proposal))?;
+            for (s, values) in [(x, [5, 5, 5]), (w, [1, 1, 1])] {
+                admit_with(&mut seed, &s, &both, &both)?;
+                score_all(&mut seed, &s, &both, &values, &[]).await?;
+                seed.by(
+                    COORDINATOR,
+                    Core::CloseStage1 {
+                        proposal: s.proposal,
+                    },
+                )?;
+            }
+            seed.step(&withdraw(x.lead, x.proposal))?;
+            for (s, values) in [(v, [5, 5, 5]), (u, [4, 4, 5])] {
+                admit_with(&mut seed, &s, &both, &both)?;
+                score_all(&mut seed, &s, &both, &values, &[]).await?;
+                rank(&mut seed, &s, &both).await?;
+            }
+            for step in cut_off(
+                R1,
+                cut_off_decision(1),
+                CALL,
+                vec![v.proposal, u.proposal],
+                1,
+                false,
+                ballots(&[R1, R2, R3], Vote::For),
+            ) {
+                seed.step(&step)?;
+            }
+            Ok::<(), String>(())
+        })
+        .unwrap_or_else(|e| panic!("the seed: {e}"));
+        let board = block_on(seed.api(
+            COORDINATOR,
+            ApiMethod::Get,
+            &format!("/calls/{}/board", CALL.raw()),
+            &Value::Null,
+        ))
+        .unwrap_or_else(|e| panic!("the board read: {e}"));
+        let row = |s: Seeded, state: &str, passed: bool| {
+            obj(vec![
+                ("proposal", dec(s.proposal.raw())),
+                ("state", state.into()),
+                ("title", s.title.into()),
+                ("stage1_passed", passed.into()),
+            ])
+        };
+        let want = [
+            row(x, "WITHDRAWN", true),
+            row(z, "WITHDRAWN", false),
+            row(w, "NOT_SELECTED", false),
+            row(v, "IRC_REVIEW", true),
+            row(u, "NOT_SELECTED", true),
+        ];
+        assert_eq!(
+            board.to_compact(),
+            Value::Array(want.into_iter().collect::<Array>()).to_compact()
+        );
     }
 
     /// R-SB-01, ADR-007 (Daniel, 2026-11-16: the plan text reads back in

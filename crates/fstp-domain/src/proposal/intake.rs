@@ -34,7 +34,10 @@
 //!   proposal with origin "submitted" that no later plan supersedes and that
 //!   has its required fields. It needs no guardian record (R-SB-02) and asks
 //!   the vault nothing. It records the ethics declaration and the notice
-//!   version (R-SB-05, R-NG-06) and the transition.
+//!   version (R-SB-05, R-NG-06) and the transition. On a call whose frozen
+//!   rules version includes the applicant declaration it also needs that
+//!   declaration with its wording version, and the fold refuses a
+//!   submission there without one (R-SB-05).
 //! - `Withdraw` takes row 15 from the eight withdrawable states (NOTE 10).
 //!   It records the transition to WITHDRAWN from this lane's own decide, so
 //!   lane L-SOD's contribution ends the Receiving bindings in the same batch
@@ -59,7 +62,9 @@ use crate::command::{Command, Ctx};
 use crate::engine::{FoldError, PolicyScope};
 use crate::id::{CallId, ContentDigest, MilestoneId, PlanVersionId, ProposalId, TextRef};
 use crate::oracle::{Answers, Query};
-use crate::proposal::{EthicsDeclaration, NoticeVersion, PlanOrigin, Task};
+use crate::proposal::{
+    ApplicantDeclaration, DeclarationWording, EthicsDeclaration, NoticeVersion, PlanOrigin, Task,
+};
 use crate::record::{PlanVersionRecorded, Record, Transitioned};
 use crate::refusal::{Refusal, RefusalReason, RuleRef};
 use crate::roles::Role;
@@ -102,6 +107,9 @@ pub(crate) struct Submission {
     pub(crate) ethics: EthicsDeclaration,
     /// The data protection notice version shown (R-NG-06).
     pub(crate) notice: NoticeVersion,
+    /// The applicant declaration with its wording version (R-SB-05),
+    /// or `None` for a submission on a call that did not require it.
+    pub(crate) declaration: Option<ApplicantDeclaration>,
 }
 
 /// Intake part of the proposal store.
@@ -198,7 +206,6 @@ pub(crate) fn plan(state: &State, plan: PlanVersionId) -> Option<&Plan> {
 }
 
 /// The submission of `proposal`, once submitted.
-#[allow(dead_code, reason = "lanes L-LIFE and L-MONEY read submissions")]
 pub(crate) fn submission(state: &State, proposal: ProposalId) -> Option<&Submission> {
     state.proposals.intake.submissions.get(&proposal)
 }
@@ -437,6 +444,14 @@ fn check_plan(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, Re
     })])
 }
 
+/// Whether a submission on `call` must record the applicant declaration
+/// (R-SB-05): the call froze [`crate::record::RulesVersion::APPLICANT_DECLARATION`]
+/// or a later rules version at publication.
+fn requires_declaration(state: &State, call: CallId) -> bool {
+    crate::programme::call(state, call)
+        .is_some_and(crate::programme::CallView::requires_applicant_declaration)
+}
+
 /// Checks a `Submit` and returns its records (DRAFT to SUBMITTED).
 fn check_submit(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, Refusal> {
     let Command::Submit {
@@ -444,6 +459,7 @@ fn check_submit(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, 
         plan,
         ethics,
         notice,
+        declaration,
     } = cmd
     else {
         return Err(wrong_row());
@@ -456,6 +472,13 @@ fn check_submit(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, 
     let call = crate::proposal::draft::proposal_call(state, *proposal).ok_or_else(unknown)?;
     if !crate::programme::is_open_at(state, call, ctx.now) {
         return Err(Refusal::new(RuleRef::Row, RefusalReason::GuardFailed));
+    }
+    let declared = match declaration {
+        Some(d) => d.wording == DeclarationWording::CURRENT,
+        None => !requires_declaration(state, call),
+    };
+    if !declared {
+        return Err(Refusal::new(RuleRef::Rsb05, RefusalReason::GuardFailed));
     }
     let p = state.proposals.intake.plans.get(plan).ok_or_else(unknown)?;
     if p.proposal != *proposal || p.origin != PlanOrigin::Submitted || p.superseded {
@@ -470,6 +493,7 @@ fn check_submit(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, 
             plan: *plan,
             ethics: *ethics,
             notice: *notice,
+            declaration: *declaration,
         },
         Record::Transitioned(Transitioned {
             proposal: *proposal,
@@ -560,6 +584,7 @@ pub(crate) fn apply(state: &mut State, record: &Record) -> Result<(), FoldError>
             plan,
             ethics,
             notice,
+            declaration,
         } => {
             proposal_state(state, *proposal).ok_or(FoldError::UnknownEntity)?;
             let p = state
@@ -572,12 +597,31 @@ pub(crate) fn apply(state: &mut State, record: &Record) -> Result<(), FoldError>
             {
                 return Err(FoldError::Inconsistent);
             }
+            // R-SB-05: `Submit` needs an open call, so the call is published
+            // and its rules are frozen for good. Only the declaration depends
+            // on them: a call published before they were frozen names none,
+            // so its records replay unchanged. A recorded version always
+            // leads to a text.
+            let call = crate::proposal::draft::proposal_call(state, *proposal)
+                .and_then(|c| crate::programme::call(state, c))
+                .ok_or(FoldError::UnknownEntity)?;
+            if call.status() != crate::programme::CallStatus::Published {
+                return Err(FoldError::Inconsistent);
+            }
+            let declared = match declaration {
+                Some(d) => d.wording.is_known(),
+                None => !call.requires_applicant_declaration(),
+            };
+            if !declared {
+                return Err(FoldError::Inconsistent);
+            }
             state.proposals.intake.submissions.insert(
                 *proposal,
                 Submission {
                     plan: *plan,
                     ethics: *ethics,
                     notice: *notice,
+                    declaration: *declaration,
                 },
             );
             Ok(())
@@ -646,6 +690,11 @@ pub(crate) fn fold_transition(state: &mut State, t: &Transitioned) -> Result<(),
         .iter()
         .any(|r| r.row == t.row && r.to == t.to && r.from.contains(&t.from));
     if !known || current != t.from {
+        return Err(FoldError::Inconsistent);
+    }
+    // R-SB-05: every writer records the submission before this transition.
+    // Its fold checked the call and the declaration.
+    if t.row == Row::DraftToSubmitted && submission(state, t.proposal).is_none() {
         return Err(FoldError::Inconsistent);
     }
     // An admission records its decision id on the transition alone, so the

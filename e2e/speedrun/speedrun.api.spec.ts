@@ -36,6 +36,7 @@ test.describe('speedrun at the wire', () => {
     const lead = await Seat.signIn(browser, cell, WHO.lead);
     const pm = await Seat.signIn(browser, cell, WHO.pm);
     const reviewer = await Seat.signIn(browser, cell, WHO.reviewer);
+    const coordinator = await Seat.signIn(browser, cell, WHO.coordinator);
     const signatory = await Seat.signIn(browser, cell, WHO.signatory);
     const finance = await Seat.signIn(browser, cell, WHO.finance);
     const releaser = await Seat.signIn(browser, cell, WHO.releaser);
@@ -75,7 +76,12 @@ test.describe('speedrun at the wire', () => {
 
     // Row 7: the lead signs, the signatory countersigns, GRANTED (I-30).
     await pm.refused('POST', `/contracts/${contract}/signature`, { route: 'wallet_qes' });
-    await lead.ok('POST', `/contracts/${contract}/signature`, { route: 'wallet_qes' });
+    // `contracts.md` Declaration at signature: the lead confirms it for the sent version.
+    const offered = sent.declaration as { version: number; text: string };
+    expect(offered?.text, 'the lead reads the declaration text').toBeTruthy();
+    const versions = sent.versions as ReadonlyArray<{ version: number }>;
+    const declared = { version: versions[versions.length - 1]?.version, wording: offered.version };
+    await lead.ok('POST', `/contracts/${contract}/signature`, { route: 'wallet_qes', declaration: declared });
     await signatory.ok('POST', `/contracts/${contract}/signature`, { route: 'qtsp_remote_qes' });
     expect((await lead.ok('GET', `/grants/${X}/contract`)).status).toBe('effective');
     expect((await pm.ok('GET', `/grants/${X}`)).state).toBe('GRANTED');
@@ -139,8 +145,9 @@ test.describe('speedrun at the wire', () => {
     );
     const request = String(reviewing.find(ready)?.request);
     const line = String(((reviewing.find(ready)?.lines as Json[] | undefined) ?? [])[0]?.line);
+    const milestone = String(((reviewing.find(ready)?.lines as Json[] | undefined) ?? [])[0]?.milestone);
 
-    // Row 11: line review, payment approval, release, paid (I-05, I-31, I-33).
+    // Row 11: line review, deliverable acceptance, milestone acceptance, payment approval, release, paid (I-05, I-31, I-33).
     await lead.refused('POST', `/payment-requests/${request}/lines/${line}/decision`, {
       approved: '60000.00',
       currency: 'EUR',
@@ -149,6 +156,18 @@ test.describe('speedrun at the wire', () => {
       approved: '60000.00',
       currency: 'EUR',
     });
+    // R-PR-13, I-98: approval waits for the committee to accept the deliverables.
+    await finance.refused('POST', `/payment-requests/${request}/approval`, {});
+    const deliverables = `/payment-requests/${request}/milestones/${milestone}/deliverables`;
+    await lead.refused('POST', deliverables, { outcome: { type: 'Accepted' } });
+    await reviewer.ok('POST', deliverables, { outcome: { type: 'Accepted' } });
+    // R-PR-14, I-99: then the FSTP coordinator accepts the milestones, and only then can
+    // finance approve. SoD-20: the coordinator cannot approve.
+    await finance.refused('POST', `/payment-requests/${request}/approval`, {});
+    const acceptance = `/payment-requests/${request}/milestone-acceptance`;
+    await finance.refused('POST', acceptance, {});
+    await coordinator.ok('POST', acceptance, {});
+    await coordinator.refused('POST', `/payment-requests/${request}/approval`, {});
     await finance.ok('POST', `/payment-requests/${request}/approval`, {});
     // I-33: the bank hold has not elapsed, so the release is refused.
     await releaser.refused('POST', `/payment-requests/${request}/release`, {});

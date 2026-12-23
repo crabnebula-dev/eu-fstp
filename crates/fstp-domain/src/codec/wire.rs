@@ -566,7 +566,10 @@ pub(crate) use newtype_wire;
 
 /// `Wire` for an enum with data, as an object with a [`TAG`] member.
 ///
-/// - `fields`: a struct-like variant whose fields become members.
+/// - `fields`: a struct-like variant whose fields become members. Names
+///   after a `;` are added members of `Option` fields, as in
+///   [`Flat::ADDED`]: absent when `None`, so a value written before the
+///   member existed decodes unchanged with `None`.
 /// - `money`: the same, plus a [`CURRENCY`] member that its amounts decode with.
 /// - `tuple`: a one-field variant, whose field becomes the named member.
 /// - `flat`: a one-field variant over a [`Flat`] payload, whose fields become members.
@@ -576,7 +579,7 @@ pub(crate) use newtype_wire;
 macro_rules! tagged_enum {
     (
         $e:ident;
-        fields { $( $v:ident { $($f:ident),* } ),* $(,)? }
+        fields { $( $v:ident { $($f:ident),* $(; $($a:ident),+)? } ),* $(,)? }
         money { $( $mv:ident { $($mf:ident),* } ),* $(,)? }
         tuple { $( $tv:ident ( $tf:ident ) ),* $(,)? }
         flat { $( $nv:ident ( $nt:ty ) ),* $(,)? }
@@ -585,10 +588,11 @@ macro_rules! tagged_enum {
         impl $crate::codec::wire::Wire for $e {
             fn put(&self) -> fstp_json::Value {
                 match self {
-                    $( $e::$v { $($f),* } => {
+                    $( $e::$v { $($f,)* $($($a,)+)? } => {
                         #[allow(unused_mut)]
                         let mut o = $crate::codec::wire::tagged(stringify!($v));
                         $( let _ = o.insert(stringify!($f), $crate::codec::wire::Wire::put($f)); )*
+                        $($( $crate::codec::wire::put_added(&mut o, stringify!($a), $a.as_ref()); )+)?
                         fstp_json::Value::Object(o)
                     } )*
                     $( $e::$mv { $($mf),* } => {
@@ -637,8 +641,15 @@ macro_rules! tagged_enum {
                 use $crate::codec::wire::{CURRENCY, Cx, TAG, fields};
                 let tag = $crate::codec::wire::tag_of(v)?;
                 $( if tag == stringify!($v) {
-                    let f = fields(v, &[&[TAG], &[$(stringify!($f)),*]])?;
-                    return Ok($e::$v { $( $f: f.get(stringify!($f), cx)?, )* });
+                    let f = $crate::codec::wire::fields_with(
+                        v,
+                        &[&[TAG], &[$(stringify!($f)),*]],
+                        &[$($(stringify!($a)),+)?],
+                    )?;
+                    return Ok($e::$v {
+                        $( $f: f.get(stringify!($f), cx)?, )*
+                        $($( $a: f.added(stringify!($a), cx)?, )+)?
+                    });
                 } )*
                 $( if tag == stringify!($mv) {
                     let f = fields(v, &[&[TAG, CURRENCY], &[$(stringify!($mf)),*]])?;

@@ -34,7 +34,7 @@ Body:
 >
 > If you did not expect this invitation, you can ignore this message. No account is created unless you accept.
 >
-> This message was sent by the FSTP platform, operated by CrabNebula Ltd, on behalf of the organisation that runs the programme.
+> This message was sent by the FSTP platform, operated by CrabNebula Ltd., on behalf of the organisation that runs the programme.
 
 TODO(legal): whether an invitation email must identify the sender organisation by name. The code forbids naming it today (I-27), so the last line names the platform operator only.
 

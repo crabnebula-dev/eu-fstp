@@ -80,7 +80,7 @@ NOTE 14: The minor flag at the NEGOTIATION gate (decided 2026-10-28). The flag n
 | --- | --- |
 | DRAFT | Call text and criteria being drafted. |
 | APPROVED | Publication approved by a person other than its drafter (R-PC-03). An edit to the call text, P-01 or P-09 after approval revokes the approval, and the call returns to DRAFT (confirmed 2026-10-25). |
-| PUBLISHED | Published with a frozen policy version (R-PC-02, I-12). |
+| PUBLISHED | Published with a frozen policy version (R-PC-02, I-12). Publication is refused unless the call stays open for at least P-81, counted from the later of publication and its opening time to its deadline. |
 
 Open and closed are not states. A published call is open from its opening time until its deadline, and closed afterwards (decided 2026-10-25).
 

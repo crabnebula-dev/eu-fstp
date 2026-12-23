@@ -670,6 +670,10 @@ const CALL_LISTER: &[RoleOrApplicant] = &[
     R(Role::TenantAdmin),
 ];
 const COORDINATOR: &[RoleOrApplicant] = &[R(Role::FstpCoordinator)];
+/// The readers of a payment request with its evidence: the assigned
+/// reviewer (R-PR-08) and the FSTP coordinator (R-PR-14).
+const REQUEST_EVIDENCE_READERS: &[RoleOrApplicant] =
+    &[R(Role::CommitteeMember), R(Role::FstpCoordinator)];
 const NEW_APPLICANT: &[RoleOrApplicant] = &[
     NoBinding,
     R(Role::Applicant),
@@ -2059,7 +2063,7 @@ pub const OPS: &[OpSpec] = &[
     .acting(LEAD)
     .tool(
         "fstp_submit_proposal",
-        "Submit a proposal. This is a binding action.",
+        "Submit a proposal. This is a binding action. The declaration member is an object whose wording member is the version number of the applicant declaration. For a draft, fstp_get_my_proposal returns that declaration with its text and version. Show the text to the applicant before submitting.",
         &IN_PROPOSAL_BODY,
         Scope::ProposalsBinding,
     ),
@@ -2878,12 +2882,13 @@ pub const OPS: &[OpSpec] = &[
     .acting(LEAD),
     // Lane m5/polish-access (2026-11-12): the assigned reviewer's line
     // review view (R-PR-08). Web only, as `payment.review_line` is (I-85).
+    // The FSTP coordinator reads the same view (R-PR-14, issue #125).
     OpSpec::read(
         "payment.line_review_view",
         RK::GetLineReview,
         "/grants/{proposal}/payment-requests/{request}/line-review",
     )
-    .acting(REVIEWER),
+    .acting(REQUEST_EVIDENCE_READERS),
     OpSpec::command(
         "payment.review_line",
         CK::AcceptLine,
@@ -2898,6 +2903,22 @@ pub const OPS: &[OpSpec] = &[
         "/payment-requests/{request}/changes",
     )
     .acting(REVIEWER),
+    // R-PR-13, I-98: the committee outcome on one milestone's deliverables.
+    OpSpec::command(
+        "payment.decide_deliverables",
+        CK::DecideDeliverables,
+        Post,
+        "/payment-requests/{request}/milestones/{milestone}/deliverables",
+    )
+    .acting(REVIEWER),
+    // R-PR-14, I-99: the FSTP coordinator accepts the request's milestones.
+    OpSpec::command(
+        "payment.accept_milestones",
+        CK::AcceptMilestones,
+        Post,
+        "/payment-requests/{request}/milestone-acceptance",
+    )
+    .acting(COORDINATOR),
     OpSpec::command(
         "payment.approve",
         CK::ApprovePayment,

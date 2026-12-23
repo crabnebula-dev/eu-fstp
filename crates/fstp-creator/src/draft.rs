@@ -33,8 +33,8 @@ use fstp_domain::state::{State, UsedId};
 use fstp_guide::StoredTexts;
 use fstp_programme::kinds::{Keyed, KnockOut};
 use fstp_programme::{
-    CompileIds, FIELDS, Field, FieldId, FieldKind, FieldValue, FunderProfile, Narrative,
-    ProgrammeSpec, StoredText, Template, compile,
+    CompileError, CompileIds, FIELDS, Field, FieldId, FieldKind, FieldValue, FunderProfile,
+    Narrative, OpenPeriodRefusal, ProgrammeSpec, StoredText, Template, check_open_period, compile,
 };
 
 use crate::decide::CreatorRefusal;
@@ -66,12 +66,22 @@ pub(crate) fn kind(field: FieldId) -> Option<FieldKind> {
     field.spec().map(|s| s.kind)
 }
 
-/// The shipped template `template` at `version`, if one ships.
+/// The shipped template `template` at `version`, if one ever shipped. A
+/// start in the ledger may name an older version.
 pub(crate) fn shipped_template(template: TemplateId, version: u32) -> Option<Template> {
-    fstp_programme::shipped_templates()
+    fstp_programme::shipped_template_versions()
         .ok()?
         .into_iter()
         .find(|t| t.id.raw() == template.raw() && t.version.get() == version)
+}
+
+/// Whether the catalogue offers `template` at `version` to a new start.
+/// Only the current version of a shipped template is offered.
+pub(crate) fn is_offered(template: TemplateId, version: u32) -> bool {
+    fstp_programme::shipped_templates().is_ok_and(|ts| {
+        ts.iter()
+            .any(|t| t.id.raw() == template.raw() && t.version.get() == version)
+    })
 }
 
 /// Whether `template` names a shipped template at any version, so a
@@ -265,7 +275,15 @@ fn next_version(
         profile,
         CompileIds::new(head.programme, version, Some(head.id)),
     )
-    .map_err(|_| CreatorRefusal::NothingToSave)?;
+    .map_err(|e| match e {
+        CompileError::OpenPeriodBelowProfile => {
+            CreatorRefusal::OpenPeriod(OpenPeriodRefusal::BelowProfile)
+        }
+        CompileError::CurrencyNotInProfile
+        | CompileError::ProfileMismatch
+        | CompileError::NoPlaceholder(_)
+        | CompileError::Invalid(_) => CreatorRefusal::NothingToSave,
+    })?;
     if !compiled.ledger_ready() {
         return Err(CreatorRefusal::NothingToSave);
     }
@@ -337,6 +355,8 @@ pub(crate) fn start_policy(
             if s.currency != head.currency || !same_profile {
                 return Err(CreatorRefusal::NothingToSave);
             }
+            // P-81 NOTE 11: before a restart could fill a source's gap.
+            check_open_period(s).map_err(CreatorRefusal::OpenPeriod)?;
             let saved_policy = draft
                 .fields()
                 .keys()

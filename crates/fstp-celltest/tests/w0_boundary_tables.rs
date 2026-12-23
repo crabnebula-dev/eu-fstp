@@ -243,7 +243,7 @@ fn i19_field_class_allowlist_is_the_reviewed_closed_set() {
 }
 
 /// Design section 4.4, transcribed: schema, table, columns.
-const CP_TABLES: [(&str, &str, &[&str]); 9] = [
+const CP_TABLES: [(&str, &str, &[&str]); 12] = [
     (
         "cp",
         "cluster",
@@ -300,7 +300,56 @@ const CP_TABLES: [(&str, &str, &[&str]); 9] = [
     (
         "cp",
         "job",
-        &["id", "cluster_id", "kind", "state", "approved_by", "at"],
+        &[
+            "id",
+            "cluster_id",
+            "kind",
+            "state",
+            "approved_by",
+            "at",
+            "digest",
+            "cell_id",
+            "second_by",
+        ],
+    ),
+    // ADR-011 record of 2026-12-21, design section 4.4 as amended that day.
+    (
+        "cp",
+        "job_event",
+        &[
+            "seq",
+            "event",
+            "digest",
+            "staff",
+            "second_by",
+            "request",
+            "step",
+            "cluster_id",
+            "db",
+            "count",
+            "at",
+        ],
+    ),
+    (
+        "cp",
+        "job_approval",
+        &[
+            "id",
+            "staff",
+            "at",
+            "batch",
+            "issued_at",
+            "nonce",
+            "cred_id",
+            "authenticator_data",
+            "client_data",
+            "signature",
+        ],
+    ),
+    (
+        "cp",
+        "job_approval_digest",
+        &["approval_id", "position", "digest", "open"],
     ),
 ];
 

@@ -34,6 +34,7 @@
 mod compile;
 mod impact;
 pub mod kinds;
+mod open_period;
 mod profile;
 mod spec;
 mod template;
@@ -47,6 +48,7 @@ pub use impact::{
     CallFacts, CallImpact, CorrigendumNeed, ImpactEffect, ImpactError, ProgrammeEffect,
     PublishedLimits, affected, affected_calls, call_facts, impact, impact_on, programme_effects,
 };
+pub use open_period::{OpenPeriodRefusal, check_open_period};
 pub use profile::FunderProfile;
 pub use spec::{
     CommsStep, ContractStep, DecodeError, EligibilityStep, EvaluationStep, FIELDS, Field, FieldId,
@@ -56,6 +58,6 @@ pub use spec::{
 };
 pub use template::{
     Fixture, Publisher, SUPERSAFE_FIXTURE, SUPERSAFE_TEMPLATE, Template, TemplateId,
-    decode_fixture, shipped_templates, supersafe_fixture, template_text,
+    decode_fixture, shipped_template_versions, shipped_templates, supersafe_fixture, template_text,
 };
-pub use value::{INLINE_TEXT, Narrative, StoredText};
+pub use value::{DeliverableAcceptances, INLINE_TEXT, Narrative, StoredText};

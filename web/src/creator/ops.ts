@@ -126,7 +126,20 @@ export function anyObject(v: unknown): boolean {
  * such as P-05 and P-58 of I-50 at save (Daniel's answer of 2026-10-31,
  * M4 design section 15.0), lists each as `P-05 60000.01`.
  */
-function refusedText(rule: string | null, values: Readonly<Record<string, string>> | undefined): string {
+export function refusedText(rule: string | null, values: Readonly<Record<string, string>> | undefined): string {
+  if (rule === "P-81") {
+    // The call would close too soon, the saved minimum is below the funder
+    // profile's, or the stored one does not read. No other role could do it
+    // either, so the line on the person's roles is left out.
+    switch (values?.["P-81"]) {
+      case "unreadable":
+        return t.label("outcome.open_period_unreadable");
+      case "below_profile":
+        return t.label("outcome.open_period_below_profile");
+      default:
+        return t.label("outcome.open_period");
+    }
+  }
   const base = refusalOf(rule, values);
   // Daniel, 2026-11-14: with many roles, a refusal says which roles the
   // person acts in, so a page opened in the wrong role is plain to see.

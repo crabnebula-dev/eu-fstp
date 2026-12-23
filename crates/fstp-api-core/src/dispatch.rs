@@ -87,7 +87,8 @@
 //!   of a plan the lead recorded first through `proposal.record_plan`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::future::Future;
+use std::future::{Future, ready};
+use std::pin::Pin;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use fstp_access::{
@@ -828,32 +829,54 @@ async fn steps<P: Seams>(call: &Call<'_, P>, op: &Op) -> Result<OpResult, ApiErr
     }
     // Step 4.
     rate_limits(call)?;
+    by_kind(call, op, verdict).await
+}
+
+/// The result of one call, on the heap.
+type OpFuture<'a> = Pin<Box<dyn Future<Output = Result<OpResult, ApiError>> + Send + 'a>>;
+
+/// Step 5 onwards for the operation's kind, as a boxed future (issue 85).
+///
+/// This is a plain function, so its stack frame is gone before the
+/// kind's future is first polled. Inside the `async fn` [`steps`], every
+/// kind's future shared one state, and a debug build reserved that whole
+/// state on the worker stack on each poll, under the kind's own frames.
+fn by_kind<'a, P: Seams>(
+    call: &'a Call<'_, P>,
+    op: &'a Op,
+    verdict: ChannelVerdict,
+) -> OpFuture<'a> {
+    let spec = call.spec;
     match spec.kind {
-        OpKind::Command(_) => command(call, op, verdict).await,
-        OpKind::Read(kind) => read(call, op, kind).await,
-        OpKind::Pending(PendingKind::Confirm) => confirm(call, op).await,
-        OpKind::Pending(PendingKind::Discard) => discard(call, op).await,
-        OpKind::Agent(kind) => agent(call, op, kind).await,
-        OpKind::M3Port(kind) => m3_port(call, op, kind).await,
+        OpKind::Command(_) => Box::pin(command(call, op, verdict)),
+        OpKind::Read(kind) => Box::pin(read(call, op, kind)),
+        OpKind::Pending(PendingKind::Confirm) => Box::pin(confirm(call, op)),
+        OpKind::Pending(PendingKind::Discard) => Box::pin(discard(call, op)),
+        OpKind::Agent(kind) => Box::pin(agent(call, op, kind)),
+        OpKind::M3Port(kind) => Box::pin(m3_port(call, op, kind)),
         OpKind::Creator(_) | OpKind::Bridge(_) | OpKind::Import(_) => {
-            creator_ops::command(call, op, verdict, None).await
+            Box::pin(creator_ops::command(call, op, verdict, None))
         }
-        OpKind::Tenant(kind) => tenant::command(call, op, kind, verdict, None).await,
-        OpKind::Finding(fstp_access::FindingKind::Mark) => finding_mark(call, op).await,
-        OpKind::Finding(fstp_access::FindingKind::RequestRerun) => finding_rerun(call, op).await,
-        OpKind::Finding(fstp_access::FindingKind::RecordClient) => assess::submit(call, op).await,
+        OpKind::Tenant(kind) => Box::pin(tenant::command(call, op, kind, verdict, None)),
+        OpKind::Finding(fstp_access::FindingKind::Mark) => Box::pin(finding_mark(call, op)),
+        OpKind::Finding(fstp_access::FindingKind::RequestRerun) => {
+            Box::pin(finding_rerun(call, op))
+        }
+        OpKind::Finding(fstp_access::FindingKind::RecordClient) => {
+            Box::pin(assess::submit(call, op))
+        }
         OpKind::Finding(fstp_access::FindingKind::ReleaseIntegrity) => {
-            integrity::release(call, op).await
+            Box::pin(integrity::release(call, op))
         }
         // `Record`, `Regenerate` and `RecordRefusals` are the assessor's,
         // through no route.
-        OpKind::Finding(_) => Err(call.refuse(ApiError::NotImplemented(
+        OpKind::Finding(_) => Box::pin(ready(Err(call.refuse(ApiError::NotImplemented(
             "a finding command that only the assessor issues",
-        ))),
-        OpKind::Public(kind) => public::read(call, op, kind).await,
-        OpKind::Grant(kind) => grant::command(call, op, kind).await,
+        ))))),
+        OpKind::Public(kind) => Box::pin(public::read(call, op, kind)),
+        OpKind::Grant(kind) => Box::pin(grant::command(call, op, kind)),
         OpKind::Batch(fstp_access::BatchKind::Assignments) => {
-            assign_batch::command(call, op, verdict).await
+            Box::pin(assign_batch::command(call, op, verdict))
         }
     }
 }
@@ -2073,6 +2096,11 @@ async fn read<P: Seams>(call: &Call<'_, P>, op: &Op, kind: ReadKind) -> Result<O
             if mine.state == "INELIGIBLE" {
                 mine.knock_out_reason = knock_out_reason(call, p, &clearance).await;
             }
+            // R-SB-05, ADR-036 section 10: the submission names the version
+            // of the text read here.
+            if mine.state == "DRAFT" {
+                mine.declaration = Some(fstp_report::pending_wording::APPLICANT_DECLARATION);
+            }
             // R-AU-01, I-84: the team's read of its own proposal appends a
             // `ContentRead` through every channel (design section 3.8).
             let seq = append_content_read(call, p).await?;
@@ -2152,7 +2180,7 @@ async fn read<P: Seams>(call: &Call<'_, P>, op: &Op, kind: ReadKind) -> Result<O
             let knock_out = knock_out_criteria(call, c).await?;
             // The intake holds the proposals awaiting their knock-out, and those
             // its knock-out made INELIGIBLE (R-EV-01).
-            let proposals = proposal_rows(call, c, &clearance, |s| {
+            let proposals = proposal_rows(call, c, &clearance, |s, _| {
                 matches!(
                     s,
                     fstp_domain::StateTag::Submitted | fstp_domain::StateTag::Ineligible
@@ -2178,11 +2206,19 @@ async fn read<P: Seams>(call: &Call<'_, P>, op: &Op, kind: ReadKind) -> Result<O
         }
         ReadKind::GetCallBoard => {
             let c = call_param(call, op)?;
+            let core = &call.state.core;
+            let rows = proposal_rows(call, c, &clearance, on_board).await?;
             ReadModel::Board(
-                proposal_rows(call, c, &clearance, |s| {
-                    !matches!(s, fstp_domain::StateTag::Draft)
-                })
-                .await?,
+                rows.into_iter()
+                    .map(|row| crate::views::BoardRow {
+                        stage1_passed: fstp_domain::view::stage1_passed(
+                            core,
+                            ProposalId::from_raw(row.proposal),
+                        )
+                        .unwrap_or(false),
+                        row,
+                    })
+                    .collect(),
             )
         }
         ReadKind::ListNotifiableConflicts => {
@@ -2327,9 +2363,11 @@ async fn read<P: Seams>(call: &Call<'_, P>, op: &Op, kind: ReadKind) -> Result<O
         ReadKind::GetGrant
         | ReadKind::GetContract
         | ReadKind::GetPaymentStatus
-        | ReadKind::ListMyPaymentQueue => {
-            ReadModel::Grant(grant::read(call, op, kind).map_err(|e| call.refuse(e))?)
-        }
+        | ReadKind::ListMyPaymentQueue => ReadModel::Grant(
+            grant::read(call, op, kind, &clearance)
+                .await
+                .map_err(|e| call.refuse(e))?,
+        ),
         // M5 reads follow-up: the caller's own lists, each row judged as
         // `grant.overview` or `contract.view` (R-AC-01, D11).
         ReadKind::ListMyGrants | ReadKind::ListMyContractsToSign => {
@@ -2346,10 +2384,12 @@ async fn read<P: Seams>(call: &Call<'_, P>, op: &Op, kind: ReadKind) -> Result<O
             ReadModel::Grant(publicity::view(call, p).await)
         }
         // Lane m5/polish-access: the assigned reviewer's line review view
-        // (R-PR-08).
+        // (R-PR-08), which the FSTP coordinator reads too (R-PR-14).
         ReadKind::GetLineReview => {
             let p = proposal_param(call, op)?;
-            ReadModel::Grant(grant_lists::line_review(call, op, p).map_err(|e| call.refuse(e))?)
+            ReadModel::Grant(
+                grant_lists::line_review(call, op, p, &clearance).map_err(|e| call.refuse(e))?,
+            )
         }
         // M6 lane L6-API, M6 design section 6: the tenant admin's mail
         // relay and delivery log.
@@ -2560,6 +2600,7 @@ fn own_proposals(
             role,
             title: None,
             knock_out_reason: None,
+            declaration: None,
         });
     }
     out
@@ -3938,21 +3979,29 @@ async fn knock_out_criteria<P: Seams>(
     Ok(out)
 }
 
-/// Every proposal of call `c` whose state `keep` admits, in id order,
-/// with its submitted title. A row whose submitted content this core does
-/// not hold fails the read closed (`content.rs`).
+/// Whether a proposal in state `tag` is a row of the call board: every
+/// submitted proposal. A draft is not, and neither is a draft withdrawn
+/// before submission (NOTE 10), which has no submitted title.
+fn on_board(tag: fstp_domain::StateTag, submitted: bool) -> bool {
+    submitted && tag != fstp_domain::StateTag::Draft
+}
+
+/// Every proposal of call `c` that `keep` admits by its state and by
+/// whether it was ever submitted, in id order, with its submitted title.
+/// A row whose submitted content this core does not hold fails the read
+/// closed (`content.rs`).
 async fn proposal_rows<P: Seams>(
     call: &Call<'_, P>,
     c: CallId,
     clearance: &fstp_access::ReadClearance,
-    keep: impl Fn(fstp_domain::StateTag) -> bool,
+    keep: impl Fn(fstp_domain::StateTag, bool) -> bool,
 ) -> Result<Vec<crate::views::ProposalRow>, ApiError> {
     let mut out = Vec::new();
     for p in proposals_of_call(&call.state, c) {
         let Some(tag) = fstp_domain::view::proposal_state(&call.state.core, p) else {
             continue;
         };
-        if !keep(tag) {
+        if !keep(tag, fstp_domain::view::submitted(&call.state.core, p)) {
             continue;
         }
         let title = submitted_content(call, p, clearance).await?.title;
@@ -5087,6 +5136,19 @@ mod tests {
     use super::*;
     use fstp_json::ToJson;
 
+    /// R-EV-01, NOTE 3, NOTE 10: the board lists every submitted proposal,
+    /// a withdrawn one included, and no draft, whether withdrawn or not.
+    #[test]
+    fn r_ev_01_note_3_board_rows_are_the_submitted_proposals() {
+        use fstp_domain::StateTag as S;
+        assert!(on_board(S::Withdrawn, true), "withdrawn after submission");
+        assert!(!on_board(S::Withdrawn, false), "withdrawn as a draft");
+        assert!(!on_board(S::Draft, false), "a draft");
+        for s in [S::Stage1, S::Stage2, S::NotSelected, S::Ranked] {
+            assert!(on_board(s, true), "{s:?}");
+        }
+    }
+
     /// M10 F-006, I-17 (ADR-033): a display name is a handle whole and by
     /// each word of two characters or more. A lowercase particle beside a
     /// capitalised word is no handle. Synthetic names only.
@@ -5198,6 +5260,34 @@ mod tests {
         let _ = want.insert("rule", fstp_json::Value::from("I-50"));
         let _ = want.insert("values", fstp_json::Value::Object(values));
         assert_eq!(e.to_json(), fstp_json::Value::Object(want));
+    }
+
+    /// P-81, issue #102: the refusal of a minimum open period that does not
+    /// read differs in its JSON body from the refusal of a short period.
+    #[test]
+    fn p81_api_refusal_tells_each_cause_apart() {
+        let rule = RuleRef::Param(fstp_domain::rules::ParamId::P81);
+        let short = refusal(Refusal::new(rule, fstp_domain::RefusalReason::GuardFailed));
+        let unreadable = refusal(
+            Refusal::new(rule, fstp_domain::RefusalReason::InvalidValue)
+                .naming(fstp_domain::RefusalDetail::MinimumOpenPeriodUnreadable),
+        );
+        assert_eq!(
+            fstp_json::to_canonical(&short.to_json()).unwrap(),
+            r#"{"code":"refused","rule":"P-81"}"#
+        );
+        assert_eq!(
+            fstp_json::to_canonical(&unreadable.to_json()).unwrap(),
+            r#"{"code":"refused","rule":"P-81","values":{"P-81":"unreadable"}}"#
+        );
+        let below = refusal(
+            Refusal::new(rule, fstp_domain::RefusalReason::InvalidValue)
+                .naming(fstp_domain::RefusalDetail::MinimumOpenPeriodBelowProfile),
+        );
+        assert_eq!(
+            fstp_json::to_canonical(&below.to_json()).unwrap(),
+            r#"{"code":"refused","rule":"P-81","values":{"P-81":"below_profile"}}"#
+        );
     }
 
     /// R-EV-08, TH-26, change D5: dispatch answers `committee.open_round`

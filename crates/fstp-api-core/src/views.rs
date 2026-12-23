@@ -55,17 +55,45 @@ pub struct ProposalRow {
     pub title: String,
 }
 
-impl ToJson for ProposalRow {
-    fn to_json(&self) -> Value {
-        object(vec![
+impl ProposalRow {
+    fn members(&self) -> Vec<(&'static str, Value)> {
+        vec![
             ("proposal", dec(self.proposal)),
             ("state", Value::from(self.state)),
             ("title", Value::from(self.title.as_str())),
-        ])
+        ]
+    }
+}
+
+impl ToJson for ProposalRow {
+    fn to_json(&self) -> Value {
+        object(self.members())
     }
 }
 
 impl McpSafe for ProposalRow {}
+
+/// One proposal of the call board (`call.board`): the [`ProposalRow`]
+/// and whether its recorded stage 1 close passed P-02. It stays true
+/// after the proposal moves on, is withdrawn or is ranked below the
+/// cut-off, so the board counts every selection (R-EV-01, NOTE 3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoardRow {
+    /// The proposal, its state and its title.
+    pub row: ProposalRow,
+    /// Whether its recorded stage 1 close passed.
+    pub stage1_passed: bool,
+}
+
+impl ToJson for BoardRow {
+    fn to_json(&self) -> Value {
+        let mut members = self.row.members();
+        members.push(("stage1_passed", Value::Bool(self.stage1_passed)));
+        object(members)
+    }
+}
+
+impl McpSafe for BoardRow {}
 
 /// One P-09 knock-out criterion, in P-09 order.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -20,7 +20,7 @@ use std::num::{NonZeroU8, NonZeroU16};
 use fstp_domain::id::{ContentDigest, TextId, TextRef};
 use fstp_domain::policy::{EffectiveScoreRule, McpBindingActions, ReadAccess, ReviewerAnonymity};
 use fstp_domain::roles::CoolingOff;
-use fstp_domain::time::Days;
+use fstp_domain::time::{Days, Months};
 use fstp_json::typed::{expect_object, reject_unknown};
 use fstp_json::{FromJson, FromJsonError, FromJsonErrorKind, Number, Object, Value};
 use fstp_money::{
@@ -246,6 +246,25 @@ impl Codec for Days {
     }
 }
 
+impl Codec for Months {
+    /// `{"months": n}`, calendar months (P-81).
+    fn decode(v: &Value, _: Currency) -> Result<Months, FromJsonError> {
+        let o = object(v, &["months"])?;
+        match o.get("months") {
+            Some(n) => integer::<u8>(n)
+                .map(Months::new)
+                .map_err(|e| e.at_field("months")),
+            None => Err(FromJsonError::new(FromJsonErrorKind::MissingField).at_field("months")),
+        }
+    }
+    fn encode(&self) -> Value {
+        obj(vec![("months", Value::Number(Number::from(self.get())))])
+    }
+    fn placeholder(_: Currency) -> Option<Months> {
+        Some(Months::new(0))
+    }
+}
+
 /// A plain `u16`, as a member of a larger value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct U16(pub(crate) u16);
@@ -259,6 +278,25 @@ impl Codec for U16 {
     }
     fn placeholder(_: Currency) -> Option<U16> {
         Some(U16(0))
+    }
+}
+
+/// The P-80 count of assigned reviewers who must accept a milestone's
+/// deliverables. 0 means that the programme has no committee review of
+/// payment requests (R-PR-13, I-98).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DeliverableAcceptances(pub u16);
+
+impl Codec for DeliverableAcceptances {
+    fn decode(v: &Value, _: Currency) -> Result<DeliverableAcceptances, FromJsonError> {
+        integer::<u16>(v).map(DeliverableAcceptances)
+    }
+    fn encode(&self) -> Value {
+        Value::Number(Number::from(self.0))
+    }
+    /// The default of 1, so a filled gap never turns the review off.
+    fn placeholder(_: Currency) -> Option<DeliverableAcceptances> {
+        Some(DeliverableAcceptances(1))
     }
 }
 

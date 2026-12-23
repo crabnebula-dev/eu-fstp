@@ -1338,7 +1338,11 @@ fn submit(w: &mut Pg<'_>, lead: AccountId, x: ProposalId) {
         lead,
         "POST",
         &format!("/proposals/{}/submission", x.raw()),
-        &obj(vec![("ethics", s("none")), ("notice_version", s("1"))]),
+        &obj(vec![
+            ("ethics", s("none")),
+            ("notice_version", s("1")),
+            ("declaration_version", s("1")),
+        ]),
     );
 }
 

@@ -147,16 +147,23 @@ fn r_ng_03_d11_determination_view_is_the_assigned_reviewers_in_negotiation() {
 }
 
 /// R-PR-08, D11, R-AC-01, I-03, R-CF-02, I-86 (lane m5/polish-access):
-/// the line review view is the assigned reviewer's alone, declared free
-/// of conflict, and open only while the grant is IN_EXECUTION. Every
-/// other state is a judged refusal. The dispatch narrows it further to a
-/// request in UNDER_REVIEW. It is web only, as `payment.review_line` is
+/// the line review view is the assigned reviewer's, declared free of
+/// conflict, and the conflict-free FSTP coordinator's (R-PR-14, issue
+/// #125). It is open only while the grant is IN_EXECUTION. Every other
+/// state is a judged refusal. The dispatch narrows the reviewer further to
+/// a request that waits for them. It is web only, as `payment.review_line` is
 /// (I-85). Its reply carries the request, its lines, their evidence and
 /// the checks, and nothing about bank details, accounts or the grant.
 #[test]
-fn r_pr_08_d11_line_review_view_is_the_assigned_reviewers_in_execution() {
+fn r_pr_08_r_pr_14_d11_line_review_view_is_the_reviewers_and_coordinators_in_execution() {
     let (rule, open) = read_rule(ReadKind::GetLineReview).expect("a rule");
-    assert_eq!(rule, ReadRule::ProposalReviewer);
+    assert_eq!(
+        rule,
+        ReadRule::AnyOf(&[
+            ReadRule::ProposalReviewer,
+            ReadRule::UnconflictedCoordinator
+        ])
+    );
     assert_eq!(open, &[StateTag::InExecution]);
     assert!(ReadKind::ALL.contains(&ReadKind::GetLineReview));
     let spec = op("payment.line_review_view").expect("in the registry");
@@ -172,6 +179,7 @@ fn r_pr_08_d11_line_review_view_is_the_assigned_reviewers_in_execution() {
         "\"status\"",
         "\"submission_checks\"",
         "\"acceptance_checks\"",
+        "\"can_decide\"",
         "\"lines\"",
         "\"requested\"",
         "\"approved\"",

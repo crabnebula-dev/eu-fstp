@@ -19,6 +19,8 @@
 //!    refusal, 401 for an ended session). Every session route reaches the
 //!    gate before it reads or changes anything (TH-05).
 
+use std::future::{Future, ready};
+use std::pin::Pin;
 use std::sync::Arc;
 
 use fstp_auth::{EnabledMethods, SessionView};
@@ -285,12 +287,22 @@ pub(crate) fn exec_failed(e: &ExecError) -> Reply {
             if let Some(id) = r.rule.spec_id() {
                 o.insert("rule", Value::String(id.to_owned()));
             }
-            if let Some(fstp_domain::RefusalDetail::CapAboveCeiling { p05, p58 }) = r.detail {
-                // I-50 at save names both values as ADR-006 strings
-                // (Daniel's answer of 2026-10-31, M4 design section 15.0).
+            if let Some(detail) = r.detail {
                 let mut v = Object::with_capacity(2);
-                v.insert("P-05", Value::String(p05.amount().to_string()));
-                v.insert("P-58", Value::String(p58.amount().to_string()));
+                match detail {
+                    // I-50 at save names both values as ADR-006 strings
+                    // (Daniel's answer of 2026-10-31, M4 design section 15.0).
+                    fstp_domain::RefusalDetail::CapAboveCeiling { p05, p58 } => {
+                        v.insert("P-05", Value::String(p05.amount().to_string()));
+                        v.insert("P-58", Value::String(p58.amount().to_string()));
+                    }
+                    fstp_domain::RefusalDetail::MinimumOpenPeriodUnreadable => {
+                        v.insert("P-81", Value::String("unreadable".to_owned()));
+                    }
+                    fstp_domain::RefusalDetail::MinimumOpenPeriodBelowProfile => {
+                        v.insert("P-81", Value::String("below_profile".to_owned()));
+                    }
+                }
                 o.insert("values", Value::Object(v));
             }
             Reply {
@@ -365,7 +377,7 @@ async fn shared_checks<B: Backend>(ctx: &Ctx<B>, route: &'static Route, req: Req
     } else {
         None
     };
-    dispatch(ctx, route, &req, caller).await
+    dispatch(ctx, route, &req, caller.as_ref()).await
 }
 
 /// ADR-024, issue 6 M8, H-21, TH-21: the per-peer limits of the public
@@ -455,55 +467,64 @@ async fn caller<B: Backend>(ctx: &Ctx<B>, req: &Request) -> Result<Caller, Reply
     Ok(Caller { row, view })
 }
 
-async fn dispatch<B: Backend>(
-    ctx: &Ctx<B>,
+/// A route handler's future, on the heap.
+type RouteFuture<'a> = Pin<Box<dyn Future<Output = Reply> + Send + 'a>>;
+
+/// The handler of `route`, as a boxed future (issue 85).
+///
+/// This is a plain function, so its stack frame is gone before the
+/// handler is first polled. As an `async fn` it held every handler's
+/// future in one state, and a debug build reserved about 920 KiB of
+/// worker stack for it on each poll, on top of the handler's own frames.
+fn dispatch<'a, B: Backend>(
+    ctx: &'a Ctx<B>,
     route: &'static Route,
-    req: &Request,
-    caller: Option<Caller>,
-) -> Reply {
-    use crate::routes::{api, auth};
+    req: &'a Request,
+    caller: Option<&'a Caller>,
+) -> RouteFuture<'a> {
+    use crate::routes::{api, auth, drafts};
     match (route.endpoint(), caller) {
-        (Endpoint::InvitationOptions, _) => auth::invitation_options(ctx, req).await,
-        (Endpoint::InvitationRegister, _) => auth::invitation_register(ctx, req).await,
-        (Endpoint::PasskeyLoginOptions, _) => auth::login_options(ctx, req).await,
-        (Endpoint::PasskeyLogin, _) => auth::login(ctx, req).await,
-        (Endpoint::MagicRequest, _) => auth::magic_request(ctx, req).await,
-        (Endpoint::MagicConfirm, _) => auth::magic_confirm(ctx),
-        (Endpoint::PageShell, _) => auth::page_shell(ctx),
-        (Endpoint::PageAsset, _) => auth::page_asset(ctx, req, ""),
-        (Endpoint::PageModule, _) => auth::page_asset(ctx, req, "pages/"),
-        (Endpoint::MagicConsume, _) => auth::magic_consume(ctx, req).await,
-        (Endpoint::SignupOptions, _) => auth::signup_options(ctx, req).await,
-        (Endpoint::Signup, _) => auth::signup(ctx, req).await,
-        (Endpoint::SignupCode, _) => auth::signup_code(ctx, req),
-        (Endpoint::PasskeyLink, Some(c)) => auth::passkey_link(ctx, req, &c).await,
-        (Endpoint::RecoveryRequest, _) => auth::recovery_request(ctx, req).await,
-        (Endpoint::RecoveryEmail, _) => auth::recovery_email(ctx, req).await,
-        (Endpoint::RecoveryComplete, _) => auth::recovery_complete(ctx, req).await,
-        (Endpoint::StepUpOptions, Some(c)) => auth::stepup_options(ctx, req, &c).await,
-        (Endpoint::StepUp, Some(c)) => auth::stepup(ctx, req, &c).await,
-        (Endpoint::PasskeyOptions, Some(c)) => auth::passkey_options(ctx, req, &c).await,
-        (Endpoint::PasskeyAdd, Some(c)) => auth::add_passkey(ctx, req, &c).await,
-        (Endpoint::Sessions, Some(c)) => auth::sessions(ctx, &c).await,
-        (Endpoint::EndSession, Some(c)) => auth::end_session(ctx, req, &c).await,
-        (Endpoint::Devices, Some(c)) => auth::devices(ctx, &c).await,
-        (Endpoint::RemoveDevice, Some(c)) => auth::remove_device(ctx, req, &c).await,
-        (Endpoint::RecoveryApprove, Some(c)) => auth::approve_recovery(ctx, req, &c).await,
-        (Endpoint::Commands, Some(c)) => api::commands(ctx, req, &c).await,
-        (Endpoint::VaultTickets, Some(c)) => api::vault_tickets(ctx, req, &c).await,
-        (Endpoint::Verifications, Some(c)) => api::verifications(ctx, req, &c).await,
-        (Endpoint::VerificationPeople, Some(c)) => api::verification_people(ctx, &c).await,
-        (Endpoint::AuditAnchors, Some(c)) => api::anchors(ctx, &c).await,
-        (Endpoint::Erasures, Some(c)) => api::erasures(ctx, &c).await,
-        (Endpoint::Public(op), _) => public(ctx, req, op).await,
-        (Endpoint::SiteSheet, _) => site_sheet(req),
-        (Endpoint::DraftStart, _) => crate::routes::drafts::start(ctx, req).await,
-        (Endpoint::DraftOpen, _) => crate::routes::drafts::open(ctx, req).await,
-        (Endpoint::DraftSave, _) => crate::routes::drafts::save(ctx, req).await,
-        (Endpoint::DraftDiscard, _) => crate::routes::drafts::discard(ctx, req).await,
+        (Endpoint::InvitationOptions, _) => Box::pin(auth::invitation_options(ctx, req)),
+        (Endpoint::InvitationRegister, _) => Box::pin(auth::invitation_register(ctx, req)),
+        (Endpoint::PasskeyLoginOptions, _) => Box::pin(auth::login_options(ctx, req)),
+        (Endpoint::PasskeyLogin, _) => Box::pin(auth::login(ctx, req)),
+        (Endpoint::MagicRequest, _) => Box::pin(auth::magic_request(ctx, req)),
+        (Endpoint::MagicConfirm, _) => Box::pin(ready(auth::magic_confirm(ctx))),
+        (Endpoint::PageShell, _) => Box::pin(ready(auth::page_shell(ctx))),
+        (Endpoint::PageAsset, _) => Box::pin(ready(auth::page_asset(ctx, req, ""))),
+        (Endpoint::PageModule, _) => Box::pin(ready(auth::page_asset(ctx, req, "pages/"))),
+        (Endpoint::MagicConsume, _) => Box::pin(auth::magic_consume(ctx, req)),
+        (Endpoint::SignupOptions, _) => Box::pin(auth::signup_options(ctx, req)),
+        (Endpoint::Signup, _) => Box::pin(auth::signup(ctx, req)),
+        (Endpoint::SignupCode, _) => Box::pin(ready(auth::signup_code(ctx, req))),
+        (Endpoint::PasskeyLink, Some(c)) => Box::pin(auth::passkey_link(ctx, req, c)),
+        (Endpoint::RecoveryRequest, _) => Box::pin(auth::recovery_request(ctx, req)),
+        (Endpoint::RecoveryEmail, _) => Box::pin(auth::recovery_email(ctx, req)),
+        (Endpoint::RecoveryComplete, _) => Box::pin(auth::recovery_complete(ctx, req)),
+        (Endpoint::StepUpOptions, Some(c)) => Box::pin(auth::stepup_options(ctx, req, c)),
+        (Endpoint::StepUp, Some(c)) => Box::pin(auth::stepup(ctx, req, c)),
+        (Endpoint::PasskeyOptions, Some(c)) => Box::pin(auth::passkey_options(ctx, req, c)),
+        (Endpoint::PasskeyAdd, Some(c)) => Box::pin(auth::add_passkey(ctx, req, c)),
+        (Endpoint::Sessions, Some(c)) => Box::pin(auth::sessions(ctx, c)),
+        (Endpoint::EndSession, Some(c)) => Box::pin(auth::end_session(ctx, req, c)),
+        (Endpoint::Devices, Some(c)) => Box::pin(auth::devices(ctx, c)),
+        (Endpoint::RemoveDevice, Some(c)) => Box::pin(auth::remove_device(ctx, req, c)),
+        (Endpoint::RecoveryApprove, Some(c)) => Box::pin(auth::approve_recovery(ctx, req, c)),
+        (Endpoint::Commands, Some(c)) => Box::pin(api::commands(ctx, req, c)),
+        (Endpoint::VaultTickets, Some(c)) => Box::pin(api::vault_tickets(ctx, req, c)),
+        (Endpoint::Verifications, Some(c)) => Box::pin(api::verifications(ctx, req, c)),
+        (Endpoint::VerificationPeople, Some(c)) => Box::pin(api::verification_people(ctx, c)),
+        (Endpoint::AuditAnchors, Some(c)) => Box::pin(api::anchors(ctx, c)),
+        (Endpoint::Erasures, Some(c)) => Box::pin(api::erasures(ctx, c)),
+        (Endpoint::Public(op), _) => Box::pin(public(ctx, req, op)),
+        (Endpoint::SiteSheet, _) => Box::pin(ready(site_sheet(req))),
+        (Endpoint::DraftStart, _) => Box::pin(drafts::start(ctx, req)),
+        (Endpoint::DraftOpen, _) => Box::pin(drafts::open(ctx, req)),
+        (Endpoint::DraftSave, _) => Box::pin(drafts::save(ctx, req)),
+        (Endpoint::DraftDiscard, _) => Box::pin(drafts::discard(ctx, req)),
         // A session route without a caller, the health route on the
         // tunnel, or an unserved route: never served.
-        _ => Reply::refuse(StatusCode::NOT_FOUND, None, "route"),
+        _ => Box::pin(ready(Reply::refuse(StatusCode::NOT_FOUND, None, "route"))),
     }
 }
 

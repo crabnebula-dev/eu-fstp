@@ -205,9 +205,8 @@ fn target_read(m: &Value) -> String {
         "round.vote" => format!("/cut-off-rounds/{}", id("round")),
         "admin.approve_activation" | "admin.override_activation" => "/admin/approvals".to_owned(),
         "contract.sign" => format!("/grants/{}/contract", id("proposal")),
-        "payment.review" | "payment.approve" | "payment.release" | "payment.confirm" => {
-            "/me/payment-queue".to_owned()
-        }
+        "payment.review" | "payment.accept" | "payment.approve" | "payment.release"
+        | "payment.confirm" => "/me/payment-queue".to_owned(),
         "notice.outcome" | "notice.irc_concern" => "/me/notices".to_owned(),
         "invitation.open" | "role.granted" => "/me/roles".to_owned(),
         other => panic!("no read for {other}"),
@@ -435,6 +434,99 @@ fn r_pr_01_mailbox_payment_messages_follow_the_request() {
     assert!(requests_of(&mailbox(&mut seed, RELEASER), "payment.release").contains(&accepted));
 }
 
+/// R-PR-13, I-98: an accepted request stays in the reviewer's mailbox
+/// while its deliverables wait, as the line review view does. Once they are
+/// rejected it reaches neither the reviewer, whose view is closed, nor
+/// finance.
+#[test]
+fn r_pr_13_mailbox_review_follows_open_deliverables() {
+    let w = world(StateTag::InExecution);
+    let r = w.targets.request.expect("a request under review");
+    let line = w.targets.line.expect("its line");
+    let mut seed = seeder(w);
+    let request = fstp_domain::id::RequestId::from_raw(r);
+    let l = fstp_domain::id::LineId::from_raw(line);
+    m5_checks(
+        &mut seed,
+        request,
+        l,
+        fstp_domain::payment::CheckPhase::Acceptance,
+    )
+    .unwrap();
+    seed.api(
+        REVIEWER,
+        POST,
+        &format!("/payment-requests/{r}/lines/{line}/decision"),
+        &obj(vec![("approved", s("100.00")), ("currency", s("EUR"))]),
+    )
+    .unwrap();
+    let milestone = seed
+        .ports
+        .engine
+        .state()
+        .core
+        .payments()
+        .summaries()
+        .find(|q| q.request == request)
+        .and_then(|q| q.lines.first().map(|x| x.milestone))
+        .expect("the milestone");
+    let id = r.to_string();
+    assert!(requests_of(&mailbox(&mut seed, REVIEWER), "payment.review").contains(&id));
+    assert!(!requests_of(&mailbox(&mut seed, FINANCE), "payment.approve").contains(&id));
+    seed.api(
+        REVIEWER,
+        POST,
+        &format!(
+            "/payment-requests/{r}/milestones/{}/deliverables",
+            milestone.raw()
+        ),
+        &obj(vec![(
+            "outcome",
+            obj(vec![
+                ("type", s("Rejected")),
+                ("reason", s("SYNTHETIC REASON")),
+            ]),
+        )]),
+    )
+    .unwrap();
+    assert!(!requests_of(&mailbox(&mut seed, REVIEWER), "payment.review").contains(&id));
+    assert!(!requests_of(&mailbox(&mut seed, FINANCE), "payment.approve").contains(&id));
+}
+
+/// R-PR-13, I-60: a request whose only line ends at zero is rejected, so
+/// no deliverable review keeps it in the reviewer's mailbox and it never
+/// reaches finance.
+#[test]
+fn r_pr_13_mailbox_zero_request_asks_for_no_deliverable_review() {
+    let w = world(StateTag::InExecution);
+    let r = w.targets.request.expect("a request under review");
+    let line = w.targets.line.expect("its line");
+    let mut seed = seeder(w);
+    let request = fstp_domain::id::RequestId::from_raw(r);
+    let l = fstp_domain::id::LineId::from_raw(line);
+    m5_checks(
+        &mut seed,
+        request,
+        l,
+        fstp_domain::payment::CheckPhase::Acceptance,
+    )
+    .unwrap();
+    seed.api(
+        REVIEWER,
+        POST,
+        &format!("/payment-requests/{r}/lines/{line}/decision"),
+        &obj(vec![
+            ("approved", s("0.00")),
+            ("currency", s("EUR")),
+            ("reason", s("SYNTHETIC REASON")),
+        ]),
+    )
+    .unwrap();
+    let id = r.to_string();
+    assert!(!requests_of(&mailbox(&mut seed, REVIEWER), "payment.review").contains(&id));
+    assert!(!requests_of(&mailbox(&mut seed, FINANCE), "payment.approve").contains(&id));
+}
+
 /// T3, SoD-04, I-05, R-EX-04: a releaser who also holds the finance
 /// approver role and approved a request gets no release message for it,
 /// and still gets one for a request another person approved.
@@ -537,13 +629,16 @@ fn r_ct_02_mailbox_contract_sign_follows_the_signing_order() {
     assert!(of_kind(&mailbox(&mut seed, SIGNATORY), "contract.sign").is_empty());
     assert!(of_kind(&mailbox(&mut seed, PM), "contract.sign").is_empty());
     let sign = |seed: &mut Seeder, who: AccountId, route: &str| {
-        seed.api(
-            who,
-            POST,
-            &format!("/contracts/{k}/signature"),
-            &obj(vec![("route", s(route))]),
-        )
-        .unwrap();
+        // `contracts.md` Declaration at signature: only the lead declares.
+        let mut body = vec![("route", s(route))];
+        if who == LEAD {
+            body.push((
+                "declaration",
+                obj(vec![("version", int(1)), ("wording", int(1))]),
+            ));
+        }
+        seed.api(who, POST, &format!("/contracts/{k}/signature"), &obj(body))
+            .unwrap();
     };
     sign(&mut seed, LEAD, "wallet_qes");
     assert!(of_kind(&mailbox(&mut seed, LEAD), "contract.sign").is_empty());
@@ -846,4 +941,74 @@ fn issue6_l10_adr008_i86_admins_are_told_only_when_no_relay_sends_the_email() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     assert!(of_kind(&mailbox(&mut seed, ADMIN_BUILDER), "admin.passkey_disabled").is_empty());
+}
+
+/// R-PR-14, I-99, SoD-20: once the deliverables are accepted, the request
+/// reaches the FSTP coordinator's mailbox, not finance. After the
+/// coordinator accepts the milestones it leaves that mailbox and reaches
+/// finance. A coordinator who also approves gets no approval message for a
+/// request they accepted.
+#[test]
+fn r_pr_14_mailbox_coordinator_acceptance_comes_before_finance() {
+    let w = world(StateTag::InExecution);
+    let p = w.targets.programme.expect("P");
+    let r = w.targets.request.expect("a request under review");
+    let line = w.targets.line.expect("its line");
+    let mut seed = seeder(w);
+    let request = fstp_domain::id::RequestId::from_raw(r);
+    let l = fstp_domain::id::LineId::from_raw(line);
+    m5_checks(
+        &mut seed,
+        request,
+        l,
+        fstp_domain::payment::CheckPhase::Acceptance,
+    )
+    .unwrap();
+    seed.api(
+        REVIEWER,
+        POST,
+        &format!("/payment-requests/{r}/lines/{line}/decision"),
+        &obj(vec![("approved", s("100.00")), ("currency", s("EUR"))]),
+    )
+    .unwrap();
+    let milestone = seed
+        .ports
+        .engine
+        .state()
+        .core
+        .payments()
+        .summaries()
+        .find(|q| q.request == request)
+        .and_then(|q| q.lines.first().map(|x| x.milestone))
+        .expect("the milestone");
+    seed.api(
+        REVIEWER,
+        POST,
+        &format!(
+            "/payment-requests/{r}/milestones/{}/deliverables",
+            milestone.raw()
+        ),
+        &obj(vec![("outcome", obj(vec![("type", s("Accepted"))]))]),
+    )
+    .unwrap();
+    let id = r.to_string();
+    grant(&mut seed, ADMIN_PLAIN, COORD, p, Role::FinanceApprover).unwrap();
+    seed.at(seed.now.saturating_add(2 * SECOND));
+    assert!(requests_of(&mailbox(&mut seed, COORD), "payment.accept").contains(&id));
+    assert!(!requests_of(&mailbox(&mut seed, COORD), "payment.approve").contains(&id));
+    assert!(!requests_of(&mailbox(&mut seed, FINANCE), "payment.approve").contains(&id));
+    assert!(!requests_of(&mailbox(&mut seed, REVIEWER), "payment.accept").contains(&id));
+    seed.api(
+        COORD,
+        POST,
+        &format!("/payment-requests/{r}/milestone-acceptance"),
+        &obj(vec![]),
+    )
+    .unwrap();
+    assert!(!requests_of(&mailbox(&mut seed, COORD), "payment.accept").contains(&id));
+    assert!(
+        !requests_of(&mailbox(&mut seed, COORD), "payment.approve").contains(&id),
+        "SoD-20: the accepting coordinator approves nothing"
+    );
+    assert!(requests_of(&mailbox(&mut seed, FINANCE), "payment.approve").contains(&id));
 }

@@ -248,6 +248,7 @@ pub(crate) fn publish(l: &mut Ledger) {
             seq: CallSeq::FIRST,
             config: LlmConfigId::from_raw(4),
             by: PM,
+            rules: Some(fstp_domain::record::RulesVersion::CURRENT),
         },
     );
 }

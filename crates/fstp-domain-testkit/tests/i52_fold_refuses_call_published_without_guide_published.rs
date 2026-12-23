@@ -58,6 +58,7 @@ fn call_published() -> fstp_domain::Record {
         seq: CallSeq::FIRST,
         config: LlmConfigId::from_raw(1),
         by: STAFF_PM,
+        rules: Some(fstp_domain::record::RulesVersion::CURRENT),
     }
 }
 

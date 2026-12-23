@@ -113,6 +113,8 @@ function setOf(...options: string[]): Shape {
 
 /** `{"days": n}` (`fstp_domain::time::Days`). */
 const DAYS: Shape = obj(m("days", INT));
+/** `{"months": n}`, calendar months (`fstp_domain::time::Months`). */
+const MONTHS: Shape = obj(m("months", INT));
 /** `{"working_days": n}`. */
 const WORKING_DAYS: Shape = obj(m("working_days", INT));
 
@@ -205,6 +207,7 @@ const ROWS: readonly (readonly [FieldStep, string, Shape])[] = [
   ["evaluation", "p42_calibration_consent", BOOL],
   ["evaluation", "p75_agent_content_reads", BOOL],
   ["evaluation", "p77_mcp_binding_actions", oneOf("draft_only", "allowed")],
+  ["evaluation", "p81_min_open_period", MONTHS],
   // Step 6, money.
   ["money", "amount_criteria", LONG],
   ["money", "p04_grant_range", obj(m("min", AMOUNT), m("max", AMOUNT))],
@@ -216,6 +219,7 @@ const ROWS: readonly (readonly [FieldStep, string, Shape])[] = [
   ["money", "p65_partial_claim_evidence", oneOf("public_deliverables", "progress_report_with_final_deliverables")],
   ["money", "p66_reallocation", obj(m("enabled", BOOL), m("approval", TEXT))],
   ["money", "p67_unclaimed_balances", oneOf("return_to_fstp_budget", "lapse_and_report_unspent")],
+  ["money", "p80_deliverable_acceptances", INT],
   // Step 7, contract.
   ["contract", "p29_instrument", obj(m("instrument", TEXT), m("template", obj(m("id", TEXT), m("version", INT))))],
   ["contract", "p30_signature_cascade", list(TEXT)],

@@ -718,6 +718,16 @@ fn pos(minor: i64) -> PosAmount {
     clippy::panic,
     reason = "a fixed synthetic fixture that cannot be built fails the test"
 )]
+fn no_minimum() -> OpaqueValue {
+    let v = fstp_json::parse_str(r#"{"months":0}"#).unwrap_or_else(|e| panic!("{e:?}"));
+    OpaqueValue::from_value(&v).unwrap_or_else(|e| panic!("{e:?}"))
+}
+
+/// The text `s` as an opaque value.
+#[allow(
+    clippy::panic,
+    reason = "a fixed synthetic fixture that cannot be built fails the test"
+)]
 fn opaque(s: &str) -> OpaqueValue {
     OpaqueValue::from_value(&fstp_json::Value::String(s.to_owned()))
         .unwrap_or_else(|e| panic!("opaque value: {e:?}"))
@@ -848,6 +858,7 @@ fn policy_version(id: u128, programme: ProgrammeId, p77: McpBindingActions) -> P
             opaque: LIVE_OPAQUE
                 .iter()
                 .map(|p| (*p, opaque(&format!("synthetic {}", p.spec_id()))))
+                .chain([(ParamId::P81, no_minimum())])
                 .collect(),
         },
     }
@@ -990,6 +1001,7 @@ fn sample(kind: CommandKind) -> Command {
                 text: text_ref(8),
             },
             notice: NoticeVersion(1),
+            declaration: None,
         },
         K::DeclareConflict => Command::DeclareConflict {
             subject: DeclarationSubject::Assignment(assignment),
@@ -1225,6 +1237,14 @@ fn sample(kind: CommandKind) -> Command {
         K::DeclineTeamInvitation => Command::DeclineTeamInvitation {
             proposal,
             invitation: fstp_domain::id::TeamInvitationId::from_raw(7),
+        },
+        K::DecideDeliverables => Command::DecideDeliverables {
+            request: fstp_domain::id::RequestId::from_raw(7),
+            milestone: fstp_domain::id::MilestoneId::from_raw(7),
+            outcome: fstp_domain::payment::DeliverableOutcome::Accepted,
+        },
+        K::AcceptMilestones => Command::AcceptMilestones {
+            request: fstp_domain::id::RequestId::from_raw(7),
         },
     }
 }

@@ -1,6 +1,6 @@
 # ADR-036: Approved wording store, funder profile v2 and outcome email templates
 
-Status: Proposed. Drafted 2026-11-22 by lane L35 (`prod/legal-wording`) before its code, as CLAUDE.md asks. Rows marked "Interim, pending Daniel" wait for his answer. Updated 2026-11-23 by lane L38 (`prod/outcomes-funding`) with Daniel's decisions of that day: every outcome sends its email (section 7), everything moves to profile v2 (section 8), and the demo seeds ELFA (section 9).
+Status: Proposed. Drafted 2026-11-22 by lane L35 (`prod/legal-wording`) before its code, as CLAUDE.md asks. Rows marked "Interim, pending Daniel" wait for his answer. Updated 2026-11-23 by lane L38 (`prod/outcomes-funding`) with Daniel's decisions of that day: every outcome sends its email (section 7), everything moves to profile v2 (section 8), and the demo seeds ELFA (section 9). Section 10, the table of pending declaration texts, is Proposed as of 2026-12-17 and waits for Daniel's review.
 
 The number is the next free one. ADR-035 is lane L30's.
 
@@ -113,14 +113,38 @@ Interim, pending Daniel: a v1 programme that never gets another policy version k
 | Topic | Decision |
 | --- | --- |
 | Programme | The demo cell seeds ELFA (grant agreement 101298715, acronym "ELFA") as a second active programme of the same CrabNebula tenant, beside SuperSAFE, in every scene that seeds SuperSAFE |
-| Funding card | Saved before activation through `creator.save_fields`: the name "ELFA", the grant agreement number 101298715, the acronym "ELFA", the coordinator "CrabNebula Ltd" and the contact "privacy@crabnebula.dev". Its card shows the acknowledgement |
+| Funding card | Saved before activation through `creator.save_fields`: the name "ELFA", the grant agreement number 101298715, the acronym "ELFA", the coordinator "CrabNebula Ltd." and the contact "privacy@crabnebula.dev". Its card shows the acknowledgement |
 | Public slug | `elfa`, so its public pages sit beside `/p/supersafe/` |
 | Call | One published call, "ELFA open call 2026", on the SuperSAFE call's dates |
 | Staff | Two staff accounts of its own: an ELFA programme manager and an ELFA call drafter. The demo personas keep only their SuperSAFE roles, so each still reaches their work by clicking from sign-in as before |
 | Data | Synthetic text only. A grant agreement number is a public fact of the action, not personal data |
 
+### 10. Pending declaration texts beside the store (issue 103, Proposed)
+
+Status: Proposed, 2026-12-17. David chose this option on 2026-12-17. Daniel has not reviewed it yet.
+
+R-SB-05 asks each applicant to declare on exclusion, EU sanctions, double funding and correctness at submission. The record names a wording version, so each version must lead to one text. The store of section 1 holds approved texts only, and this text is not approved yet.
+
+| Topic | Decision |
+| --- | --- |
+| Where | Module `fstp_report::pending_wording`, beside `fstp_report::wording`. One text file per version, `crates/fstp-report/pending-wording/applicant-declaration.v<n>.txt`, compiled in with `include_str!` |
+| Status of the texts | `TODO(legal)`. Each text says that its wording is pending legal review. Nothing in this table counts as approved |
+| Versions | Whole numbers from 1. A version's text never changes, and a test pins its SHA-256. A new text gets a new version, and older versions stay readable |
+| Known versions | `fstp_domain::proposal::DeclarationWording` lists the known versions and the current one, and the text table uses them. A test checks that every known version has a text. A new submission takes the current version only. Replay takes any known version and refuses others |
+| Replay | A submission folds only on a published call, and a proposal reaches SUBMITTED only after its submission, on every call. Where the call froze the declaration, the submission must hold one. A publication names no rules version, as before this change, or one that a writer recorded |
+| Programmes | One text for every programme for now |
+| How the page gets it | `proposal.view` sends `declaration: {version, text}` for a proposal in DRAFT. The submit page and an MCP client read the same member. The web catalogue holds no copy |
+| What a submission may name | The current version only, on the web, codec and MCP forms. Any other version is a bad request, so a record always names the text the server showed |
+| Reuse | The signature step (issue 111) reads the same module, so one copy of the text serves both |
+| After approval | The approved text moves into the store of section 1 under its own wording ref. It gets a new version number, so records of a pending version still lead to the pending text. How a programme's profile then names the ref is decided with that move |
+
+Older calls: a call published before this change froze no rules version. Its submit page shows the same current text and version as any other call. The API requires the declaration there too, since `proposal.submit` has one request form for every call, and the record holds what the applicant accepted. The domain does not require it on such a call, so earlier submissions replay unchanged with no declaration. Nothing is inferred for them.
+
+Other options considered: a funder profile version 3 with a declaration ref and a pending status, and keeping the text in the web catalogue until approval. The first needs rules for tenant-owned profiles and for calls that pinned version 1 or 2. The second leaves the server unable to resolve a recorded version to its text.
+
 ## Consequences
 
+- Section 10 adds one module, one text file and one optional member of `proposal.view`.
 - New: one module and one text file in `fstp-report`, one profile file, one fuzz target, four template versions. No new crate and no new dependency.
 - `FundingCard` gains the acronym and the rendered acknowledgement. Its JSON gains two members.
 - `fstp_brand::emblem::FUNDING_ACKNOWLEDGEMENT` is removed: the sentence is per programme now.
@@ -134,3 +158,4 @@ Interim, pending Daniel: a v1 programme that never gets another policy version k
 4. TODO(legal): approve the outcome drafts A1 to A4 (`legal/09-emails.md`), and say whether A2 and A3 must name the complaint deadline.
 5. Decided by Daniel, 2026-11-23: all four outcome emails are sent. The domain enqueues the notice for NEGOTIATION, NOT_SELECTED, INELIGIBLE and DECLINED (section 7). Interim, pending Daniel: the selected notice opens calibration consent like the others.
 6. Decided by Daniel, 2026-11-23: the demo seeds ELFA (101298715) beside SuperSAFE, with its own funding card and one call (section 9). Interim, pending Daniel: ELFA has staff accounts of its own and no demo persona.
+7. TODO(legal), pending Daniel: the wording of the applicant declaration, and review of section 10.

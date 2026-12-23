@@ -1117,6 +1117,7 @@ fn synthesize_unjudged(
                 seq,
                 config: *config,
                 by: actor,
+                rules: Some(fstp_domain::record::RulesVersion::CURRENT),
             }]
         }
         other => return Err(format!("reference mode cannot run {:?}", other.kind())),

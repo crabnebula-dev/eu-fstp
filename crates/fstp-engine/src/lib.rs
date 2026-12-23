@@ -55,7 +55,9 @@
 //!   the same call (R-GA-01, I-52). The domain fold refuses a second
 //!   `GuidePublished` for a call (I-53);
 //! - a `CallPublished` whose entry holds no `GuidePublished` of the same
-//!   call (I-52, D2e; Daniel's decision of 2026-11-15).
+//!   call (I-52, D2e; Daniel's decision of 2026-11-15);
+//! - a contract `DeclarationConfirmed` whose entry holds no later
+//!   `SignatureApplied` of the same contract, version and party (R-CT-02).
 //!
 //! The driver refuses every core `ActivateProgramme` that arrives through
 //! `execute` with `RuleRef::I66`, drafted or not. Only the creator's
@@ -214,6 +216,9 @@ struct OpenEntry {
     /// The contracts whose core `ContractFactRecorded` the entry holds,
     /// which a `ContractEffective` of the entry needs (lane L-CON).
     contract_facts: Vec<fstp_domain::id::ContractId>,
+    /// The signature declarations still waiting for the signature of
+    /// their contract, version and party (R-CT-02).
+    declarations: Vec<(fstp_domain::id::ContractId, u32, String)>,
 }
 
 /// The save a confirming or editing `ProposalResolved` owes its entry:
@@ -245,6 +250,7 @@ impl OpenEntry {
             published: Vec::new(),
             guides: Vec::new(),
             contract_facts: Vec::new(),
+            declarations: Vec::new(),
         }
     }
 
@@ -255,6 +261,7 @@ impl OpenEntry {
             && self.openings.is_empty()
             && self.resolutions.is_empty()
             && self.guides.is_empty()
+            && self.declarations.is_empty()
     }
 }
 
@@ -817,6 +824,7 @@ fn fold_in(
                 .map(|o| o.contract_facts.clone())
                 .unwrap_or_default();
             contract::apply_contract(state, &facts, c)?;
+            pair_declaration(&mut open_entry(state)?.declarations, c);
             state.envelope_floor = at;
         }
         Record::Report(r) => {
@@ -892,6 +900,36 @@ fn apply_core(
     }
     fstp_domain::apply(&mut state.core, seq, at, r)?;
     state.creator.observe_core(entry, r).map_err(creator_fold)
+}
+
+/// Notes the signature a declaration owes its entry, and settles it with
+/// the matching signature (R-CT-02).
+fn pair_declaration(
+    owed: &mut Vec<(fstp_domain::id::ContractId, u32, String)>,
+    r: &fstp_contract_core::ContractRecord,
+) {
+    use fstp_contract_core::ContractRecord as R;
+    match r {
+        R::DeclarationConfirmed {
+            contract,
+            version,
+            party,
+            ..
+        } => owed.push((*contract, *version, party.clone())),
+        R::SignatureApplied {
+            contract,
+            version,
+            party,
+            ..
+        } => owed.retain(|(c, v, p)| (c, v, p) != (contract, version, party)),
+        R::Drafted { .. }
+        | R::ClauseChange { .. }
+        | R::Sent { .. }
+        | R::AdvancedApproved { .. }
+        | R::Effective { .. }
+        | R::VersionSuperseded { .. }
+        | R::Terminated { .. } => {}
+    }
 }
 
 /// Folds a creator record under the entry's first sequence number.

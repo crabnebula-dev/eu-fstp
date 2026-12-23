@@ -20,7 +20,7 @@ use fstp_domain::policy::{EffectiveScoreRule, McpBindingActions, ReadAccess, Rev
 use fstp_domain::refusal::RuleRef;
 use fstp_domain::roles::CoolingOff;
 use fstp_domain::rules::ParamId;
-use fstp_domain::time::Days;
+use fstp_domain::time::{Days, Months};
 use fstp_json::{FromJsonError, FromJsonErrorKind, ParseError, Value};
 use fstp_money::{AmountRange, Currency, NonNegAmount, Percent};
 
@@ -32,8 +32,8 @@ use crate::kinds::{
     UnclaimedBalances, VotingRules, WorkingCalendar,
 };
 use crate::value::{
-    ActionNumber, Codec, LanguageCode, Licence, Narrative, ReviewerMinimum, Slug, SortedSet, Token,
-    UniqueList, WorkingDays, object,
+    ActionNumber, Codec, DeliverableAcceptances, LanguageCode, Licence, Narrative, ReviewerMinimum,
+    Slug, SortedSet, Token, UniqueList, WorkingDays, object,
 };
 
 /// A field value or an explicit gap. A gap compiles to the profile's
@@ -140,12 +140,21 @@ fn missing(key: &'static str) -> FromJsonError {
 
 /// The step members added after specs were first stored, as
 /// `(step, member)`. A spec or template text written before one existed
-/// lacks it, and it decodes as a gap (ADR-034 section 3). Every other
+/// lacks it, and it decodes as a gap (ADR-034 section 3, issue #102). Every other
 /// member stays required.
-const ADDED_LATER: &[(&str, &str)] = &[("funder", "coordinator_contact")];
+const ADDED_LATER: &[(&str, &str)] = &[
+    ("funder", "coordinator_contact"),
+    ("evaluation", "p81_min_open_period"),
+];
+
+/// The step members added later whose parameter has a spec default, as
+/// `(step, member, default)`. A text written before one existed lacks it and
+/// decodes with that default. An explicit `null` stays a gap.
+const ADDED_WITH_DEFAULT: &[(&str, &str, u32)] = &[("money", "p80_deliverable_acceptances", 1)];
 
 /// Decodes the step member `key` of the step object `o` of step `step`:
-/// `null` is a gap, and so is a missing member of [`ADDED_LATER`].
+/// `null` is a gap, and so is a missing member of [`ADDED_LATER`]. A missing
+/// member of [`ADDED_WITH_DEFAULT`] is its default.
 fn step_member<T: Codec>(
     o: &fstp_json::Object,
     step: &'static str,
@@ -154,7 +163,15 @@ fn step_member<T: Codec>(
 ) -> Result<Field<T>, FromJsonError> {
     match o.get(key) {
         None if ADDED_LATER.contains(&(step, key)) => Ok(Field::Unset),
-        None => Err(missing(key)),
+        None => match ADDED_WITH_DEFAULT
+            .iter()
+            .find(|(s, k, _)| (*s, *k) == (step, key))
+        {
+            Some((_, _, default)) => T::decode(&Value::from(*default), c)
+                .map(Field::Set)
+                .map_err(|e| e.at_field(key)),
+            None => Err(missing(key)),
+        },
         Some(Value::Null) => Ok(Field::Unset),
         Some(v) => T::decode(v, c).map(Field::Set).map_err(|e| e.at_field(key)),
     }
@@ -445,7 +462,7 @@ programme_fields! {
         p26_licences: P26(SortedSet<Licence>), Policy, [P26], importable true, bound [];
     }
     /// Step 5, evaluation: P-01 to P-03, P-06 to P-11, P-14 to P-16, P-21,
-    /// P-23, P-24, P-28, P-39, P-42, P-75, P-77.
+    /// P-23, P-24, P-28, P-39, P-42, P-75, P-77, P-81.
     evaluation: EvaluationStep = Evaluation(5) {
         #[doc = "P-01: criteria, weights and score scale."]
         p01_criteria: P01(ScoringCriteria), Policy, [P01], importable true, bound [I08, Rev03];
@@ -487,8 +504,10 @@ programme_fields! {
         p75_agent_content_reads: P75(bool), Policy, [P75], importable false, bound [];
         #[doc = "P-77: binding actions through MCP."]
         p77_mcp_binding_actions: P77(McpBindingActions), Policy, [P77], importable false, bound [Rmc05];
+        #[doc = "P-81: minimum call open period in calendar months, checked at publication."]
+        p81_min_open_period: P81(Months), Policy, [P81], importable true, bound [];
     }
-    /// Step 6, money: P-04, P-05, P-27, P-34, P-36, P-59, P-65 to P-67,
+    /// Step 6, money: P-04, P-05, P-27, P-34, P-36, P-59, P-65 to P-67, P-80,
     /// the amount criteria.
     money: MoneyStep = Money(6) {
         #[doc = "The criteria for the exact amount (I-48, Guide `{{annexe.amount_criteria}}`). Interim, pending Daniel."]
@@ -511,6 +530,8 @@ programme_fields! {
         p66_reallocation: P66(Reallocation), Policy, [P66], importable true, bound [];
         #[doc = "P-67: unclaimed milestone balances at grant end."]
         p67_unclaimed_balances: P67(UnclaimedBalances), Policy, [P67], importable true, bound [];
+        #[doc = "P-80: distinct assigned reviewers who accept a milestone's deliverables before finance approval, 0 for no committee review (R-PR-13, I-98)."]
+        p80_deliverable_acceptances: P80(DeliverableAcceptances), Policy, [P80], importable true, bound [];
     }
     /// Step 7, contract: P-29, P-30, P-44, P-47 to P-49, and the flow-down
     /// obligations (I-49).

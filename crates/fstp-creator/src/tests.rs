@@ -24,7 +24,7 @@ use fstp_domain::record::{
 };
 use fstp_domain::refusal::RuleRef;
 use fstp_domain::roles::{BindingScope, CoolingOff, Role};
-use fstp_domain::rules::CATALOGUE;
+use fstp_domain::rules::{CATALOGUE, ParamId};
 use fstp_domain::scoring::{Criteria, Criterion};
 use fstp_domain::state::State;
 use fstp_domain::time::{Days, Timestamp};
@@ -120,7 +120,12 @@ fn policy(p05: i64, p58: Option<i64>) -> PolicyVersion {
             p38: ProximityLists(BTreeMap::new()),
             p56: None,
             p58: p58.map(eur),
-            opaque: BTreeMap::new(),
+            opaque: [(
+                ParamId::P81,
+                OpaqueValue::from_value(&fstp_json::parse_str(r#"{"months":2}"#).unwrap()).unwrap(),
+            )]
+            .into_iter()
+            .collect(),
         },
     }
 }

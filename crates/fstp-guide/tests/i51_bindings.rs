@@ -59,7 +59,7 @@ fn resolver_rows() -> Vec<support::ResolverRow> {
 #[test]
 fn r_ga_01_template_placeholders_match_the_spec_template() {
     let want = reference_placeholders(SPEC_TEMPLATE);
-    assert_eq!(want.len(), 57, "the reference scan of the template changed");
+    assert_eq!(want.len(), 58, "the reference scan of the template changed");
     match placeholders(SPEC_TEMPLATE.as_bytes()) {
         Ok(got) => assert_eq!(got, want),
         Err(e) => panic!("{e}"),

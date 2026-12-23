@@ -1,5 +1,7 @@
 # Request 05: licensing
 
+**Basis for all legal content.** CrabNebula Ltd. is established in Malta. Maltese law is the basis for every legal page, disclosure and legal reading in this repository. CrabNebula's German branch has no legal power and must never be used as a basis for any content, disclosure or legal reading. (Instruction recorded by Elizabeth Duck, 2026-12-08.)
+
 Attach before sending:
 - `LICENSE.md` (PolyForm Noncommercial License 1.0.0)
 - `Cargo.toml` (the licence declaration)
@@ -13,15 +15,16 @@ Attach before sending:
 
 You are an expert in open source and software licensing. Please answer the numbered items below.
 
-**Context.** CrabNebula Ltd ([seat of CrabNebula Ltd]) licenses its platform under the PolyForm Noncommercial License 1.0.0. The platform vendors a copy of LibPDF (MIT) into its web frontend. LibPDF's font module is Apache-2.0, derived from Apache PDFBox, and it ships no NOTICE file of its own, so the vendored copy adds PDFBox's NOTICE. The platform embeds one font, IBM Plex Sans Regular under the SIL Open Font License 1.1, unmodified, in the PDFs it gives to grantees and the public. A separate export schema and its import and export tooling are licensed under EUPL-1.2 and must stay separate from the platform code.
+**Context.** CrabNebula Ltd. (Birgu, Malta) licenses its platform under the PolyForm Noncommercial License 1.0.0. The platform vendors a copy of LibPDF (MIT) into its web frontend. LibPDF's font module is Apache-2.0, derived from Apache PDFBox, and it ships no NOTICE file of its own, so the vendored copy adds PDFBox's NOTICE. The platform embeds one font, IBM Plex Sans Regular under the SIL Open Font License 1.1, unmodified, in the PDFs it gives to grantees and the public. A separate export schema and its import and export tooling are licensed under EUPL-1.2 and must stay separate from the platform code.
 
 **Rules for your answer.**
+- Apply Maltese law as the basis wherever national law matters. CrabNebula Ltd. is established in Malta. Do not start from German law or from any German branch: that branch has no legal power.
 - Cite licence sections precisely. If you are unsure, say so.
 - Keep each item's ID exactly as written.
 
 **Items.**
 
-LC1. PolyForm Noncommercial 1.0.0 expects a `Required Notice:` line that names the licensor. Draft that line for CrabNebula Ltd, and say where it must appear.
+LC1. PolyForm Noncommercial 1.0.0 expects a `Required Notice:` line that names the licensor. Draft that line for CrabNebula Ltd., and say where it must appear.
 
 LC2. Is the vendored LibPDF (MIT), with its Apache-2.0 font module, compatible with distributing the platform under PolyForm Noncommercial? Is the PDFBox NOTICE the right attribution for the derived font code? What notices must ship, and where: in the repository, in the web assets served to browsers, and in a third-party notices file? The vendored copy changes some files; what must the changes carry?
 

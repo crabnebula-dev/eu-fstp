@@ -248,7 +248,7 @@ fn next_text(n: Next) -> &'static str {
 
 /// The next step for a changed backup key file (ADR-012 record of lane
 /// m10/key-pin-reason, row "What the operator does").
-pub const BACKUP_KEY_NEXT: &str = "the backup key files of a database changed outside fstp-admin, so its backups stopped and nothing more was uploaded. If nobody here changed them, treat the host as broken into. To go on with new backup keys, move cluster-backup.key and cluster-backup-writer.key out of that database's backup credentials directory, named above, then run fstp-admin setup and fstp-admin backup.";
+pub const BACKUP_KEY_NEXT: &str = "the backup key files of a database changed outside fstp-admin, so its backups stopped and nothing more was uploaded. If nobody here changed them, treat the host as broken into. To go on with new backup keys, run fstp-admin rekey-backup with the database named above, app or vault. It keeps the old keys in a dated folder beside the new ones.";
 
 fn min_days(layout: &Layout) -> Option<i64> {
     let now = crate::pki::now();
@@ -556,6 +556,10 @@ pub fn host_status(
             .seconds
             .and_then(|s| i64::try_from(s).ok())
             .filter(|s| *s >= 1),
+        // ADR-012 record of lane m10/drill-chain, row "Findings" (decided by
+        // Daniel on 2026-12-21): the counts of the last passed drill.
+        drill_lost_windows: f.drill.findings.and_then(|c| i64::try_from(c.lost).ok()),
+        drill_possible_deletions: f.drill.findings.and_then(|c| i64::try_from(c.doubt).ok()),
         witness_copy: if f.backups {
             f.witness_copy
         } else {
@@ -919,7 +923,11 @@ mod tests {
             wal_last: Some(1_700_000_000),
             witness_copy: WalArchive::Ok,
             witness_copied: Some(1_700_000_000),
-            drill: fstp_obs::drill_status::DrillStatus::default().after_pass(1_700_000_000, 300),
+            drill: fstp_obs::drill_status::DrillStatus::default().after_pass(
+                1_700_000_000,
+                300,
+                fstp_obs::drill_status::DrillFindings { lost: 2, doubt: 1 },
+            ),
             drill_due: false,
             custodian_key_owed: false,
             backup_key: crate::ops::KeyPin::Pinned,
@@ -972,8 +980,8 @@ mod tests {
         f.custodian = Some(crate::custodian::Link::Unreachable);
         assert_eq!(next(&f), Next::BackupKey);
         let t = next_text(Next::BackupKey);
-        assert!(t.contains("cluster-backup.key"), "{t}");
-        assert!(t.contains("fstp-admin setup"), "{t}");
+        // ADR-012 "Decisions of 2026-12-21", item 6.
+        assert!(t.contains("fstp-admin rekey-backup"), "{t}");
         let s = host_status(&f, Parts::RUNNING, Some(1), None, Snapshots::default(), 2);
         assert_eq!(s.next, HostNext::BackupKey);
         assert_eq!(
@@ -1453,6 +1461,12 @@ mod tests {
         let s = host_status(&f, Parts::RUNNING, Some(1), None, Snapshots::default(), 2);
         assert_eq!(s.last_drill_passed, Some(1_700_000_000));
         assert_eq!(s.drill_seconds, Some(300));
+        // I-24, ADR-012 (decided by Daniel on 2026-12-21, item 3c): the
+        // counts of the last pass reach the System page, also after a failure.
+        assert_eq!(
+            (s.drill_lost_windows, s.drill_possible_deletions),
+            (Some(2), Some(1))
+        );
         assert_eq!(s.drill_step, Some(Step::Keystore));
         assert_eq!(s.next, HostNext::RestoreDrill);
         assert_eq!(
@@ -1462,8 +1476,14 @@ mod tests {
         f.drill = fstp_obs::drill_status::DrillStatus::default();
         let s = host_status(&f, Parts::RUNNING, Some(1), None, Snapshots::default(), 2);
         assert_eq!(
-            (s.last_drill_passed, s.drill_step, s.drill_seconds),
-            (None, None, None)
+            (
+                s.last_drill_passed,
+                s.drill_step,
+                s.drill_seconds,
+                s.drill_lost_windows,
+                s.drill_possible_deletions
+            ),
+            (None, None, None, None, None)
         );
     }
 }

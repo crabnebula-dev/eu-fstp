@@ -158,7 +158,7 @@ async function samples(): Promise<Sample[]> {
     {
       name: 'Board',
       check: checkOf(coo, 'coordinator/models', 'isBoard'),
-      value: [{ proposal: '11', state: 'STAGE1', title: 'Synthetic title' }],
+      value: [{ proposal: '11', state: 'STAGE1', title: 'Synthetic title', stage1_passed: false }],
     },
     {
       name: 'AssignmentView',

@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use fstp_obs::drill_status::{self, ChainCheck, DrillStatus, Step};
+use fstp_obs::drill_status::{self, ChainCheck, DrillFindings, DrillStatus, Step};
 
 use crate::config::Services;
 use crate::fail::Fail;
@@ -246,8 +246,9 @@ fn chown_pg(layout: &Layout, m: &Manager, path: &Path) -> Result<(), ()> {
 }
 
 /// Restores, starts and checks one cluster (module documentation).
-/// Returns the seconds from the restore's start to the end of the checks.
-fn one(s: &mut Scratch<'_>, c: Cluster, cell: &[u8; 16]) -> Result<u64, Step> {
+/// Returns the seconds from the restore's start to the end of the checks,
+/// and the counts of the chain check.
+fn one(s: &mut Scratch<'_>, c: Cluster, cell: &[u8; 16]) -> Result<(u64, DrillFindings), Step> {
     let layout = s.layout;
     let started = Instant::now();
     let restore_at = now_secs();
@@ -346,8 +347,8 @@ fn one(s: &mut Scratch<'_>, c: Cluster, cell: &[u8; 16]) -> Result<u64, Step> {
     }
     step_done("opened the keys of", c);
     let seconds = started.elapsed().as_secs();
-    chain_step(layout, s.m, c, port, restore_at).map_err(|()| Step::Chain)?;
-    Ok(seconds)
+    let findings = chain_step(layout, s.m, c, port, restore_at).map_err(|()| Step::Chain)?;
+    Ok((seconds, findings))
 }
 
 /// The service that checks the copy of a cluster: its OS user, binary,
@@ -428,19 +429,20 @@ pub fn chain_verdict(c: &ChainCheck, restore_started: u64, fetched: u64) -> Chai
 /// `port` (ADR-012 record of lane m10/drill-chain): fetches the witness
 /// copies into `<drill>/chain/witness`, runs `check-chain` as the
 /// service's user, and reads its line. The directory goes afterwards,
-/// also after a failure.
+/// also after a failure. A pass gives the lost windows and the possible
+/// deletions the check counted (decided by Daniel on 2026-12-21).
 fn chain_step(
     layout: &Layout,
     m: &Manager,
     c: Cluster,
     port: u16,
     restore_started: u64,
-) -> Result<(), ()> {
+) -> Result<DrillFindings, ()> {
     let dir = root(layout).join("chain");
     let _ = std::fs::remove_dir_all(&dir);
     let checked = chain_check(layout, m, c, port, restore_started, &dir);
     let gone = std::fs::remove_dir_all(&dir).is_ok() || !dir.exists();
-    checked.and(if gone { Ok(()) } else { Err(()) })
+    if gone { checked } else { Err(()) }
 }
 
 fn chain_check(
@@ -450,7 +452,7 @@ fn chain_check(
     port: u16,
     restore_started: u64,
     dir: &Path,
-) -> Result<(), ()> {
+) -> Result<DrillFindings, ()> {
     let svc = ServiceOf::of(c);
     let copy = dir.join("witness");
     let line = dir.join("check");
@@ -515,7 +517,10 @@ fn chain_check(
         Part::T(" rows"),
     ]);
     chain_notes(c, &check);
-    Ok(())
+    Ok(DrillFindings {
+        lost: check.lost,
+        doubt: check.doubt,
+    })
 }
 
 /// The counts of a passed chain check that the operator should see.
@@ -719,6 +724,7 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
     )]);
     let m = Manager::new(layout);
     let mut total = 0u64;
+    let mut findings = DrillFindings::default();
     for c in Cluster::ALL {
         let mut s = Scratch {
             layout,
@@ -735,7 +741,10 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
         match (r, cleaned) {
             (Err(step), _) => return Err(failed(layout, step)),
             (Ok(_), Err(())) => return Err(failed(layout, Step::Cleanup)),
-            (Ok(secs), Ok(())) => total = total.saturating_add(secs),
+            (Ok((secs, found)), Ok(())) => {
+                total = total.saturating_add(secs);
+                findings = findings.plus(found);
+            }
         }
         out(&[
             Part::T("  done     deleted the scratch copy of the "),
@@ -754,7 +763,7 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
         (Ok(()), false) => return Err(failed(layout, Step::Cleanup)),
         (Ok(()), true) => {}
     }
-    let s = drill_status::read(&layout.admin_dir()).after_pass(now_secs(), total);
+    let s = drill_status::read(&layout.admin_dir()).after_pass(now_secs(), total, findings);
     record(layout, &s);
     out(&[
         Part::T("The restore drill passed. Restoring both databases took "),
@@ -986,13 +995,19 @@ mod tests {
             let line = format!("{} {} 1795000000 1024\n", "11".repeat(16), "22".repeat(16));
             assert!(std::fs::write(d.join("base-backups.index"), line).is_ok());
         }
-        let before = DrillStatus::default().after_pass(1_790_000_000, 300);
+        let counted = DrillFindings { lost: 1, doubt: 2 };
+        let before = DrillStatus::default().after_pass(1_790_000_000, 300, counted);
         assert!(drill_status::write(&admin, &before).is_ok());
         // No fstp-backup is installed under bin, so the restore fails.
         assert!(matches!(run(&l), Err(Fail::Refused(..))));
         let s = drill_status::read(&admin);
         assert_eq!(s.failed, Some(Step::Restore));
         assert_eq!((s.last_pass, s.seconds), (Some(1_790_000_000), Some(300)));
+        assert_eq!(
+            s.findings,
+            Some(counted),
+            "a failure keeps the counts of the last pass"
+        );
         assert!(!root(&l).join("app").exists(), "the scratch copy is gone");
         let _ = std::fs::remove_dir_all(&dir);
     }

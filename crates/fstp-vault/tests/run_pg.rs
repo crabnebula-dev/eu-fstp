@@ -248,7 +248,7 @@ fn vault_on(server: &'static PgServer) -> (VaultConfig, PathBuf) {
         hex(&held_spki_digest(cluster(ClusterRole::Vault))),
     );
     let text = format!(
-        "{{\"cell\":\"{cell}\",\"credentials_dir\":\"{creds}\",\"database\":{{\"dbname\":\"{dbname}\",\"host\":\"{host}\",\"port\":{port}}},\"internal_listen\":\"127.0.0.1:0\",\"keyd_socket\":\"/nonexistent/vault.sock\",\"origin_host\":\"id.run.cell.fstp.localhost\",\"origin_listen\":\"127.0.0.1:0\",\"registered_servers\":{registered},\"ticket_keys\":[\"{t}\"],\"witness\":{{\"address\":\"127.0.0.1:1\",\"ca_spki_sha256\":\"{w}\",\"receipt_keys\":[\"{w}\"],\"server_name\":\"witness.fstp.localhost\"}}}}",
+        "{{\"cell\":\"{cell}\",\"credentials_dir\":\"{creds}\",\"database\":{{\"dbname\":\"{dbname}\",\"host\":\"{host}\",\"port\":{port}}},\"internal_listen\":\"127.0.0.1:0\",\"keyd_socket\":\"/nonexistent/vault.sock\",\"origin_host\":\"id.run.cell.fstp.localhost\",\"origin_listen\":\"127.0.0.1:0\",\"registered_servers\":{registered},\"restore_declarations\":\"witness_key\",\"ticket_keys\":[\"{t}\"],\"witness\":{{\"address\":\"127.0.0.1:1\",\"ca_spki_sha256\":\"{w}\",\"receipt_keys\":[\"{w}\"],\"server_name\":\"witness.fstp.localhost\"}}}}",
         cell = hex(&cell),
         creds = creds.display(),
         host = p.host,

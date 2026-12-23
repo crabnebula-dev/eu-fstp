@@ -80,7 +80,7 @@ fn pending_narratives(seed: &Seeder<'_>, p: ProgrammeId) -> Result<Vec<String>, 
     let template = fstp_programme::shipped_templates()
         .map_err(|e| format!("templates: {e:?}"))?
         .into_iter()
-        .find(|t| t.id == fstp_programme::SUPERSAFE_TEMPLATE && t.version.get() == 1)
+        .find(|t| t.id == fstp_programme::SUPERSAFE_TEMPLATE)
         .ok_or("no SuperSAFE template")?;
     let state = seed.inner.ports.engine.state();
     let d = state

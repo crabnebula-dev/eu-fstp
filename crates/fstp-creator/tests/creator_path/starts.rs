@@ -24,8 +24,65 @@ const Q: ProgrammeId = ProgrammeId::from_raw(8);
 fn supersafe_start() -> StartingPoint {
     StartingPoint::Template {
         template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
-        version: 1,
+        version: 3,
     }
+}
+
+/// The SuperSAFE template start at `version`.
+fn supersafe_at(version: u32) -> StartingPoint {
+    StartingPoint::Template {
+        template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
+        version,
+    }
+}
+
+/// R-PG-02, P-80: a new start from version 2 of the SuperSAFE template is
+/// refused, since only version 3 is offered, and nothing is appended.
+#[test]
+fn r_pg_02_p80_a_new_start_from_template_version_2_is_refused() {
+    let mut cell = forged();
+    let entries = cell.entries.len();
+    let cmd = CreatorCommand::ApplyStart {
+        programme: P,
+        base: cell.head(),
+        start: supersafe_at(2),
+    };
+    assert_eq!(
+        cell.run(&cmd, M1),
+        Err(Fail::Creator(CreatorRefusal::UnknownSource))
+    );
+    assert_eq!(cell.entries.len(), entries);
+}
+
+/// R-PG-02, P-80: a start recorded in the ledger from version 2 of the
+/// SuperSAFE template replays as it was recorded. It set no P-80, since
+/// the template had none then. A start from the current version sets it.
+#[test]
+fn r_pg_02_p80_recorded_start_replays_at_its_own_template_version() {
+    let mut older = forged();
+    let recorded = CreatorRecord::StartApplied {
+        programme: P,
+        revision: older.head(),
+        start: supersafe_at(2),
+        by: M1,
+    };
+    let at = older.ctx(M1).now;
+    older.append(&[Rec::Creator(recorded)], at);
+    let older = older.creator.draft(P).unwrap().set_fields();
+    let mut cell = forged();
+    let cmd = CreatorCommand::ApplyStart {
+        programme: P,
+        base: cell.head(),
+        start: supersafe_at(3),
+    };
+    cell.run(&cmd, M1).unwrap_or_else(|f| panic!("{f:?}"));
+    let current = cell.creator.draft(P).unwrap().set_fields();
+    assert!(!older.contains(&FieldId::P80), "version 2 had no P-80");
+    assert!(older.contains(&FieldId::P81), "version 2 sets P-81");
+    assert!(current.contains(&FieldId::P80));
+    let mut without = current;
+    without.remove(&FieldId::P80);
+    assert_eq!(older, without, "nothing else differs");
 }
 
 /// The refusal of `cmd` by `actor`, if it is refused.
@@ -292,7 +349,7 @@ fn r_pg_02_adr007_p09_template_wording_is_accepted_as_stored_texts() {
         accepted.provenance,
         Provenance::Template {
             template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
-            version: 1,
+            version: 3,
         }
     );
 
@@ -503,4 +560,23 @@ fn r_pg_02_restart_keeps_accepted_narrative_where_it_still_exists() {
     assert!(unset(&cell, FieldId::ProgrammeNarrative));
     assert!(!unset(&cell, FieldId::ProgrammeScope), "the save is kept");
     assert!(unset(&cell, FieldId::P01), "the template's P-01 goes");
+}
+
+/// R-PG-02, P-81: version 1 of the SuperSAFE template, which set no P-81,
+/// no longer ships, so no draft starts from it.
+#[test]
+fn r_pg_02_p81_template_version_1_is_refused() {
+    let mut cell = forged();
+    let entries = cell.entries.len();
+    let cmd = CreatorCommand::ApplyStart {
+        programme: P,
+        base: cell.head(),
+        start: StartingPoint::Template {
+            template: TemplateId::from_raw(SUPERSAFE_TEMPLATE.raw()),
+            version: 1,
+        },
+    };
+    let got = cell.run(&cmd, M1);
+    assert_eq!(got, Err(Fail::Creator(CreatorRefusal::UnknownSource)));
+    assert_eq!(cell.entries.len(), entries);
 }

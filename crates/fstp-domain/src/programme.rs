@@ -24,6 +24,10 @@
 //!   sequence number of the programme and pins the LLM configuration. Its
 //!   model must equal the frozen P-21 primary (R-LA-05, P-21 NOTE 10). The
 //!   call budget is fixed from then on and is display-only (Q14 A).
+//! - `PublishCall` is refused under P-81 when the call would stay open
+//!   for less than P-81 calendar months, from the later of publication
+//!   and `opens` to `deadline` (issue #102). P-81 is live and opaque, so
+//!   stored policy versions without it stay readable and set no minimum.
 //! - Each published call keeps an effective-limits record of P-05 and
 //!   P-13: the publication snapshot plus one numbered tightening per later
 //!   policy edit that lowers the effective P-05 or adds an effective P-13
@@ -50,13 +54,14 @@ use crate::id::{
 };
 use crate::oracle::{Answers, Query};
 use crate::policy::{
-    ExclusionClasses, FrozenPolicy, LiveSnapshot, PolicyVersion, actor_account, require_holder,
+    ExclusionClasses, FrozenPolicy, LiveSnapshot, ParamId, PolicyVersion, actor_account,
+    min_open_period, require_holder,
 };
-use crate::record::Record;
+use crate::record::{Record, RulesVersion};
 use crate::refusal::{Refusal, RefusalReason, RuleRef};
 use crate::roles::Role;
 use crate::state::{State, UsedId};
-use crate::time::{Timestamp, ZoneName};
+use crate::time::{Timestamp, ZoneName, add_months};
 
 /// The programme states (M4 change D1, interim, pending Daniel).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -218,6 +223,9 @@ pub struct CallView {
     approval: Option<Approval>,
     frozen: Option<FrozenPolicy>,
     llm_config: Option<LlmConfigId>,
+    /// The rules version frozen at publication, or `None` for a call
+    /// published before calls froze one (R-SB-05).
+    rules: Option<RulesVersion>,
     /// The drafter set fixed at publication: the authors plus the last
     /// authors of P-01 and P-09 in the frozen version (R-PC-03 NOTE).
     drafters_at_publication: Option<BTreeSet<AccountId>>,
@@ -296,6 +304,20 @@ impl CallView {
     /// The pinned LLM configuration, once published (I-11, R-LA-05).
     pub fn llm_config(&self) -> Option<LlmConfigId> {
         self.llm_config
+    }
+
+    /// The rules version frozen at publication. `None` before publication
+    /// and for a call published before calls froze one (R-SB-05).
+    pub fn rules(&self) -> Option<RulesVersion> {
+        self.rules
+    }
+
+    /// Whether a submission on the call must record the applicant
+    /// declaration (R-SB-05): its frozen rules version is
+    /// [`RulesVersion::APPLICANT_DECLARATION`] or later.
+    pub fn requires_applicant_declaration(&self) -> bool {
+        self.rules
+            .is_some_and(|r| r >= RulesVersion::APPLICANT_DECLARATION)
     }
 
     /// Whether the call is published and open at `t`: from its opening
@@ -616,6 +638,38 @@ fn check_call_fields(
     Ok(())
 }
 
+/// The refusal of a publication whose open period is shorter than P-81.
+const fn p81_refused() -> Refusal {
+    Refusal::new(RuleRef::Param(ParamId::P81), RefusalReason::GuardFailed)
+}
+
+/// Checks P-81 for a publication at `now` of a call with `opens` and
+/// `deadline`: the open period runs from the later of `now` and `opens`
+/// to `deadline`, and lasts at least P-81 calendar months. The exact
+/// boundary passes. Zero checks nothing, and a policy without a readable
+/// P-81 publishes nothing (issue #102; David, 2026-12-17).
+/// TODO(legal): cite the source rule of the minimum open period. Daniel
+/// to confirm the rule, its unit and its value for Horizon Europe.
+fn check_open_period(
+    head: &PolicyVersion,
+    now: Timestamp,
+    opens: Timestamp,
+    deadline: Timestamp,
+) -> Result<(), Refusal> {
+    let months = min_open_period(head)?;
+    // Zero: no minimum, and no check at all, so a call may still publish
+    // after its deadline.
+    if months.get() == 0 {
+        return Ok(());
+    }
+    let start = now.max(opens);
+    let end = add_months(start, months).ok_or_else(p81_refused)?;
+    if deadline < end {
+        return Err(p81_refused());
+    }
+    Ok(())
+}
+
 /// The unpublished call `id` and its programme, or the refusal.
 fn unpublished(state: &State, id: CallId) -> Result<&CallView, Refusal> {
     let view = state.calls.get(id).ok_or_else(unknown)?;
@@ -727,6 +781,7 @@ fn check(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, Refusal
             if *config_model != head.frozen.p21.primary {
                 return Err(Refusal::new(RuleRef::Rla05, RefusalReason::GuardFailed));
             }
+            check_open_period(head, ctx.now, view.opens, view.deadline)?;
             let seq = match state.calls.latest_published_seq(view.programme) {
                 None => CallSeq::FIRST,
                 Some(s) => s
@@ -739,6 +794,7 @@ fn check(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, Refusal
                 seq,
                 config: *config,
                 by: actor,
+                rules: Some(RulesVersion::CURRENT),
             }])
         }
         _ => Err(Refusal::new(RuleRef::Input, RefusalReason::WrongState)),
@@ -814,6 +870,7 @@ pub(crate) fn apply(
                     approval: None,
                     frozen: None,
                     llm_config: None,
+                    rules: None,
                     drafters_at_publication: None,
                     limits: None,
                     guide: None,
@@ -906,6 +963,7 @@ pub(crate) fn apply(
             call,
             seq: number,
             config,
+            rules,
             ..
         } => {
             let view = state
@@ -914,6 +972,12 @@ pub(crate) fn apply(
                 .get(call)
                 .ok_or(FoldError::UnknownEntity)?;
             if view.status != CallStatus::Approved {
+                return Err(FoldError::Inconsistent);
+            }
+            // R-SB-05: the first writer of `rules` recorded the declaration
+            // rules, and a record before it has no `rules`.
+            let recorded = RulesVersion::APPLICANT_DECLARATION..=RulesVersion::CURRENT;
+            if rules.is_some_and(|r| !recorded.contains(&r)) {
                 return Err(FoldError::Inconsistent);
             }
             let programme = view.programme;
@@ -941,6 +1005,7 @@ pub(crate) fn apply(
             });
             view.frozen = Some(frozen);
             view.llm_config = Some(*config);
+            view.rules = *rules;
             view.drafters_at_publication = Some(fixed);
             state.calls.published.insert((programme, *number), *call);
             Ok(())

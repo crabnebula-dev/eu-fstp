@@ -1,4 +1,4 @@
-# Data processing agreement (CrabNebula Ltd and a tenant organisation)
+# Data processing agreement (CrabNebula Ltd. and a tenant organisation)
 
 Status: draft outline for Daniel's review, 2026-11-21. Not approved. Not wired into the product.
 
@@ -6,19 +6,19 @@ Legal party: CrabNebula Ltd. Data Protection Officer (DPO): Daniel Thompson-Yvet
 
 Replaces: `agreements.text.dpa` in `crates/fstp-signup/src/render.rs` ("TODO(legal): the text of the data processing agreement is pending."). Request item P2.
 
-Basis: Daniel's answer to Q1 (2026-11-21), as in `SPEC/05-compliance/gdpr.md`. On a funder tenant, the funder is controller of programme data and CrabNebula Ltd is its processor. This agreement is written for that case.
+Basis: Daniel's answer to Q1 (2026-11-21), as in `SPEC/05-compliance/gdpr.md`. On a funder tenant, the funder is controller of programme data and CrabNebula Ltd. is its processor. This agreement is written for that case.
 
 TODO(legal): check this outline against the content the GDPR requires of a processor contract. Nothing here quotes or cites the Regulation.
 
-CrabNebula Ltd also coordinates two grant programmes of its own (SuperSAFE, grant agreement 101342989, and ELFA, grant agreement 101298715). For those it is the controller, and no processor agreement exists for that tenant (`SPEC/05-compliance/other.md`).
+CrabNebula Ltd. also coordinates two grant programmes of its own (SuperSAFE, grant agreement 101342989, and ELFA, grant agreement 101298715). For those it is the controller, and no processor agreement exists for that tenant (`SPEC/05-compliance/other.md`).
 
 ---
 
 ## 1. Parties and roles
 
 - The Customer, as controller of the personal data of its programmes.
-- CrabNebula Ltd, 27 Triq it-Tramuntana, Birgu BRG1160, Malta, Company Registration Number C 103590, as processor.
-- The Data Protection Officer of CrabNebula Ltd is Daniel Thompson-Yvetot, privacy@crabnebula.dev, 27 Triq it-Tramuntana, Birgu BRG1160, Malta.
+- CrabNebula Ltd., 27, Triq it-Tramuntana, Birgu, BRG 1160, Malta, Company Registration Number C 103590, as processor.
+- The Data Protection Officer of CrabNebula Ltd. is Daniel Thompson-Yvetot, privacy@crabnebula.dev, 27, Triq it-Tramuntana, Birgu, BRG 1160, Malta.
 
 ## 2. Subject and duration
 
@@ -96,6 +96,6 @@ Sections 2 to 5 above.
 - Separation of duties for payments and role grants (SoD rules).
 - Personal details replaced with placeholders before AI inference.
 - Client addresses held in memory only, for rate limits. Never stored or logged.
-- TODO(legal): organisational measures (staff training, access reviews, incident response) that CrabNebula Ltd commits to.
+- TODO(legal): organisational measures (staff training, access reviews, incident response) that CrabNebula Ltd. commits to.
 
 Version: TODO(legal): version and date.

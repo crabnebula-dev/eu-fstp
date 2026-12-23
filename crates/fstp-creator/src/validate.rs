@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use fstp_domain::id::{AccountId, ProgrammeId, TextRef};
-use fstp_domain::policy::{McpBindingActions, PolicyVersion, ValidationWarning};
+use fstp_domain::policy::{McpBindingActions, ParamId, PolicyVersion, ValidationWarning};
 use fstp_domain::refusal::RuleRef;
 use fstp_domain::roles::Role;
 use fstp_domain::state::State;
@@ -16,7 +16,7 @@ use fstp_guide::FunderProfile;
 use fstp_ledger::Seq;
 use fstp_money::NonNegAmount;
 use fstp_programme::kinds::FlowDownObligation;
-use fstp_programme::{FIELDS, Field, FieldId, FieldValue};
+use fstp_programme::{FIELDS, Field, FieldId, FieldValue, OpenPeriodRefusal, check_open_period};
 
 use crate::check::{
     CallPackageElement, CheckDetail, CheckId, CheckResult, CheckSubject, Severity, WarningKey,
@@ -482,6 +482,15 @@ fn policy_rows(rows: &mut Rows, policy: Option<&PolicyVersion>, profile: &Profil
                 rows.push(check, CheckSubject::Draft, CheckDetail::None);
             }
         }
+    }
+    // P-81 NOTE 11: a stored draft below the profile's minimum open period
+    // cannot be activated. `validate` above refuses a missing value.
+    if check_open_period(v) == Err(OpenPeriodRefusal::BelowProfile) {
+        rows.push(
+            CheckId::PolicyInvalid,
+            CheckSubject::Draft,
+            CheckDetail::Rule(RuleRef::Param(ParamId::P81)),
+        );
     }
     let ceiling = v.live.p58.or(profile.ceiling);
     if let Some(c) = ceiling {

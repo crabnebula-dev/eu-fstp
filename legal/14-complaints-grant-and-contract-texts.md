@@ -4,7 +4,7 @@ Status: draft for Daniel's review, 2026-11-21. Not approved. Not wired into the 
 
 Legal party: CrabNebula Ltd. Data Protection Officer (DPO): Daniel Thompson-Yvetot.
 
-These texts are spoken by the programme operator to applicants and grantees. CrabNebula Ltd only operates the platform. Request items W5, W6 and W9.
+These texts are spoken by the programme operator to applicants and grantees. CrabNebula Ltd. only operates the platform. Request items W5, W6 and W9.
 
 ---
 
@@ -101,4 +101,4 @@ TODO(legal): P-44, the legal nature of payments for each funding instrument, if 
 
 Code site: `ops.reports.failure.support_note` in `web/src/operations/messages.en.ts`, and `docs/design/10-post-grant-screens.md` ("Contact support").
 
-> If a report cannot be generated, contact CrabNebula Ltd support at TODO(legal): support email or URL. Give the programme id and the time of the failure. Do not send personal data or proposal content.
+> If a report cannot be generated, contact CrabNebula Ltd. support at info@crabnebula.dev. Give the programme id and the time of the failure. Do not send personal data or proposal content.
