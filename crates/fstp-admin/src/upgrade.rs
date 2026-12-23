@@ -333,6 +333,9 @@ pub enum Refusal {
     /// A binary, share or `current` path that must be a link is a file or
     /// a directory, so the switch could not finish.
     NotLink(PathBuf),
+    /// `current` dangles or leads outside the release tree, so the live
+    /// release is unknown: the link.
+    ForeignCurrent(PathBuf),
     /// An earlier upgrade did not finish: its marker remains.
     Interrupted {
         /// The release it started from, when the marker names one.
@@ -480,6 +483,13 @@ fn report_refusal(r: &Refusal) {
             Part::P(p),
             Part::T(
                 " is a file or a directory, not a link into /opt/fstp/current. Move it aside, then run this again. ",
+            ),
+            Part::T(nothing),
+        ]),
+        Refusal::ForeignCurrent(link) => err(&[
+            Part::P(link),
+            Part::T(
+                " does not lead to a release under /opt/fstp/releases, so the live release is unknown. Point it at the release that runs, then run this again. ",
             ),
             Part::T(nothing),
         ]),
@@ -1564,6 +1574,11 @@ pub fn upgrade(
     // An earlier upgrade that did not finish left its marker. Its host
     // may be stopped, switched or migrated, so the operator checks it.
     refuse_if_interrupted(places)?;
+    // `live` reads only the link's last name. A failure goes back to
+    // that release, so it must be the installed one the link leads to.
+    if !links_a_release(places) {
+        return Err(Refusal::ForeignCurrent(places.current()).into());
+    }
     let v = stage(places, &req.tarball, req.sha256)?;
 
     let prev = live(places);
@@ -2194,6 +2209,36 @@ mod tests {
             assert_eq!(first_install(&p, &tb, digest), USAGE, "{target:?}");
             assert_eq!(fs::read_link(p.current()).unwrap(), target);
             assert!(p.admin().symlink_metadata().is_err());
+        }
+    }
+
+    /// ADR-028 "Layout": on an installed host, a `current` link that
+    /// dangles or leads outside the release tree, even to a directory
+    /// named like an installed release, is refused before anything is
+    /// staged or stopped, so a failure never goes back to that tree.
+    #[test]
+    fn adr028_ci_an_upgrade_refuses_a_foreign_current_link() {
+        let s = Scratch::new("upgrade-foreign");
+        let p = on_v009(&s);
+        let releases = names(&p.releases());
+        let (tb, d) = release_tarball(&s, "v0.1.0", "one");
+        let elsewhere = s.0.join("elsewhere/v0.0.9");
+        fs::create_dir_all(elsewhere.join("bin")).unwrap();
+        fs::create_dir_all(elsewhere.join("share/fstp")).unwrap();
+        let dangling = p.releases().join("v0.0.8");
+        for target in [elsewhere, dangling] {
+            fs::remove_file(p.current()).unwrap();
+            symlink(&target, p.current()).unwrap();
+            let mut host = FakeHost::new(&p);
+            assert_eq!(
+                upgrade(&p, &mut host, &req(tb.clone(), d, false)),
+                Err(UpgradeFail::Refused(Refusal::ForeignCurrent(p.current()))),
+                "{target:?}"
+            );
+            assert!(host.calls.is_empty(), "{target:?}");
+            assert_eq!(fs::read_link(p.current()).unwrap(), target);
+            assert_eq!(names(&p.releases()), releases);
+            assert!(!marker(&p).exists());
         }
     }
 

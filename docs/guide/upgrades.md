@@ -46,7 +46,8 @@ Any version installs, older or newer.
 Before anything stops, `fstp-admin` checks the tarball and refuses one
 with a link, a special file, or a missing binary or share directory. It
 also refuses a binary or share path that is a plain file instead of a
-link. Then it:
+link, and a `/opt/fstp/current` that dangles or leads outside
+`/opt/fstp/releases`. Then it:
 
 1. takes `fstp-admin backup` when the configuration has a `backup`
    section, since migrations only run forward;
