@@ -2,11 +2,13 @@
 # Install the most recent FSTP release on this host, from an account
 # with sudo:
 #
-#   curl -fsSL https://raw.githubusercontent.com/crabnebula-dev/eu-fstp/refs/heads/main/install.sh | sudo sh
+#   curl -fsSL -o install.sh https://raw.githubusercontent.com/crabnebula-dev/eu-fstp/refs/heads/main/install.sh && sudo sh install.sh
 #
 # or a named release:
 #
-#   curl -fsSL .../install.sh | sudo sh -s v0.2.0-pilot.3
+#   curl -fsSL -o install.sh .../install.sh && sudo sh install.sh v0.2.0-pilot.3
+#
+# Save it to a file first: piped into sh, a failed download still exits 0.
 #
 # It downloads the tarball and SHA256SUMS, checks the tarball, and runs
 # the release's own `fstp-admin upgrade` on it (docs/guide/upgrades.md).
@@ -29,7 +31,7 @@ GITHUB="${FSTP_GITHUB:-https://github.com}"
 
 main() {
 	if [ "$(id -u)" != 0 ]; then
-		echo "Run this as root, for example with: | sudo sh" >&2
+		echo "Run this as root, for example with: sudo sh install.sh" >&2
 		exit 1
 	fi
 	if [ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]; then

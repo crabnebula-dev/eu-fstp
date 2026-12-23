@@ -137,19 +137,19 @@ failure switches back to the previous release.
 On a host without `fstp-admin`, run from an account with sudo:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/crabnebula-dev/eu-fstp/refs/heads/main/install.sh | sudo sh
+curl -fsSL -o install.sh https://raw.githubusercontent.com/crabnebula-dev/eu-fstp/refs/heads/main/install.sh && sudo sh install.sh
 ```
 
 By default, `install.sh` takes the first release the GitHub releases API returns. Choose a
-specific release with `| sudo sh -s v0.2.0-pilot.3`. It downloads the tarball and
+specific release with `sudo sh install.sh v0.2.0-pilot.3`. It downloads the tarball and
 `SHA256SUMS`, checks the tarball, and runs the release's own
-`fstp-admin upgrade` on it. To read the script first, download it and run `sudo sh install.sh`. It also works for
+`fstp-admin upgrade` on it. The script runs only once the download succeeded, and you can read it first. It also works for
 later upgrades and on the second custodian's machine.
 
 It finds releases by the repository id `1432522352`, since a renamed or
 deleted repository's name can pass to someone else. For a fork, run it
-with `sudo FSTP_REPOSITORY_ID=<id> sh` or
-`sudo FSTP_REPOSITORY=<owner>/<name> sh`. Set them after `sudo`, which
+with `sudo FSTP_REPOSITORY_ID=<id> sh install.sh` or
+`sudo FSTP_REPOSITORY=<owner>/<name> sh install.sh`. Set them after `sudo`, which
 drops the caller's environment.
 `FSTP_GITHUB_API` and `FSTP_GITHUB` replace `https://api.github.com`
 and `https://github.com`, for a mirror or a test; they are trusted as

@@ -245,7 +245,7 @@ jobs:
           On a host without fstp-admin:
 
           ~~~sh
-          curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/refs/heads/main/install.sh | sudo sh -s $VERSION
+          curl -fsSL -o install.sh https://raw.githubusercontent.com/$GITHUB_REPOSITORY/refs/heads/main/install.sh && sudo sh install.sh $VERSION
           ~~~
 
           Or by hand. Run the following as one command chain in an empty directory. Extraction and installation run only if the tarball checksum matches.

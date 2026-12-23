@@ -738,3 +738,35 @@ fn adr028_ci_install_sh_runs_from_a_pipe_and_a_cut_download_runs_nothing() {
     assert_eq!(site.admin_calls().lines().count(), 1);
     assert_eq!(site.leftovers(), 0);
 }
+
+/// ADR-028 "First install": every documented install command saves the
+/// installer to a file and runs it only after `curl` succeeds. A pipe
+/// into `sh` exits 0 when `curl` fails before sending a byte. This test
+/// reads text only, so it runs on every platform.
+#[test]
+fn adr028_ci_documented_install_commands_run_a_downloaded_file() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for file in [
+        "install.sh",
+        "docs/guide/upgrades.md",
+        "docs/adr/ADR-028-operator-tool-and-host-configuration.md",
+        ".github/workflows/release.yml",
+    ] {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        let commands: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains("curl") && l.contains("/install.sh"))
+            .collect();
+        assert!(!commands.is_empty(), "{file} shows no install command");
+        for line in commands {
+            assert!(
+                !line.contains("| sudo sh") && !line.contains("\\| sudo sh"),
+                "{file} pipes the installer into sh: {line}"
+            );
+            assert!(
+                line.contains("-o install.sh ") && line.contains(" && sudo sh install.sh"),
+                "{file} does not run a downloaded installer: {line}"
+            );
+        }
+    }
+}
