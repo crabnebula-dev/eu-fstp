@@ -13,6 +13,8 @@ The platform ships the contract templates (ADR-039, Proposed). Each version of a
 
 A policy that names a template or version outside this list is refused where it would be stored, and a call on such a policy is not published.
 
+A contract, and each amendment, uses the template that the proposal's original call froze. A deferred proposal keeps it in a later call (`state-machine.md` NOTE 8). The ledger records the template by id and version. A draft or a record that names another template is refused.
+
 ## Generation
 
 A contract is generated from the template and the agreed plan version. Generated content includes parties, amount, tasks with their milestones, milestone amounts, deliverables, start dates and due dates, licence obligations (P-26), the hardship clause (P-27) and the payment mode (P-20).

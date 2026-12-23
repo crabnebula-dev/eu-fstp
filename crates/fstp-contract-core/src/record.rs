@@ -6,6 +6,7 @@
 //! snake-case names. Unknown and missing members are refused. Errors name
 //! schema members only, never input content (R-NF-02).
 
+use fstp_domain::ContractTemplate;
 use fstp_domain::id::{AccountId, ContractId, DecisionId, PlanVersionId, ProposalId};
 use fstp_domain::proposal::DeclarationWording;
 use fstp_json::typed::{expect_object, reject_unknown};
@@ -25,8 +26,8 @@ pub enum ContractRecord {
         proposal: ProposalId,
         /// The version number.
         version: u32,
-        /// The template version (P-29).
-        template: u32,
+        /// The template, by id and version (P-29, ADR-039).
+        template: ContractTemplate,
         /// The plan version.
         plan: PlanVersionId,
         /// The amount determination.
@@ -313,6 +314,25 @@ fn opt_digest_json(d: Option<Digest>) -> Value {
     d.map_or(Value::Null, |d| d.to_json())
 }
 
+/// A template as `{"id", "version"}` (ADR-039).
+fn template_json(t: ContractTemplate) -> Value {
+    let mut o = Object::new();
+    o.insert("id", Value::String(t.id().to_owned()));
+    o.insert("version", u32::from(t.version()).to_json());
+    Value::Object(o)
+}
+
+/// A known template. The bare number that records held before ADR-039 is
+/// refused, since it names no template id.
+fn take_template(v: &Value) -> Result<ContractTemplate, FromJsonError> {
+    let o = expect_object(v)?;
+    reject_unknown(o, &["id", "version"])?;
+    let id = take(o, "id", String::from_json)?;
+    let version = take(o, "version", u32_of)?;
+    ContractTemplate::find(&id, u64::from(version))
+        .ok_or_else(|| FromJsonError::invalid("unknown contract template"))
+}
+
 fn u32_of(v: &Value) -> Result<u32, FromJsonError> {
     u32::from_json(v)
 }
@@ -335,7 +355,7 @@ impl ToJson for ContractRecord {
             } => {
                 o.insert("proposal", id(proposal.raw()));
                 o.insert("version", version.to_json());
-                o.insert("template", template.to_json());
+                o.insert("template", template_json(*template));
                 o.insert("plan", id(plan.raw()));
                 o.insert("determination", id(determination.raw()));
                 let mut a = Array::new();
@@ -497,7 +517,7 @@ impl FromJson for ContractRecord {
                     contract,
                     proposal: ProposalId::from_raw(take(o, "proposal", take_id)?),
                     version: take(o, "version", u32_of)?,
-                    template: take(o, "template", u32_of)?,
+                    template: take(o, "template", take_template)?,
                     plan: PlanVersionId::from_raw(take(o, "plan", take_id)?),
                     determination: DecisionId::from_raw(take(o, "determination", take_id)?),
                     parties,
@@ -594,7 +614,7 @@ impl ToJson for crate::decide::ContractCommand {
             } => {
                 o.insert("proposal", id(proposal.raw()));
                 o.insert("version", version.to_json());
-                o.insert("template", template.to_json());
+                o.insert("template", template_json(*template));
                 o.insert("plan", id(plan.raw()));
                 o.insert("determination", id(determination.raw()));
                 let mut a = Array::new();

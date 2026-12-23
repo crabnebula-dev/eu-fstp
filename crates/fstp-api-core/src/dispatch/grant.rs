@@ -987,7 +987,7 @@ async fn draft<P: Seams>(
         contract,
         proposal: p,
         version,
-        template: u32::from(terms.template.version()),
+        template: terms.template,
         plan,
         determination,
         parties,
