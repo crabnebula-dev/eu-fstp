@@ -140,6 +140,10 @@ export function refusedText(rule: string | null, values: Readonly<Record<string,
         return t.label("outcome.open_period");
     }
   }
+  if (rule === "P-29" && values?.["P-29"] === "unknown_template") {
+    // R-CT-01: the template has no text. No other role could save it either.
+    return t.label("outcome.contract_template_unknown");
+  }
   const base = refusalOf(rule, values);
   // Daniel, 2026-11-14: with many roles, a refusal says which roles the
   // person acts in, so a page opened in the wrong role is plain to see.

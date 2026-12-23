@@ -82,6 +82,11 @@ fn policy(p05: i64, p58: Option<i64>) -> PolicyVersion {
             frozen_opaque.insert(spec.id, opaque());
         }
     }
+    let p29 = r#"{"instrument":"mou","template":{"id":"annexe-6-mou","version":1}}"#;
+    frozen_opaque.insert(
+        ParamId::P29,
+        OpaqueValue::from_value(&fstp_json::parse_str(p29).unwrap()).unwrap(),
+    );
     PolicyVersion {
         id: PolicyVersionId::from_raw(1),
         programme: P,

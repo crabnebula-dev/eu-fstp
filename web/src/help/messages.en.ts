@@ -147,7 +147,7 @@ const LABELS: Readonly<Record<string, string>> = {
 
   // Step 7, contract.
   "help.field.contract.p29_instrument":
-    "The kind of contract each grantee signs, and the template version it is generated from (P-29). Typical value: a memorandum of understanding from the annex template, version 1. It freezes when a call publishes.",
+    "The kind of contract each grantee signs, and the template version it is generated from (P-29). The template must be one the platform has. Typical value: a memorandum of understanding from the template annexe-6-mou, version 2. It freezes when a call publishes.",
   "help.field.contract.p30_signature_cascade":
     "The signature routes in the order the platform offers them (P-30). Typical value: qualified signature with the EUDI Wallet, then remote qualified signature, then an approved advanced signature. A fallback is approved and recorded. TODO(legal): explain the legal effect of each level.",
   "help.field.contract.p44_payment_nature":

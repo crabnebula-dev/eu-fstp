@@ -79,6 +79,12 @@ fn text_ref(n: u128) -> TextRef {
     TextRef::new(TextId::from_raw(n), ContentDigest::from_bytes(d))
 }
 
+/// P-29 naming a known contract template (R-CT-01).
+fn contract_template() -> OpaqueValue {
+    let text = r#"{"instrument":"mou","template":{"id":"annexe-6-mou","version":1}}"#;
+    OpaqueValue::from_value(&fstp_json::parse_str(text).unwrap()).unwrap()
+}
+
 /// P-81 at zero months: no minimum open period.
 fn no_minimum() -> OpaqueValue {
     let v = fstp_json::parse_str(r#"{"months":0}"#).unwrap_or_else(|e| panic!("{e:?}"));
@@ -189,6 +195,7 @@ fn first_version() -> PolicyVersion {
             opaque: FROZEN_OPAQUE
                 .iter()
                 .map(|p| (*p, opaque(&format!("synthetic {}", p.spec_id()))))
+                .chain([(ParamId::P29, contract_template())])
                 .collect(),
         },
         live: LiveValues {

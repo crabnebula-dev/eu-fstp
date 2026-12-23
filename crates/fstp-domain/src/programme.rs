@@ -781,6 +781,7 @@ fn check(state: &State, cmd: &Command, ctx: &Ctx) -> Result<Vec<Record>, Refusal
             if *config_model != head.frozen.p21.primary {
                 return Err(Refusal::new(RuleRef::Rla05, RefusalReason::GuardFailed));
             }
+            let _ = crate::policy::contract_template(head)?;
             check_open_period(head, ctx.now, view.opens, view.deadline)?;
             let seq = match state.calls.latest_published_seq(view.programme) {
                 None => CallSeq::FIRST,
