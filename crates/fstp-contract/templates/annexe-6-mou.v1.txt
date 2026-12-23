@@ -1,0 +1,6 @@
+// TODO(legal): every clause text comes from legal review.
+# Sub-grant agreement for proposal {{proposal}}
+Granted amount: {{currency}} {{amount}}.
+Agreed plan version: {{plan}}.
+Clause texts pending legal review.
+[recovery] Recovery of the grant after a false declaration: clause text pending legal review.

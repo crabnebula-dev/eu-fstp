@@ -26,12 +26,16 @@ const NOW: i64 = 1_798_761_600;
 
 fn terms() -> ContractTerms {
     ContractTerms {
+        template: fstp_domain::ContractTemplate::Annexe6MouV1,
         title: "Sub-grant agreement SYN-0001, version 1".into(),
         blocks: vec![
             TermsBlock::Heading("Sub-grant agreement SYN-0001".into()),
             TermsBlock::Clause("The synthetic recipient Ada Example delivers milestone 1.".into()),
             TermsBlock::Clause("Amount: EUR 10 000.00 in two milestones.".into()),
-            TermsBlock::Slot(fstp_contract::ClauseSlot::Recovery),
+            TermsBlock::Slot(
+                fstp_contract::ClauseSlot::Recovery,
+                "Synthetic recovery clause.".into(),
+            ),
         ],
         parties: vec![
             ("lead".into(), "Lead applicant".into()),

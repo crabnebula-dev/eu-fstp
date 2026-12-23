@@ -1,0 +1,22 @@
+// TODO(legal): every clause text comes from legal review. Each named clause
+// below only says what is missing.
+# Sub-grant agreement for proposal {{proposal}}
+Granted amount: {{currency}} {{amount}}.
+Agreed plan version: {{plan}}.
+
+// Clauses that contracts.md names.
+[licences] Licences of the deliverables: clause text pending legal review.
+[hardship] Hardship contribution: clause text pending legal review.
+[payment_mode] Payment mode: clause text pending legal review.
+[reallocation] Moving amounts between milestones of the same task, where the programme allows it: clause text pending legal review.
+[recovery] Recovery of the grant after a false declaration: clause text pending legal review.
+
+// Flow-down clauses (I-49).
+[conflict_of_interests] Conflict of interests: clause text pending legal review.
+[confidentiality_and_security] Confidentiality and security: clause text pending legal review.
+[ethics_and_values] Ethics and values: clause text pending legal review.
+[visibility_of_eu_funding] Visibility of EU funding: clause text pending legal review.
+[specific_rules_for_carrying_out_the_action] Specific rules for carrying out the action: clause text pending legal review.
+[information_obligations] Information obligations: clause text pending legal review.
+[record_keeping] Record-keeping: clause text pending legal review.
+[access_rights] Access rights of the granting authority and the other bodies: clause text pending legal review.

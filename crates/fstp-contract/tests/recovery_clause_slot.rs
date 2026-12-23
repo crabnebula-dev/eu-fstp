@@ -11,12 +11,20 @@
 
 use std::collections::BTreeMap;
 
-use fstp_contract::render::{RECOVERY_PENDING, agreement_blocks, render_with_digest};
-use fstp_contract::{AgreementValues, ClauseSlot, ContractTerms, RenderError, TermsBlock, render};
+use fstp_contract::render::render_with_digest;
+use fstp_contract::{
+    AgreementValues, ClauseSlot, ContractTerms, RenderError, TermsBlock, agreement_blocks, render,
+};
+use fstp_domain::ContractTemplate;
 use fstp_pdf::{BlockKind, Letterhead};
+
+/// The text of the recovery clause until legal review.
+const RECOVERY_PENDING: &str =
+    "Recovery of the grant after a false declaration: clause text pending legal review.";
 
 fn terms(blocks: Vec<TermsBlock>) -> ContractTerms {
     ContractTerms {
+        template: ContractTemplate::Annexe6MouV1,
         title: "Sub-grant agreement for proposal 7, version 1".to_owned(),
         blocks,
         parties: vec![
@@ -28,12 +36,16 @@ fn terms(blocks: Vec<TermsBlock>) -> ContractTerms {
 }
 
 fn agreement() -> Vec<TermsBlock> {
-    agreement_blocks(&AgreementValues {
-        proposal: "7",
-        currency: "EUR",
-        amount: "50000.00",
-        plan: "3",
-    })
+    agreement_blocks(
+        ContractTemplate::Annexe6MouV1,
+        &AgreementValues {
+            proposal: "7",
+            currency: "EUR",
+            amount: "50000.00",
+            plan: "3",
+        },
+    )
+    .unwrap()
 }
 
 /// The generated agreement holds the slot, and the document the PDF is
@@ -41,7 +53,10 @@ fn agreement() -> Vec<TermsBlock> {
 #[test]
 fn r_ct_01_rendered_agreement_contains_the_recovery_slot() {
     let t = terms(agreement());
-    assert!(t.blocks.contains(&TermsBlock::Slot(ClauseSlot::Recovery)));
+    assert!(t.blocks.contains(&TermsBlock::Slot(
+        ClauseSlot::Recovery,
+        RECOVERY_PENDING.to_owned()
+    )));
     assert_eq!(t.missing_slots(), Vec::<ClauseSlot>::new());
     let doc = t.document();
     let slot: Vec<_> = doc
@@ -100,7 +115,7 @@ fn pdf_text(pdf: &[u8]) -> String {
 fn r_ct_01_generation_without_the_recovery_slot_is_refused() {
     let without: Vec<TermsBlock> = agreement()
         .into_iter()
-        .filter(|b| !matches!(b, TermsBlock::Slot(_)))
+        .filter(|b| !matches!(b, TermsBlock::Slot(..)))
         .collect();
     let t = terms(without);
     assert_eq!(t.missing_slots(), vec![ClauseSlot::Recovery]);
@@ -128,8 +143,11 @@ fn r_ct_01_a_clause_with_the_slot_text_does_not_fill_the_slot() {
     );
 }
 
-/// Empty terms lack every slot of `ClauseSlot::ALL`.
+/// Empty terms lack every clause their template requires.
 #[test]
 fn r_ct_01_empty_terms_lack_every_slot() {
-    assert_eq!(terms(Vec::new()).missing_slots(), ClauseSlot::ALL.to_vec());
+    let mut t = terms(Vec::new());
+    assert_eq!(t.missing_slots(), vec![ClauseSlot::Recovery]);
+    t.template = ContractTemplate::Annexe6MouV2;
+    assert_eq!(t.missing_slots(), ClauseSlot::ALL.to_vec());
 }

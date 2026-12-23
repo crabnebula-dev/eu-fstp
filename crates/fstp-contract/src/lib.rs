@@ -9,6 +9,8 @@
 //!   records;
 //! - [`render`](mod@render): the deterministic contract PDF through
 //!   `fstp-pdf` (R-CT-01);
+//! - [`template`]: the texts of the contract templates and the clauses each
+//!   must carry (P-29, I-49, ADR-039);
 //! - [`blob`]: write-once storage of PDF revisions by SHA-256;
 //! - [`port`] and [`fake`]: the `SignaturePort`, its production adapter
 //!   that refuses with a typed error (M5 design 12.1, Q2), and the fake
@@ -34,6 +36,7 @@ pub mod notice_companion;
 pub mod port;
 pub mod render;
 pub mod signing;
+pub mod template;
 
 pub use fstp_contract_core::{decide, model, record};
 
@@ -47,5 +50,6 @@ pub use model::{
 };
 pub use port::{ProductionSignaturePort, SignatureError, SignaturePort, SignerRef};
 pub use record::ContractRecord;
-pub use render::{AgreementValues, ClauseSlot, ContractTerms, RenderError, TermsBlock, render};
+pub use render::{AgreementValues, ContractTerms, RenderError, TermsBlock, render};
 pub use signing::{Signed, SigningError, required_level, sign_increment, verify_revision_chain};
+pub use template::{ClauseSlot, TemplateError, agreement_blocks};
