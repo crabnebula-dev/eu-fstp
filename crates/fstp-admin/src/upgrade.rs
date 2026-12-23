@@ -1173,7 +1173,8 @@ fn same_entry(a: &Path, b: &Path, depth: usize, count: &mut usize) -> std::io::R
         return Ok(false);
     }
     let (ma, mb) = (fs::symlink_metadata(a)?, fs::symlink_metadata(b)?);
-    if ma.mode() & 0o777 != mb.mode() & 0o777 {
+    // Every permission bit, set-id and sticky included.
+    if ma.mode() & 0o7777 != mb.mode() & 0o7777 {
         return Ok(false);
     }
     let (ta, tb) = (ma.file_type(), mb.file_type());
@@ -3202,6 +3203,33 @@ mod tests {
                     .join("share/fstp/migrations/app/0002_more.sql")
                     .exists()
             );
+        }
+    }
+
+    /// ADR-028 "Check of the tarball": the same build matches in every
+    /// permission bit. An installed file or directory that gained a
+    /// set-id or sticky bit is another build, and stays as it is.
+    #[test]
+    fn adr028_ci_a_set_id_bit_on_the_installed_release_is_another_build() {
+        for (what, path, mode) in [
+            ("set-uid binary", "bin/fstp-admin", 0o4755),
+            ("sticky directory", "share/fstp", 0o1755),
+        ] {
+            let s = Scratch::new("set-id");
+            let p = on_v009(&s);
+            let (tb, d) = release_tarball(&s, "v0.1.0", "one");
+            upgrade(&p, &mut FakeHost::new(&p), &req(tb.clone(), d, false)).unwrap();
+            let changed = p.release(&v("v0.1.0")).join(path);
+            fs::set_permissions(&changed, fs::Permissions::from_mode(mode)).unwrap();
+            let mut host = FakeHost::new(&p);
+            assert_eq!(
+                upgrade(&p, &mut host, &req(tb, d, false)),
+                Err(UpgradeFail::Refused(Refusal::OtherBuild(v("v0.1.0")))),
+                "{what}"
+            );
+            assert!(host.calls.is_empty(), "{what}");
+            let kept = fs::metadata(&changed).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(kept, mode, "{what}");
         }
     }
 
