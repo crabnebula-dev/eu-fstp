@@ -1158,26 +1158,95 @@ fn read_small(path: &Path) -> Option<String> {
     Some(s)
 }
 
+/// Whether the trees under `a` and `b` hold the same names, kinds,
+/// permission bits and file bytes. A link or special file in either is a
+/// difference. Both were checked by [`check_tree`], so the walk keeps to
+/// its depth and entry limits, and a deeper or larger tree differs.
+fn same_tree(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let mut count = 0;
+    same_entry(a, b, 0, &mut count)
+}
+
+fn same_entry(a: &Path, b: &Path, depth: usize, count: &mut usize) -> std::io::Result<bool> {
+    *count = count.saturating_add(1);
+    if depth > MAX_DEPTH || *count > MAX_ENTRIES {
+        return Ok(false);
+    }
+    let (ma, mb) = (fs::symlink_metadata(a)?, fs::symlink_metadata(b)?);
+    if ma.mode() & 0o777 != mb.mode() & 0o777 {
+        return Ok(false);
+    }
+    let (ta, tb) = (ma.file_type(), mb.file_type());
+    if ta.is_dir() && tb.is_dir() {
+        let names = |dir: &Path| -> std::io::Result<Vec<std::ffi::OsString>> {
+            let mut n = fs::read_dir(dir)?
+                .map(|e| e.map(|e| e.file_name()))
+                .collect::<std::io::Result<Vec<_>>>()?;
+            n.sort();
+            Ok(n)
+        };
+        let (na, nb) = (names(a)?, names(b)?);
+        if na != nb {
+            return Ok(false);
+        }
+        for n in &na {
+            if !same_entry(&a.join(n), &b.join(n), depth.saturating_add(1), count)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    } else if ta.is_file() && tb.is_file() {
+        if ma.len() != mb.len() {
+            return Ok(false);
+        }
+        same_bytes(&mut File::open(a)?, &mut File::open(b)?)
+    } else {
+        Ok(false)
+    }
+}
+
+/// Whether `a` and `b` read the same bytes, 64 KiB at a time.
+fn same_bytes(a: &mut File, b: &mut File) -> std::io::Result<bool> {
+    let mut ba = vec![0u8; 1 << 16];
+    let mut bb = vec![0u8; 1 << 16];
+    loop {
+        let n = a.read(&mut ba)?;
+        let (Some(chunk_a), Some(chunk_b)) = (ba.get(..n), bb.get_mut(..n)) else {
+            return Ok(false);
+        };
+        if n == 0 {
+            return Ok(b.read(&mut bb)? == 0);
+        }
+        if b.read_exact(chunk_b).is_err() || chunk_a != chunk_b {
+            return Ok(false);
+        }
+    }
+}
+
 /// Moves the checked top directory `top` to `releases/<version>`. When
-/// that release is already installed and its `VERSION` is the same, the
-/// installed one stays. Removes the unpack directory either way.
+/// that release is already installed with the same files, the installed
+/// one stays. Removes the unpack directory either way.
 ///
 /// # Errors
 ///
-/// [`Refusal::OtherBuild`] when the installed `VERSION` differs.
+/// [`Refusal::OtherBuild`] when the installed files differ, or
+/// [`UpgradeFail::Io`] when they cannot be read.
 pub fn install(places: &Places, v: &Version, top: &Path) -> Result<(), UpgradeFail> {
     let dest = places.release(v);
     let tmp = unpack_dir(top);
     let result = if dest.exists() {
-        if read_small(&dest.join("VERSION")) == read_small(&top.join("VERSION")) {
-            out(&[
-                Part::T("  skipped  "),
-                Part::Name(v.as_str()),
-                Part::T(" is already unpacked, the same build"),
-            ]);
-            Ok(())
-        } else {
-            Err(Refusal::OtherBuild(v.clone()).into())
+        // `VERSION` holds only the tag and the commit, so the files decide.
+        match same_tree(&dest, top) {
+            Ok(true) => {
+                out(&[
+                    Part::T("  skipped  "),
+                    Part::Name(v.as_str()),
+                    Part::T(" is already unpacked, the same build"),
+                ]);
+                Ok(())
+            }
+            Ok(false) => Err(Refusal::OtherBuild(v.clone()).into()),
+            Err(_) => Err(UpgradeFail::Io("the installed release")),
         }
     } else {
         fs::rename(top, &dest).map_err(|_| UpgradeFail::Io("the release directory"))
@@ -3037,6 +3106,71 @@ mod tests {
         );
         assert!(host.calls.is_empty());
         assert!(marker_of_live_admin(&p).contains("# one"));
+    }
+
+    /// ADR-028 "Check of the tarball": a release's `VERSION` holds only
+    /// the tag and the commit, so a build with the same `VERSION` but
+    /// another binary or another migration is another build. It is
+    /// refused, and the installed tree stays.
+    #[test]
+    fn adr028_ci_the_same_version_text_with_other_files_is_another_build() {
+        let s = Scratch::new("same-version");
+        let p = on_v009(&s);
+        let (tb, d) = release_tarball(&s, "v0.1.0", "one");
+        upgrade(&p, &mut FakeHost::new(&p), &req(tb, d, false)).unwrap();
+        type Change = fn(&Path);
+        let changes: [(&str, Change); 3] = [
+            ("binary", |top| {
+                fs::write(top.join("bin/fstp-admin"), "#!/bin/sh\n# other\n").unwrap();
+            }),
+            ("migration", |top| {
+                fs::write(
+                    top.join("share/fstp/migrations/app/0002_more.sql"),
+                    "SELECT 2;",
+                )
+                .unwrap();
+            }),
+            ("missing file", |top| {
+                fs::remove_file(top.join("share/fstp/migrations/app/0001_base.sql")).unwrap();
+            }),
+        ];
+        for (what, change) in changes {
+            let src = s.0.join(format!("src-{what}"));
+            let top = release_tree(&src, "v0.1.0", "one");
+            change(&top);
+            let out = s.0.join(format!("{what}.tar.gz"));
+            assert!(
+                Command::new(TAR)
+                    .args(["-c", "-z", "-f"])
+                    .arg(&out)
+                    .arg("-C")
+                    .arg(&src)
+                    .arg("fstp-v0.1.0")
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let digest = Digest(fstp_crypto::sha256(&fs::read(&out).unwrap()));
+            let mut host = FakeHost::new(&p);
+            assert_eq!(
+                upgrade(&p, &mut host, &req(out, digest, false)),
+                Err(UpgradeFail::Refused(Refusal::OtherBuild(v("v0.1.0")))),
+                "{what}"
+            );
+            assert!(host.calls.is_empty(), "{what}");
+            assert!(marker_of_live_admin(&p).contains("# one"), "{what}");
+            let installed = p.release(&v("v0.1.0"));
+            assert!(
+                installed
+                    .join("share/fstp/migrations/app/0001_base.sql")
+                    .is_file()
+            );
+            assert!(
+                !installed
+                    .join("share/fstp/migrations/app/0002_more.sql")
+                    .exists()
+            );
+        }
     }
 
     #[test]
