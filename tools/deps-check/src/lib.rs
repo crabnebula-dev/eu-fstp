@@ -80,6 +80,8 @@ mod report;
 mod run;
 mod runtime;
 mod sbom;
+mod select;
+mod select_run;
 mod shipped_features;
 mod tier_b;
 mod web_scan;

@@ -85,3 +85,10 @@ path = "fuzz_targets/sbom_integrity_decode.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ci_selection"
+path = "fuzz_targets/ci_selection.rs"
+test = false
+doc = false
+bench = false

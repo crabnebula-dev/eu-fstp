@@ -5,16 +5,17 @@
 # job token, and installs toolchains with the runner's rustup.
 #
 # Jobs:
-#   deps-check   dependency allowlist, no-Python, fuzz-target and layering gates
+#   deps-check   dependency allowlist, no-Python, fuzz-target and layering gates.
+#                Its last step selects what the run tests
 #   fmt-clippy   rustfmt and clippy -D warnings on the workspace and every fuzz project
-#   test         cargo test with a real PostgreSQL 16 in parallel parts: the
-#                workspace without fstp-celltest, fstp-celltest in four
+#   test-*       cargo test with a real PostgreSQL 16 in parallel parts: the
+#                workspace without the testkits, fstp-celltest in four
 #                parts, the multi-cell isolation tests, the dev stack, the
-#                testkits, the M-ACTIVATE checks, and the HTTP, MCP and
+#                testkits in five parts, the M-ACTIVATE checks, and the HTTP, MCP and
 #                direct matrix tests in shards. Each part is gated
 #                by the known-red list in ci/known-red.txt (tools/test-gate
 #                --partial)
-#   fuzz-smoke   every fuzz target on the pinned nightly (TH-26), in four
+#   fuzz-smoke   the fuzz targets on the pinned nightly (TH-26), in up to four
 #                shards: 15 s per target on the light tier, 60 s on the full
 #   web          the pinned Node.js, tsc, the in-house web tests and fuzz harness,
 #                and the generated API types (ADR-003, ADR-014)
@@ -24,17 +25,19 @@
 #   sbom         the CycloneDX 1.6 SBOM from deps-check, written twice and
 #                compared byte for byte (R-NF-07, ADR-003)
 #
-# CI tiers (Daniel, 2026-11-16, ADR-003). The test job runs in one of two
+# CI tiers (Daniel, 2026-11-16, ADR-003). The test jobs run in one of two
 # tiers. Every other job is the same in both.
-#   light  every push and pull request, and a manual run without `full`.
-#          The matrix parts and the m-activate part stop at their first
-#          step. Every other part skips the tests that LIGHT_SKIP names:
-#          the teeth tests (`_teeth_`) and the matrix layout self-checks
+#   light  every pull request, every push to main, and a manual run without
+#          `full`. The matrix parts and the m-activate part are skipped. On
+#          a pull request, so is each part that the change cannot reach
+#          (ADR-003, amendment of 2026-12-17). Every other part skips the
+#          tests that LIGHT_SKIP names: the teeth tests (`_teeth_`) and the matrix layout self-checks
 #          (`matrix::tests::q34_`). It also caps each property at
 #          LIGHT_PROP_MAX_CASES (32) cases through FSTP_PROP_MAX_CASES. A
 #          test with a stated minimum count keeps it
 #          (fstp_prop::Config::min_cases)
-#   full   a manual run with `full` ticked: every part, every test, and
+#   full   a push to batch/**, which holds a merged result before it reaches
+#          main, and a manual run with `full` ticked: every part, every test, and
 #          every property at its own case count. About an hour: full
 #          run 44513445737 (2026-11-19) took 51 minutes. A
 #          milestone closes, and a release ships, only on a green full run
@@ -48,8 +51,8 @@ name: ci
 
 on:
   push:
-    # batch/** carries a merge batch: the lead merges it into main once its
-    # CI shows no new failure (Daniel, 2026-11-06).
+    # batch/** carries a merge batch and runs the full tier: the lead merges it
+    # into main once its CI shows no new failure (Daniel, 2026-11-06).
     branches: [master, main, "batch/**"]
   pull_request:
   workflow_dispatch:
@@ -143,196 +146,41 @@ jobs:
   # The tests run as parallel parts, each on its own runner (Daniel,
   # 2026-11-06). Each part builds only what it runs, and test-gate judges
   # it in partial mode against its own log. On the full tier the parts
-  # together run every test of the workspace once, and the direct matrix
-  # once over its shards. The light tier leaves out the matrix parts, the
-  # m-activate part, the teeth tests and the matrix layout self-checks,
-  # and caps the property case counts.
-  test:
-    name: tests (${{ matrix.part }})
+  # together run every test of the workspace once, and each matrix once
+  # over its shards.
+  #
+  # Each part is a job of its own, so GitHub shows a part that does not run
+  # as skipped and never as a green check (ADR-003). The parts share one
+  # list of steps through a YAML anchor. A part sets these in its env.
+  #   PART           its name, which deps-check select reads
+  #   TEST_PACKAGES  the cargo test target selection. Selections separated
+  #                  by ";" run one after another into one log
+  #   TEST_FILTER, TEST_SKIP  the libtest filters, which test-gate repeats,
+  #                  so it judges the same selection
+  #   TEST_SHARD     FSTP_MATRIX_SHARD for the matrix tests
+  # A part names its binaries with --test, a * matching any run of
+  # characters. teeth_m3_registry checks that every test runs in exactly
+  # one part, and the condition of each part.
+  #
+  # The seconds below are the time per test binary in light run 50120572760
+  # (2026-12-17) unless a comment names another run. The parts are cut so
+  # that none takes much longer than the next: about 18 minutes each for
+  # the four longest.
+  test-workspace:
+    name: tests (workspace)
     needs: deps-check
+    if: contains(fromJSON(needs.deps-check.outputs.parts), 'workspace')
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.timeout }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # packages: the cargo test target selection. Selections separated
-        # by ";" run one after another into one log. filter and skip: the
-        # libtest filters, which test-gate repeats so it judges the same
-        # selection. shard: FSTP_MATRIX_SHARD for the matrix tests.
-        include:
-          - part: workspace
-            packages: --workspace --exclude fstp-api-testkit --exclude fstp-domain-testkit --exclude fstp-celltest
-            timeout: 60
-          # fstp-celltest in four parts (Daniel, 2026-11-16). In the
-          # workspace part its binaries ran 76 minutes one after another
-          # (CI run 43825968860). Each part names its binaries with --test,
-          # a * matching any run of characters. The test times from that
-          # run are about 19 minutes per part. teeth_m3_registry checks
-          # that every test file, test and doc-test set runs in a part,
-          # and that each test runs in exactly one part.
-          # i79_recovery 999 s, i90_composite_verify 123 s.
-          - { part: celltest-recovery, packages: -p fstp-celltest --test i79_recovery --test i90_composite_verify, timeout: 60 }
-          # i77_login 885 s, i81_backups 240 s.
-          - { part: celltest-login, packages: -p fstp-celltest --test i77_login --test i81_backups, timeout: 60 }
-          # r_lg_04_sessions_and_devices 624 s, i78_stepup 242 s,
-          # i38_egress 213 s, r_nf_m3 73 s.
-          - { part: celltest-sessions, packages: -p fstp-celltest --test r_lg_04_sessions_and_devices --test i78_stepup --test i38_egress --test r_nf_m3, timeout: 60 }
-          # Every other binary, the unit tests and the doc tests: about
-          # 1,160 s. slice_devstack runs in the devstack part. The skips
-          # leave the isolation tests to the isolation part, and the backup
-          # and witness copy end-to-end tests to the devstack part, which
-          # builds their binaries.
-          - part: celltest
-            packages: >-
-              -p fstp-celltest --lib --bins
-              --test adr* --test fstp_vault_* --test harness_* --test review_*
-              --test seam_* --test sod_* --test t_* --test th_* --test w0_*
-              --test i16_funds --test i17_identity_release --test i18_*
-              --test i19_boundary --test i20_tenants --test i24_audit_chain
-              --test i27_canary --test i33_bank_reference --test i39_*
-              --test i75_hybrids --test i80_custody --test i81_shred
-              --test i82_role_plan --test i83_placement --test i86_declared_country
-              --test i90_claim_mldsa_differential --test i90_every_verifier
-              --test int3_route_admissions --test m3_cell_vault_tickets
-              --test m6egr_mail_relay --test pg_crash --test r_cr_*
-              --test r_id_03_documents --test r_nf_08_q_a_classes
-              --test r_nf_09_cell_to_cp_link --test r_sw_02_cell_erasure
-              --test seeded_vault_chain --test slice_http --test slice_world
-              --test teeth_m3_registry --test w1a_world
-              --test i85_concurrent_confirmations_execute_once --test keystore_restart_pg
-              --test l2_oauth_pg --test prod_mcp_slice_pg --test g13_production_shell_facts
-              --test l5_invitation_pg --test l5_sessions_recovery_pg --test l5_blobs_pg
-              --test i78_i77_api_step_up_pg --test i84_audit_parity_pg --test l12_cell_decisions_pg
-              --test sa11_display_names_pg --test adr007_erasure_log_pg
-              --test l24_verification_request_pg
-              ; -p fstp-celltest --doc
-            skip: t_iso_i19_no_canary t_iso_i19_teeth t_iso_i20_ t_db_iso_ i80_root_canary_ i80_destroyed_epoch_seal_key_absent_from_process_memory i19_cell_process_serves_one_cell i87_two_cells_never_cross t_iso_public_rate_limit_keys_are_per_cell adr012_bh_backup_wal_archive_and_drill_over_real_postgres i24_adr012_wc_witness_copy_and_rebuild_over_real_postgres i24_adr012_wc_host_loss_restore_moves_a_diverged_store_aside adr012_declared_restore_starts_cell_and_vault_with_the_lost_window_as_a_finding
-            timeout: 60
-          # I-19, I-20, I-80, I-82, I-83, I-87: the isolation (multi-cell) job of
-          # m3-design sections 14.4 and 14.8, as a part of its own. It runs
-          # every t_iso_* and t_db_iso_* test, the i80_root_canary_* scans,
-          # the other process-mode memory scan and the process-mode I-19
-          # test, the I-87 two-cell test (TH-06) and the per-cell public rate
-          # limit test (ADR-024). The celltest part skips
-          # the same tests, and teeth_m3_registry checks that each runs in
-          # exactly one part.
-          - { part: isolation-multi-cell, packages: -p fstp-celltest --test t_iso_i19 --test t_iso_i20 --test t_iso_i87 --test t_iso_public_rate_limit --test t_db_iso_i82 --test i83_placement --test i80_custody --test i19_boundary, filter: t_iso_ t_db_iso_ i80_root_canary_ i80_destroyed_epoch_seal_key_absent_from_process_memory i19_cell_process_serves_one_cell i87_two_cells_never_cross, timeout: 60 }
-          # W3b, M3 exit audit section 7 item 7: slice_devstack starts
-          # fstp-devstack, which serves the compiled auth pages. This part
-          # compiles them with the pinned Node.js and tsc first (ADR-003),
-          # and no celltest part names the binary.
-          # Lane L4: prod_mcp_e2e runs here too, after the step that builds
-          # the fstp-cell binary. Lane L9: i19_edge_binary_e2e too, which
-          # also needs the fstp-edge binary. Lane L8: g12_vault_run_e2e as
-          # well, after the same step builds the fstp-vault binary.
-          - { part: devstack, packages: -p fstp-celltest --test slice_devstack --test prod_mcp_e2e --test i19_edge_binary_e2e --test i19_route_feed_e2e --test g12_vault_run_e2e --test l19_admin_setup_e2e --test adr012_backup_health_e2e --test adr012_witness_copy_e2e --test adr012_declared_restore_e2e, timeout: 60 }
-          - part: domain-testkit
-            packages: -p fstp-domain-testkit
-            timeout: 60
-          - part: api-testkit
-            packages: -p fstp-api-testkit
-            skip: t_authz_matrix_direct t_authz_matrix_http i66_m_activate i67_m_activate i84_t_authz_matrix_mcp_equals_channel_policy_of_web
-            timeout: 90
-          # I-66 and I-67: the exhaustive M-ACTIVATE model checks. On CI run
-          # 43873124657 the i66_m_activate binary ran 657 s and i67_m_activate
-          # 958 s (its Sybil check alone 958 s, i67_m_activate 662 s). On run
-          # 43853477946 they ran 1,186 s and 1,726 s. Before lane
-          # m4/mactivate-mem they peaked at about 20 GB and lost their
-          # runners. Since then each peaks under 2 GB (measured 2026-11-13).
-          # They keep a part of their own, which runs only on the full tier
-          # (Daniel, 2026-11-16), so every full run proves I-66 and I-67.
-          # In full run 44513445737 (2026-11-19) the part took 50 minutes, so
-          # its 120 stays.
-          - { part: m-activate, packages: -p fstp-api-testkit --test i66_m_activate --test i67_m_activate, timeout: 120 }
-          # I-84: the MCP channel matrix. Inside the api-testkit part it ran
-          # past 75 minutes on 2026-11-13 and the part was cancelled at 90, so
-          # it runs in 8 shards of its own, as the direct matrix does. In full
-          # run 44513445737 (2026-11-19) a shard took at most 11 minutes, so
-          # each has 25, about twice that.
-          - { part: matrix-mcp-0, packages: -p fstp-api-testkit --test i84_mcp_matrix, filter: i84_t_authz_matrix_mcp_equals_channel_policy_of_web, shard: 0/8, timeout: 25 }
-          - { part: matrix-mcp-1, packages: -p fstp-api-testkit --test i84_mcp_matrix, filter: i84_t_authz_matrix_mcp_equals_channel_policy_of_web, shard: 1/8, timeout: 25 }
-          - { part: matrix-mcp-2, packages: -p fstp-api-testkit --test i84_mcp_matrix, filter: i84_t_authz_matrix_mcp_equals_channel_policy_of_web, shard: 2/8, timeout: 25 }
-          - { part: matrix-mcp-3, packages: -p fstp-api-testkit --test i84_mcp_matrix, filter: i84_t_authz_matrix_mcp_equals_channel_policy_of_web, shard: 3/8, timeout: 25 }
-          - { part: matrix-mcp-4, packages: -p fstp-api-testkit --test i84_mcp_matrix, filter: i84_t_authz_matrix_mcp_equals_channel_policy_of_web, shard: 4/8, timeout: 25 }
-          - { part: matrix-mcp-5, packages: -p fstp-api-testkit --test i84_mcp_matrix, filter: i84_t_authz_matrix_mcp_equals_channel_policy_of_web, shard: 5/8, timeout: 25 }
-          - { part: matrix-mcp-6, packages: -p fstp-api-testkit --test i84_mcp_matrix, filter: i84_t_authz_matrix_mcp_equals_channel_policy_of_web, shard: 6/8, timeout: 25 }
-          - { part: matrix-mcp-7, packages: -p fstp-api-testkit --test i84_mcp_matrix, filter: i84_t_authz_matrix_mcp_equals_channel_policy_of_web, shard: 7/8, timeout: 25 }
-          # Q34 B: HTTP and MCP at the 9-row policy covering array. Measured
-          # locally on 4 threads: about 53 minutes in all, so 4 shards. In
-          # full run 44513445737 (2026-11-19) a shard took at most 14 minutes,
-          # so each has 30, about twice that.
-          - { part: matrix-http-0, packages: -p fstp-api-testkit --test t_authz_matrix_http, shard: 0/4, timeout: 30 }
-          - { part: matrix-http-1, packages: -p fstp-api-testkit --test t_authz_matrix_http, shard: 1/4, timeout: 30 }
-          - { part: matrix-http-2, packages: -p fstp-api-testkit --test t_authz_matrix_http, shard: 2/4, timeout: 30 }
-          - { part: matrix-http-3, packages: -p fstp-api-testkit --test t_authz_matrix_http, shard: 3/4, timeout: 30 }
-          # Q34 B: the direct channel at the full policy product (144
-          # policies). Measured locally on 4 threads: about 250 minutes in all,
-          # so 12 shards of about 21 minutes. Since the matrix parts build
-          # optimised (5073fa66), a shard of full run 44513445737 (2026-11-19)
-          # took at most 25 minutes, so each has 50, about twice that.
-          - { part: matrix-direct-0, packages: -p fstp-api-testkit --lib, filter: t_authz_matrix_direct, shard: 0/12, timeout: 50 }
-          - { part: matrix-direct-1, packages: -p fstp-api-testkit --lib, filter: t_authz_matrix_direct, shard: 1/12, timeout: 50 }
-          - { part: matrix-direct-2, packages: -p fstp-api-testkit --lib, filter: t_authz_matrix_direct, shard: 2/12, timeout: 50 }
-          - { part: matrix-direct-3, packages: -p fstp-api-testkit --lib, filter: t_authz_matrix_direct, shard: 3/12, timeout: 50 }
-          - { part: matrix-direct-4, packages: -p fstp-api-testkit --lib, filter: t_authz_matrix_direct, shard: 4/12, timeout: 50 }
-          - { part: matrix-direct-5, packages: -p fstp-api-testkit --lib, filter: t_authz_matrix_direct, shard: 5/12, timeout: 50 }
-          - { part: matrix-direct-6, packages: -p fstp-api-testkit --lib, filter: t_authz_matrix_direct, shard: 6/12, timeout: 50 }
-          - { part: matrix-direct-7, packages: -p fstp-api-testkit --lib, filter: t_authz_matrix_direct, shard: 7/12, timeout: 50 }
-          - { part: matrix-direct-8, packages: -p fstp-api-testkit --lib, filter: t_authz_matrix_direct, shard: 8/12, timeout: 50 }
-          - { part: matrix-direct-9, packages: -p fstp-api-testkit --lib, filter: t_authz_matrix_direct, shard: 9/12, timeout: 50 }
-          - { part: matrix-direct-10, packages: -p fstp-api-testkit --lib, filter: t_authz_matrix_direct, shard: 10/12, timeout: 50 }
-          - { part: matrix-direct-11, packages: -p fstp-api-testkit --lib, filter: t_authz_matrix_direct, shard: 11/12, timeout: 50 }
+    timeout-minutes: 60
     env:
-      # The M2 testkit builds about 160 test binaries, and each links every
+      PART: workspace
+      TEST_PACKAGES: --workspace --exclude fstp-api-testkit --exclude fstp-domain-testkit --exclude fstp-celltest
+    steps: &test-steps
+      # Each part builds up to about 160 test binaries, and each links every
       # M2 crate. With full debug info they fill the runner's disk. Line
       # tables keep file and line numbers in panics and backtraces.
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      TEST_PACKAGES: ${{ matrix.packages }}
-      TEST_FILTER: ${{ matrix.filter }}
-      TEST_SKIP: ${{ matrix.skip }}
-      TEST_SHARD: ${{ matrix.shard }}
-      TEST_THREADS: ${{ matrix.threads }}
-      # The light tier (Daniel, 2026-11-16). LIGHT_SKIP holds the libtest
-      # skips that only the light tier adds, to libtest and test-gate
-      # alike. `_teeth_`: the teeth tests, each of which plants a known bug
-      # and proves a check catches it. `matrix::tests::q34_`: the three
-      # matrix layout self-checks of the fstp-api-testkit library, which ran
-      # 240 s to 421 s each. LIGHT_PROP_MAX_CASES caps every fstp-prop
-      # property through FSTP_PROP_MAX_CASES. teeth_m3_registry checks that
-      # LIGHT_SKIP drops nothing outside its declared classes and that the
-      # full tier
-      # adds no skip and no cap.
-      LIGHT_SKIP: _teeth_ matrix::tests::q34_
-      LIGHT_PROP_MAX_CASES: "32"
-      # ADR-003 record, as in the web job. The devstack part compiles the
-      # auth pages that slice_devstack and the dev stack serve.
-      NODE_VERSION: "24.11.1"
-      NPM_VERSION: "11.6.2"
-      NODE_SHA256: "60e3b0a8500819514aca603487c254298cd776de0698d3cd08f11dba5b8289a8"
-    steps:
-      # The tier (Daniel, 2026-11-16): full on a manual run with the full
-      # box ticked, light on every other run. The authorisation matrices
-      # (direct, HTTP and MCP, parts matrix-*) run at most 25 minutes a part,
-      # and the M-ACTIVATE model checks (part m-activate) 50 minutes, in full
-      # run 44513445737 (2026-11-19). On
-      # the light tier each of these parts stops here (Daniel, 2026-11-16).
-      # The per-operation agreement tests of the api-testkit part still run.
-      - name: Decide the tier and whether this part runs
-        id: part
-        env:
-          PART: ${{ matrix.part }}
-          WANT_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.full }}
-        run: |
-          set -euo pipefail
-          if [[ "$WANT_FULL" == true ]]; then tier=full; else tier=light; fi
-          echo "tier=$tier" >> "$GITHUB_OUTPUT"
-          if [[ ( "$PART" == matrix-* || "$PART" == m-activate ) && "$tier" != full ]]; then
-            echo "$PART: skipped. The matrices and M-ACTIVATE run only on a full run (manual, with the full box ticked)."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "$PART: runs on the $tier tier."
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Build with line tables only
+        run: echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only" >> "$GITHUB_ENV"
       # The runner image ships toolchains this job never uses. Removing them
       # leaves room for the test binaries: on 2026-10-26 a build with full
       # debug info filled the disk (374e2c99). The removal took 75 to 127 s
@@ -342,7 +190,6 @@ jobs:
       # write 40 GB in two minutes. With less free it runs here, before
       # anything else, as before. "Disk clean-up finished" checks it.
       - name: Free disk space
-        if: steps.part.outputs.run == 'true'
         run: |
           set -euo pipefail
           df -h /
@@ -360,7 +207,6 @@ jobs:
             df -h /
           fi
       - name: Check out with plain git
-        if: steps.part.outputs.run == 'true'
         env:
           JOB_TOKEN: ${{ github.token }}
         run: |
@@ -377,7 +223,6 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git log -1 --format='checked out %H %s'
       - name: Install the toolchain from rust-toolchain.toml
-        if: steps.part.outputs.run == 'true'
         run: |
           set -euo pipefail
           rustup --version
@@ -390,7 +235,6 @@ jobs:
       # pin, change PG_PACKAGE_VERSION and regenerate the SQLSTATE table
       # (crates/fstp-pgwire/tools/gen-sqlstate.sh) in the same commit.
       - name: Install the pinned PostgreSQL 16
-        if: steps.part.outputs.run == 'true'
         env:
           PG_PACKAGE_VERSION: 16.16-1.pgdg24.04+1
           # SHA-256 of https://www.postgresql.org/media/keys/ACCC4CF8.asc,
@@ -430,7 +274,6 @@ jobs:
       # assurance here. The guard i81_note_linux_ci_key_volume_reports_full
       # fails when this variable is unset in Linux CI.
       - name: ext4 key volume for the file custody tests
-        if: steps.part.outputs.run == 'true'
         run: |
           set -euo pipefail
           img="$RUNNER_TEMP/keyvol.img"
@@ -447,7 +290,12 @@ jobs:
       # item 7. The pinned Node.js and tsc compile them (ADR-003) in the
       # devstack part only, before cargo test runs.
       - name: Compile the auth pages with the pinned Node.js and tsc (ADR-003)
-        if: matrix.part == 'devstack'
+        if: env.PART == 'devstack'
+        env:
+          # ADR-003 record, as in the web job.
+          NODE_VERSION: "24.11.1"
+          NPM_VERSION: "11.6.2"
+          NODE_SHA256: "60e3b0a8500819514aca603487c254298cd776de0698d3cd08f11dba5b8289a8"
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/node.tar.xz"
@@ -480,7 +328,7 @@ jobs:
       # Lane m10/declared-restore: adr012_declared_restore_e2e runs fstp-admin
       # restore --to over the same binaries and declares it at the witness.
       - name: Build the fstp-cell, fstp-edge and fstp-vault binaries for the devstack part
-        if: matrix.part == 'devstack'
+        if: env.PART == 'devstack'
         run: cargo build --locked -p fstp-cell --bin fstp-cell -p fstp-edge --bin fstp-edge -p fstp-vault --bin fstp-vault -p fstp-control --bin fstp-control --bin fstp-pgagent -p fstp-admin --bin fstp-admin -p fstp-witness --bin fstp-witness -p fstp-backup --bin fstp-backup
       # Some tests are red on purpose: each waits on a seam that a named
       # lane closes, and ci/known-red.txt lists it with that seam and lane.
@@ -492,16 +340,26 @@ jobs:
       # libtest and test-gate alike, so a skipped teeth test is neither
       # missing nor stale.
       - name: cargo test, then the known-red gate
-        if: steps.part.outputs.run == 'true'
         env:
-          TIER: ${{ steps.part.outputs.tier }}
-          PART: ${{ matrix.part }}
+          TIER: ${{ needs.deps-check.outputs.tier }}
+          # The light tier (Daniel, 2026-11-16). LIGHT_SKIP holds the
+          # libtest skips that only the light tier adds, to libtest and
+          # test-gate alike. `_teeth_`: the teeth tests, each of which
+          # plants a known bug and proves a check catches it.
+          # `matrix::tests::q34_`: the three matrix layout self-checks of
+          # the fstp-api-testkit library, which ran 240 s to 421 s each.
+          # LIGHT_PROP_MAX_CASES caps every fstp-prop property through
+          # FSTP_PROP_MAX_CASES. teeth_m3_registry checks that LIGHT_SKIP
+          # drops nothing outside its declared classes and that the full
+          # tier adds no skip and no cap.
+          LIGHT_SKIP: _teeth_ matrix::tests::q34_
+          LIGHT_PROP_MAX_CASES: "32"
         run: |
           set -uo pipefail
           libtest=()
           gate=(--partial)
-          for f in $TEST_FILTER; do libtest+=("$f"); gate+=(--filter "$f"); done
-          for s in $TEST_SKIP; do libtest+=(--skip "$s"); gate+=(--skip "$s"); done
+          for f in ${TEST_FILTER:-}; do libtest+=("$f"); gate+=(--filter "$f"); done
+          for s in ${TEST_SKIP:-}; do libtest+=(--skip "$s"); gate+=(--skip "$s"); done
           case "$TIER" in
             full) echo "full tier: no light skip, every property at its own case count" ;;
             light)
@@ -511,8 +369,7 @@ jobs:
               ;;
             *) echo "unknown tier '$TIER'"; exit 1 ;;
           esac
-          if [ -n "$TEST_SHARD" ]; then export FSTP_MATRIX_SHARD="$TEST_SHARD"; fi
-          if [ -n "${TEST_THREADS:-}" ]; then export RUST_TEST_THREADS="$TEST_THREADS"; fi
+          if [ -n "${TEST_SHARD:-}" ]; then export FSTP_MATRIX_SHARD="$TEST_SHARD"; fi
           # The matrix parts build with the `matrix` profile of Cargo.toml:
           # optimised, with debug assertions and overflow checks kept. Each
           # matrix fails fast (fstp_api_testkit::matrix::compare_grouped_with):
@@ -523,19 +380,27 @@ jobs:
           # cargo cannot mix --doc with other targets, so a part may hold
           # several selections, separated by ";". read keeps each * as
           # it is, and cargo matches it against the target names.
+          # cargo may refuse one selection before any test starts. So
+          # test-gate judges each invocation by its own output and exit
+          # status. cargo-test.log keeps them all for the steps below.
           : > "$RUNNER_TEMP/cargo-test.log"
+          one="$RUNNER_TEMP/cargo-test-one.log"
+          verdict=0
           IFS=';' read -ra selections <<< "$TEST_PACKAGES"
           for selection in "${selections[@]}"; do
             read -ra packages <<< "$selection"
+            status=0
             echo "cargo test ${profile[*]} ${packages[*]} -- ${libtest[*]} (shard ${TEST_SHARD:-none})"
-            cargo test "${profile[@]}" "${packages[@]}" --locked --no-fail-fast -- "${libtest[@]}" 2>&1 | tee -a "$RUNNER_TEMP/cargo-test.log" || true
+            cargo test "${profile[@]}" "${packages[@]}" --locked --no-fail-fast -- "${libtest[@]}" 2>&1 | tee "$one" || status=$?
+            cat "$one" >> "$RUNNER_TEMP/cargo-test.log"
+            cargo run -q --locked -p test-gate -- --known-red ci/known-red.txt --cargo-exit "$status" "${gate[@]}" "$one" || verdict=1
           done
-          cargo run -q --locked -p test-gate -- --known-red ci/known-red.txt "${gate[@]}" "$RUNNER_TEMP/cargo-test.log"
+          exit "$verdict"
       # The background removal of "Free disk space" must have finished and
       # succeeded. It waits on the removal's own PID for at most 300 s. The
       # disk use after the tests is the data for any later change here.
       - name: Disk clean-up finished
-        if: always() && steps.part.outputs.run == 'true'
+        if: always()
         run: |
           set -euo pipefail
           if [ -f "$RUNNER_TEMP/free-disk.pid" ]; then
@@ -549,7 +414,7 @@ jobs:
       # run above, on the ext4 key volume. Their outcome is gated by
       # test-gate. This step fails when either did not run at all.
       - name: memory scan (I-80, Linux only)
-        if: matrix.part == 'isolation-multi-cell'
+        if: env.PART == 'isolation-multi-cell'
         run: |
           set -euo pipefail
           for t in i80_root_canary_absent_from_cell_and_vault_memory \
@@ -559,18 +424,321 @@ jobs:
           done
       # The SQLSTATE condition-name table must match this PostgreSQL 16.
       - name: SQLSTATE table matches the server
-        if: matrix.part == 'workspace'
+        if: env.PART == 'workspace'
         run: bash crates/fstp-pgwire/tools/gen-sqlstate.sh --check
       # rustls 0.23.46 asserts in debug builds after close_notify; release
       # builds must return a typed error instead (ADR-001 record, D4).
       - name: TLS after close_notify in a release build
-        if: matrix.part == 'workspace'
+        if: env.PART == 'workspace'
         run: cargo test --release --locked -p fstp-tls --test tls d4_invalid_record_after_close_notify
 
-  deps-check:
-    name: deps-check
+  # fstp-celltest in parts (Daniel, 2026-11-16). In the workspace part its
+  # binaries ran 76 minutes one after another (CI run 43825968860).
+  # i90_composite_verify 137 s, i79_recovery 110 s, i39_licence 143 s,
+  # seam_world 128 s.
+  test-celltest-recovery:
+    name: tests (celltest-recovery)
+    needs: deps-check
+    if: contains(fromJSON(needs.deps-check.outputs.parts), 'celltest-recovery')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PART: celltest-recovery
+      TEST_PACKAGES: -p fstp-celltest --test i79_recovery --test i90_composite_verify --test i39_* --test seam_*
+    steps: *test-steps
+
+  # i81_backups 278 s, i77_login 212 s.
+  test-celltest-login:
+    name: tests (celltest-login)
+    needs: deps-check
+    if: contains(fromJSON(needs.deps-check.outputs.parts), 'celltest-login')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PART: celltest-login
+      TEST_PACKAGES: -p fstp-celltest --test i77_login --test i81_backups
+    steps: *test-steps
+
+  # i38_egress 150 s, i78_stepup 127 s, r_nf_m3 46 s,
+  # r_lg_04_sessions_and_devices 38 s.
+  test-celltest-sessions:
+    name: tests (celltest-sessions)
+    needs: deps-check
+    if: contains(fromJSON(needs.deps-check.outputs.parts), 'celltest-sessions')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PART: celltest-sessions
+      TEST_PACKAGES: -p fstp-celltest --test r_lg_04_sessions_and_devices --test i78_stepup --test i38_egress --test r_nf_m3
+    steps: *test-steps
+
+  # Every other binary, the unit tests and the doc tests: about 920 s.
+  # slice_devstack runs in the devstack part. The skips leave the isolation
+  # tests to the isolation part, and the backup and witness copy end-to-end
+  # tests to the devstack part, which builds their binaries.
+  test-celltest:
+    name: tests (celltest)
+    needs: deps-check
+    if: contains(fromJSON(needs.deps-check.outputs.parts), 'celltest')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PART: celltest
+      TEST_PACKAGES: >-
+        -p fstp-celltest --lib --bins
+        --test adr* --test fstp_vault_* --test harness_* --test review_*
+        --test sod_* --test t_* --test th_* --test w0_*
+        --test i16_funds --test i17_identity_release --test i18_*
+        --test i19_boundary --test i20_tenants --test i24_audit_chain
+        --test i27_canary --test i33_bank_reference
+        --test i75_hybrids --test i80_custody --test i81_shred
+        --test i82_role_plan --test i83_placement --test i86_declared_country
+        --test i90_claim_mldsa_differential --test i90_every_verifier
+        --test int3_route_admissions --test m3_cell_vault_tickets
+        --test m6egr_mail_relay --test pg_crash --test r_cr_*
+        --test r_id_03_documents --test r_nf_08_q_a_classes
+        --test r_nf_09_cell_to_cp_link --test r_sw_02_cell_erasure
+        --test seeded_vault_chain --test slice_http --test slice_world
+        --test teeth_m3_registry --test w1a_world
+        --test i85_concurrent_confirmations_execute_once --test keystore_restart_pg
+        --test l2_oauth_pg --test prod_mcp_slice_pg --test g13_production_shell_facts
+        --test l5_invitation_pg --test l5_sessions_recovery_pg --test l5_blobs_pg
+        --test i78_i77_api_step_up_pg --test i84_audit_parity_pg --test l12_cell_decisions_pg
+        --test sa11_display_names_pg --test adr007_erasure_log_pg
+        --test l24_verification_request_pg
+        ; -p fstp-celltest --doc
+      TEST_SKIP: t_iso_i19_no_canary t_iso_i19_teeth t_iso_i20_ t_db_iso_ i80_root_canary_ i80_destroyed_epoch_seal_key_absent_from_process_memory i19_cell_process_serves_one_cell i87_two_cells_never_cross t_iso_public_rate_limit_keys_are_per_cell adr012_bh_backup_wal_archive_and_drill_over_real_postgres i24_adr012_wc_witness_copy_and_rebuild_over_real_postgres i24_adr012_wc_host_loss_restore_moves_a_diverged_store_aside adr012_declared_restore_starts_cell_and_vault_with_the_lost_window_as_a_finding
+    steps: *test-steps
+
+  # I-19, I-20, I-80, I-82, I-83, I-87: the isolation (multi-cell) job of
+  # m3-design sections 14.4 and 14.8, as a part of its own. It runs
+  # every t_iso_* and t_db_iso_* test, the i80_root_canary_* scans,
+  # the other process-mode memory scan and the process-mode I-19
+  # test, the I-87 two-cell test (TH-06) and the per-cell public rate
+  # limit test (ADR-024). The celltest part skips
+  # the same tests, and teeth_m3_registry checks that each runs in
+  # exactly one part.
+  test-isolation-multi-cell:
+    name: tests (isolation-multi-cell)
+    needs: deps-check
+    if: contains(fromJSON(needs.deps-check.outputs.parts), 'isolation-multi-cell')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PART: isolation-multi-cell
+      TEST_PACKAGES: -p fstp-celltest --test t_iso_i19 --test t_iso_i20 --test t_iso_i87 --test t_iso_public_rate_limit --test t_db_iso_i82 --test i83_placement --test i80_custody --test i19_boundary
+      TEST_FILTER: t_iso_ t_db_iso_ i80_root_canary_ i80_destroyed_epoch_seal_key_absent_from_process_memory i19_cell_process_serves_one_cell i87_two_cells_never_cross
+    steps: *test-steps
+
+  # W3b, M3 exit audit section 7 item 7: slice_devstack starts
+  # fstp-devstack, which serves the compiled auth pages. This part compiles
+  # them with the pinned Node.js and tsc first (ADR-003), and no celltest
+  # part names the binary. The other binaries run programs of the platform,
+  # which the step "Build the fstp-cell, ..." builds.
+  test-devstack:
+    name: tests (devstack)
+    needs: deps-check
+    if: contains(fromJSON(needs.deps-check.outputs.parts), 'devstack')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PART: devstack
+      TEST_PACKAGES: -p fstp-celltest --test slice_devstack --test prod_mcp_e2e --test i19_edge_binary_e2e --test i19_route_feed_e2e --test g12_vault_run_e2e --test l19_admin_setup_e2e --test adr012_backup_health_e2e --test adr012_witness_copy_e2e --test adr012_declared_restore_e2e
+    steps: *test-steps
+
+  # The three money models that explore the most states: i13_i14_m_money
+  # 315 s, review_w6decline_tripwire 312 s, review_w7rev_m_money_redetermine
+  # 309 s. With them the domain-testkit part took 27 minutes.
+  test-domain-money:
+    name: tests (domain-money)
+    needs: deps-check
+    if: contains(fromJSON(needs.deps-check.outputs.parts), 'domain-money')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PART: domain-money
+      TEST_PACKAGES: -p fstp-domain-testkit --test i13_i14_m_money --test review_w6decline_tripwire --test review_w7rev_m_money_redetermine
+    steps: *test-steps
+
+  # Every other binary, the unit tests and the doc tests: about 580 s.
+  test-domain-testkit:
+    name: tests (domain-testkit)
+    needs: deps-check
+    if: contains(fromJSON(needs.deps-check.outputs.parts), 'domain-testkit')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PART: domain-testkit
+      TEST_PACKAGES: >-
+        -p fstp-domain-testkit --lib --bins
+        --test core_* --test d* --test harness_* --test i0* --test i10_*
+        --test i11_* --test i12_* --test i13_i14_amendment_*
+        --test i13_i14_grant_* --test i13_teeth_* --test i14_* --test i15_*
+        --test i18_* --test i2* --test i3* --test i5* --test i6* --test i9*
+        --test interface_* --test lifecycle_* --test m10_* --test note5_*
+        --test o43_* --test p* --test r_* --test testkit_*
+        --test review_d* --test review_f* --test review_h* --test review_i*
+        --test review_m* --test review_u* --test review_w3* --test review_w4*
+        --test review_w5* --test review_w6audit_* --test review_w6twin_*
+        --test review_w7 --test review_w7_* --test review_w7check
+        --test review_w7f* --test review_w7rev_scheduled_* --test review_w7v2_*
+        ; -p fstp-domain-testkit --doc
+    steps: *test-steps
+
+  # fstp-api-testkit in parts. In one part it took 39 minutes and set the
+  # waiting time of every pull request. i86_mcp_canary_crawl 856 s.
+  test-api-canary:
+    name: tests (api-canary)
+    needs: deps-check
+    if: contains(fromJSON(needs.deps-check.outputs.parts), 'api-canary')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PART: api-canary
+      TEST_PACKAGES: -p fstp-api-testkit --test i86_*
+    steps: *test-steps
+
+  # i84_mcp_matrix 400 s without the matrix itself, which the matrix-mcp
+  # shards run, i85_m_prep 385 s, i84_m_parity 48 s.
+  test-api-mcp:
+    name: tests (api-mcp)
+    needs: deps-check
+    if: contains(fromJSON(needs.deps-check.outputs.parts), 'api-mcp')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PART: api-mcp
+      TEST_PACKAGES: -p fstp-api-testkit --test i84_* --test i85_*
+      TEST_SKIP: i84_t_authz_matrix_mcp_equals_channel_policy_of_web
+    steps: *test-steps
+
+  # Every other binary, the unit tests and the doc tests: about 520 s. The
+  # skips leave the direct and HTTP matrices to their shards, and no pattern
+  # matches the two m-activate binaries.
+  test-api-testkit:
+    name: tests (api-testkit)
+    needs: deps-check
+    if: contains(fromJSON(needs.deps-check.outputs.parts), 'api-testkit')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PART: api-testkit
+      TEST_PACKAGES: >-
+        -p fstp-api-testkit --lib --bins
+        --test adr* --test i41_* --test i51_* --test i52_* --test i53_*
+        --test i65_* --test i66_b* --test i66_c* --test i66_e* --test i66_f*
+        --test i66_n* --test i66_p* --test i66_r* --test i66_s* --test i66_t*
+        --test i66_u* --test i67_a* --test i67_c* --test i67_p* --test i67_s*
+        --test i67_t* --test i67_u* --test i87_* --test issue6_* --test j2_*
+        --test l20_* --test m10_* --test m4wt_* --test m6_* --test m7_*
+        --test m9* --test mcp_* --test r_* --test review_* --test sa1*
+        --test sod* --test t_authz_* --test th*
+        ; -p fstp-api-testkit --doc
+      TEST_SKIP: t_authz_matrix_direct t_authz_matrix_http
+    steps: *test-steps
+
+  # I-66 and I-67: the exhaustive M-ACTIVATE model checks. On CI run
+  # 43873124657 the i66_m_activate binary ran 657 s and i67_m_activate
+  # 958 s (its Sybil check alone 958 s, i67_m_activate 662 s). On run
+  # 43853477946 they ran 1,186 s and 1,726 s. Before lane m4/mactivate-mem
+  # they peaked at about 20 GB and lost their runners. Since then each peaks
+  # under 2 GB (measured 2026-11-13). They keep a part of their own, which
+  # runs only on the full tier (Daniel, 2026-11-16), so every full run
+  # proves I-66 and I-67. In full run 44513445737 (2026-11-19) the part took
+  # 50 minutes, so its 120 stays.
+  test-m-activate:
+    name: tests (m-activate)
+    needs: deps-check
+    if: needs.deps-check.outputs.tier == 'full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PART: m-activate
+      TEST_PACKAGES: -p fstp-api-testkit --test i66_m_activate --test i67_m_activate
+    steps: *test-steps
+
+  # The authorisation matrices run on the full tier only (Daniel,
+  # 2026-11-16). The per-operation agreement tests of the api-testkit part
+  # run on both.
+  # I-84: the MCP channel matrix. Inside the api-testkit part it ran past 75
+  # minutes on 2026-11-13 and the part was cancelled at 90, so it runs in 8
+  # shards of its own, as the direct matrix does. In full run 44513445737
+  # (2026-11-19) a shard took at most 11 minutes, so each has 25, about
+  # twice that.
+  test-matrix-mcp:
+    name: tests (matrix-mcp)
+    needs: deps-check
+    if: needs.deps-check.outputs.tier == 'full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0/8, 1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8]
+    env:
+      PART: matrix-mcp
+      TEST_PACKAGES: -p fstp-api-testkit --test i84_mcp_matrix
+      TEST_FILTER: i84_t_authz_matrix_mcp_equals_channel_policy_of_web
+      TEST_SHARD: ${{ matrix.shard }}
+    steps: *test-steps
+
+  # Q34 B: HTTP and MCP at the 9-row policy covering array. Measured locally
+  # on 4 threads: about 53 minutes in all, so 4 shards. In full run
+  # 44513445737 (2026-11-19) a shard took at most 14 minutes, so each has
+  # 30, about twice that.
+  test-matrix-http:
+    name: tests (matrix-http)
+    needs: deps-check
+    if: needs.deps-check.outputs.tier == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0/4, 1/4, 2/4, 3/4]
+    env:
+      PART: matrix-http
+      TEST_PACKAGES: -p fstp-api-testkit --test t_authz_matrix_http
+      TEST_FILTER: t_authz_matrix_http
+      TEST_SHARD: ${{ matrix.shard }}
+    steps: *test-steps
+
+  # Q34 B: the direct channel at the full policy product (144 policies).
+  # Measured locally on 4 threads: about 250 minutes in all, so 12 shards of
+  # about 21 minutes. Since the matrix parts build optimised (5073fa66), a
+  # shard of full run 44513445737 (2026-11-19) took at most 25 minutes, so
+  # each has 50, about twice that.
+  test-matrix-direct:
+    name: tests (matrix-direct)
+    needs: deps-check
+    if: needs.deps-check.outputs.tier == 'full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0/12, 1/12, 2/12, 3/12, 4/12, 5/12, 6/12, 7/12, 8/12, 9/12, 10/12, 11/12]
+    env:
+      PART: matrix-direct
+      TEST_PACKAGES: -p fstp-api-testkit --lib
+      TEST_FILTER: t_authz_matrix_direct
+      TEST_SHARD: ${{ matrix.shard }}
+    steps: *test-steps
+
+  # Its last step decides what the run covers, and every other job reads
+  # its outputs. The decision sits in this job because deps-check is the
+  # tool that makes it, and no other code is compiled before the gate.
+  deps-check:
+    name: deps-check and test selection
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      tier: ${{ steps.select.outputs.tier }}
+      parts: ${{ steps.select.outputs.parts }}
+      e2e: ${{ steps.select.outputs.e2e }}
+      fuzz_shards: ${{ steps.select.outputs.fuzz_shards }}
+      fuzz_projects: ${{ steps.select.outputs.fuzz_projects }}
+      fuzz_label: ${{ steps.select.outputs.fuzz_label }}
     steps:
       - name: Check out with plain git
         env:
@@ -582,9 +750,11 @@ jobs:
           git init -q "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
           git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          # On a pull request the commit is the merge into its base. Depth 2
+          # also fetches its two parents, which the selection compares.
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+            git fetch -q --no-tags --depth=2 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git log -1 --format='checked out %H %s'
@@ -610,7 +780,26 @@ jobs:
           fi
       - name: Dependency allowlist, no-Python, fuzz-target and layering gates
         run: cargo run --locked -p deps-check -- --root .
-
+      # The tier (Daniel, 2026-11-16): full on a manual run with the full box
+      # ticked, and on a push to a batch/** branch, which holds the merged
+      # result before it reaches main. Light on every other run.
+      # The selection (ADR-003): only a pull request leaves out parts that
+      # its change cannot reach. The report names each part that does not
+      # run, with the reason, in the summary of the run and in this log.
+      - name: Select what this run tests (ADR-003)
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          WANT_FULL: ${{ (github.event_name == 'workflow_dispatch' && inputs.full) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/batch/')) }}
+        run: |
+          set -euo pipefail
+          scope=(--all "a $EVENT run leaves nothing of its tier out")
+          if [[ "$WANT_FULL" == true ]]; then
+            scope=(--full --all "the full tier")
+          elif [[ "$EVENT" == pull_request ]] && git rev-parse -q --verify 'HEAD^2' > /dev/null; then
+            scope=(--base 'HEAD^1')
+          fi
+          cargo run -q --locked -p deps-check -- select "${scope[@]}" --out "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
   sbom:
     name: sbom (CycloneDX 1.6, R-NF-07)
     needs: deps-check
@@ -739,6 +928,7 @@ jobs:
   e2e-demo:
     name: e2e (Playwright, demo)
     needs: deps-check
+    if: needs.deps-check.outputs.e2e == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -838,38 +1028,46 @@ jobs:
 
   # TH-26: every fuzz target runs on both tiers (Daniel, 2026-11-16). The
   # light tier runs each for FUZZ_LIGHT_SECONDS, the full tier for
-  # FUZZ_FULL_SECONDS. Four shards split the 66 fuzz projects by index
-  # (tools/fuzz-all.sh --shard), and together they hold every project
-  # once. In one job, CI run 43873124657 spent about 12.6 minutes building
-  # and 50 minutes fuzzing 202 targets at 60 s.
+  # FUZZ_FULL_SECONDS. A pull request runs the targets of the fuzz projects
+  # its change reaches (ADR-003), and the job name says how many of the
+  # projects that is. Up to four shards split those projects by index
+  # (tools/fuzz-all.sh --shard), and together they hold each of them once.
+  # In one job, CI run 43873124657 spent about 12.6 minutes building and 50
+  # minutes fuzzing 202 targets at 60 s.
   fuzz-smoke:
-    name: fuzz smoke (${{ matrix.shard }})
+    name: fuzz smoke
     needs: deps-check
+    if: needs.deps-check.outputs.fuzz_shards != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        shard: ["0/4", "1/4", "2/4", "3/4"]
+        shard: ${{ fromJSON(needs.deps-check.outputs.fuzz_shards) }}
+        projects: ["${{ needs.deps-check.outputs.fuzz_label }}"]
     env:
       FUZZ_SHARD: ${{ matrix.shard }}
+      # "all", or the names of the projects to run.
+      FUZZ_PROJECTS: ${{ needs.deps-check.outputs.fuzz_projects }}
       FUZZ_FULL_SECONDS: "60"
       FUZZ_LIGHT_SECONDS: "15"
       # One target directory shared by every fuzz project avoids rebuilding
       # the common crates once per project.
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/fuzz
     steps:
-      # The tier rule of the test job: full only on a manual run with the
-      # full box ticked.
-      - name: Decide the fuzz tier and the time per target
+      - name: Decide the time per fuzz target
         id: fuzz
         env:
-          WANT_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.full }}
+          TIER: ${{ needs.deps-check.outputs.tier }}
         run: |
           set -euo pipefail
-          if [[ "$WANT_FULL" == true ]]; then tier=full; seconds="$FUZZ_FULL_SECONDS"; else tier=light; seconds="$FUZZ_LIGHT_SECONDS"; fi
+          case "$TIER" in
+            full) seconds="$FUZZ_FULL_SECONDS" ;;
+            light) seconds="$FUZZ_LIGHT_SECONDS" ;;
+            *) echo "unknown tier '$TIER'"; exit 1 ;;
+          esac
           echo "seconds=$seconds" >> "$GITHUB_OUTPUT"
-          echo "fuzz smoke $FUZZ_SHARD: $tier tier, $seconds s per target"
+          echo "fuzz smoke $FUZZ_SHARD: $TIER tier, $seconds s per target, projects: $FUZZ_PROJECTS"
       - name: Check out with plain git
         env:
           JOB_TOKEN: ${{ github.token }}
@@ -902,4 +1100,9 @@ jobs:
         env:
           FUZZ_SECONDS: ${{ steps.fuzz.outputs.seconds }}
         run: |
-          tools/fuzz-all.sh -j "$(nproc)" --shard "$FUZZ_SHARD" "$FUZZ_SECONDS"
+          set -euo pipefail
+          only=()
+          if [[ "$FUZZ_PROJECTS" != all ]]; then
+            for p in $FUZZ_PROJECTS; do only+=(--crate "$p"); done
+          fi
+          tools/fuzz-all.sh -j "$(nproc)" "${only[@]}" --shard "$FUZZ_SHARD" "$FUZZ_SECONDS"

@@ -1,7 +1,9 @@
 //! Command-line entry point of test-gate:
-//! `test-gate --known-red <list> [--partial [--filter <s>]... [--skip <s>]...] <cargo test output>`.
+//! `test-gate --known-red <list> --cargo-exit <status> [--partial [--filter <s>]... [--skip <s>]...] <cargo test output>`.
 //! `--partial` gates one CI shard: `--filter` and `--skip` repeat the
-//! libtest filters the shard ran with. The checks live in the library;
+//! libtest filters the shard ran with. `--cargo-exit` is the exit
+//! status of the one `cargo test` invocation that wrote the output. A failed
+//! invocation passes only with status 101, when known-red failures explain it. The checks live in the library;
 //! see its documentation for what they are.
 
 #![allow(
@@ -14,12 +16,13 @@ use std::process::ExitCode;
 
 use test_gate::{Outcome, Selection, check, check_partial, read_list, read_run};
 
-const USAGE: &str = "usage: test-gate --known-red <list> [--partial [--filter <s>]... [--skip <s>]...] <cargo test output>";
+const USAGE: &str = "usage: test-gate --known-red <list> --cargo-exit <status> [--partial [--filter <s>]... [--skip <s>]...] <cargo test output>";
 
 /// The parsed arguments: the list, the log and, for a shard, its selection.
 struct Args {
     list: String,
     log: String,
+    cargo_exit: u8,
     partial: Option<Selection>,
 }
 
@@ -31,9 +34,11 @@ fn parse_args(args: &[String]) -> Option<Args> {
     let list = it.next()?.clone();
     let mut partial: Option<Selection> = None;
     let mut log = None;
+    let mut cargo_exit: Option<u8> = None;
     while let Some(a) = it.next() {
         match a.as_str() {
             "--partial" if partial.is_none() => partial = Some(Selection::default()),
+            "--cargo-exit" if cargo_exit.is_none() => cargo_exit = Some(it.next()?.parse().ok()?),
             "--filter" => partial.as_mut()?.filters.push(it.next()?.clone()),
             "--skip" => partial.as_mut()?.skips.push(it.next()?.clone()),
             _ if log.is_none() && !a.starts_with("--") => log = Some(a.clone()),
@@ -43,6 +48,7 @@ fn parse_args(args: &[String]) -> Option<Args> {
     Some(Args {
         list,
         log: log?,
+        cargo_exit: cargo_exit?,
         partial,
     })
 }
@@ -52,6 +58,7 @@ fn main() -> ExitCode {
     let Some(Args {
         list: list_path,
         log: log_path,
+        cargo_exit,
         partial,
     }) = parse_args(&args)
     else {
@@ -75,7 +82,8 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let run = read_run(&log);
+    let mut run = read_run(&log);
+    run.cargo_exit = cargo_exit;
     let count = |o: Outcome| run.tests.values().filter(|v| v.contains(&o)).count();
     println!(
         "test-gate: {} binaries, {} passed, {} failed ({} on the known-red list), {} ignored",

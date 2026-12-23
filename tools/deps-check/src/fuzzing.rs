@@ -453,3 +453,73 @@ pub fn sbom_integrity(data: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// The readers of the CI test selection (ADR-003): the workflow parts and
+/// the paths that a Rust source names. An accepted part has a name of its
+/// own. Each path is inside the repository, and a path that a closed source
+/// is made to name is found.
+pub fn ci_selection(data: &[u8]) -> Result<(), String> {
+    use crate::select::{Code, parse_parts, reads, spec_reads};
+
+    let text = String::from_utf8_lossy(data);
+    if let Ok(parts) = parse_parts(&text) {
+        let names: std::collections::BTreeSet<&str> =
+            parts.iter().map(|p| p.name.as_str()).collect();
+        if names.is_empty() || names.len() != parts.len() {
+            return Err(format!(
+                "accepted parts without names of their own: {text:?}"
+            ));
+        }
+    }
+    let (source, dir) = ("crates/a/src/b/c.rs", "crates/a");
+    for code in [Code::Shipped, Code::TestModules, Code::All] {
+        for path in reads(&text, source, dir, code) {
+            if path.split('/').any(|s| matches!(s, "" | "." | "..")) {
+                return Err(format!("{path:?} is no path inside the repository"));
+            }
+        }
+    }
+    let tracked = std::collections::BTreeSet::from(["probe-dir/a/b.md".to_owned()]);
+    for path in spec_reads(&text, "e2e/a/b.ts", &tracked) {
+        if !matches!(
+            path.as_str(),
+            "probe-dir" | "probe-dir/a" | "probe-dir/a/b.md"
+        ) {
+            return Err(format!("{path:?} is no tracked path"));
+        }
+    }
+    if crate::layering_m3::lex(&text).closed {
+        let probe = format!("{text}\nf(\"probe-dir/probe.md\")");
+        if !reads(&probe, source, dir, Code::All).contains("probe-dir/probe.md") {
+            return Err(format!("the path appended to {text:?} is not found"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod ci_selection_tests {
+    use super::ci_selection;
+
+    #[test]
+    fn th_26_ci_selection_properties_hold() {
+        let workflow = include_bytes!("../../../.github/workflows/ci.yml");
+        for data in [
+            &workflow[..],
+            b"",
+            b"jobs:\n  a:\n    env:\n      PART:\n",
+            b"#[cfg(test)] mod t { \"../..\" ",
+            b"\"a\").join(",
+            b"env!(\"CARGO_MANIFEST_DIR\") \"..\" \"{x}/../{\" \"/*/\" \"\xff/..//.\"",
+            b"r#\"a/b\"# \"unclosed/x",
+            b"join(R, '..', 'probe-dir', 'a', 'b.md', `/probe-dir/${x}`)",
+        ] {
+            assert_eq!(
+                ci_selection(data),
+                Ok(()),
+                "{:?}",
+                String::from_utf8_lossy(data)
+            );
+        }
+    }
+}

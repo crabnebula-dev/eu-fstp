@@ -25,6 +25,7 @@ use crate::repo::{self, ProjectDir};
 use crate::report::{self, ContextSummary, Finding, Report};
 use crate::runtime;
 use crate::sbom;
+use crate::select_run;
 use crate::shipped_features;
 use crate::tier_b;
 use crate::web_scan;
@@ -88,10 +89,14 @@ Usage: deps-check [--root <dir>] [--offline] [--json <file>] [--print-allowlist]
 
   sbom                 write the CycloneDX 1.6 SBOM of the resolved trees
                        instead of running the gates (R-NF-07, ADR-003)
+
+       deps-check select ...
+
+  select               print which CI test parts a change can affect (ADR-003)
 ";
 
 /// The UTF-8 value that follows `flag`.
-fn value(
+pub(crate) fn value(
     args: &mut impl Iterator<Item = std::ffi::OsString>,
     flag: &str,
 ) -> Result<String, String> {
@@ -206,10 +211,10 @@ fn adr_texts(root: &Path, entries: &[Entry]) -> BTreeMap<String, Option<String>>
 
 /// One `cargo metadata` run: a project and a query.
 #[derive(Clone, Copy)]
-struct Job {
-    project: usize,
-    platform: Option<&'static str>,
-    all_features: bool,
+pub(crate) struct Job {
+    pub(crate) project: usize,
+    pub(crate) platform: Option<&'static str>,
+    pub(crate) all_features: bool,
 }
 
 /// Every job, project by project. The first job of each project is the
@@ -231,7 +236,11 @@ fn jobs(projects: usize) -> Vec<Job> {
 }
 
 /// Runs every job on a few worker threads and returns the results in job order.
-fn run_jobs(jobs: &[Job], dirs: &[PathBuf], offline: bool) -> Vec<Result<Metadata, String>> {
+pub(crate) fn run_jobs(
+    jobs: &[Job],
+    dirs: &[PathBuf],
+    offline: bool,
+) -> Vec<Result<Metadata, String>> {
     let next = AtomicUsize::new(0);
     let workers = std::thread::available_parallelism()
         .map_or(2, |n| n.get())
@@ -406,6 +415,10 @@ fn write_sbom(
 /// Runs every gate and prints the report. Returns success only when no
 /// gate reports an error.
 pub fn run() -> ExitCode {
+    let mut args = std::env::args_os().skip(1).peekable();
+    if args.next_if(|a| a == "select").is_some() {
+        return select_run::run(args);
+    }
     let opts = match parse_args() {
         Ok(o) => o,
         Err(msg) => {

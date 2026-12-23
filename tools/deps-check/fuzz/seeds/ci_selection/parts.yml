@@ -1,0 +1,8 @@
+jobs:
+  test-a:
+    if: contains(fromJSON(needs.deps-check.outputs.parts), 'a')
+    env:
+      PART: a
+      TEST_PACKAGES: >-
+        -p x --lib --test a_*
+        ; -p x --doc
