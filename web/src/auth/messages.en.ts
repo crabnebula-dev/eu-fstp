@@ -7,6 +7,8 @@ export type AuthMessageId = keyof typeof MESSAGES;
 
 const MESSAGES = {
   'error.cancelled': 'The passkey request was cancelled, or this device has no passkey for this site. Try again.',
+  'error.not_saved':
+    'Your passkey was not saved. If your password manager showed an error, check that it can save passkeys here, or choose another option, such as this device or your phone.',
   'error.unsupported': 'This browser cannot use passkeys on this site. Try another browser or device.',
   'error.refused': 'This was not accepted. Check the link, or start again.',
   'error.session': 'Your session has ended. Sign in again.',

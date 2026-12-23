@@ -17,7 +17,6 @@
 use std::sync::Arc;
 
 use fstp_api_core::port::{AsyncEngine, AuditEntry, ExecError, ExecMeta, Outcome, PortError};
-use fstp_auth::SessionView;
 use fstp_auth::session::SessionLogin;
 use fstp_cell_core::driver::ExecError as CellExecError;
 use fstp_cell_core::gate::{self, Action, Admitted, Deny, StepUpView};
@@ -103,17 +102,7 @@ fn session_rows(rows: &[SessionRow]) -> SessionRows {
             })
         })
         .collect();
-    SessionRows::new(rows.iter().map(view_of).collect(), logins)
-}
-
-fn view_of(row: &SessionRow) -> SessionView {
-    SessionView {
-        id: row.id,
-        account: row.account,
-        method: row.method,
-        started: row.started,
-        last_used: row.last_used,
-    }
+    SessionRows::new(rows.iter().map(SessionRow::view).collect(), logins)
 }
 
 impl<R, V, T> CellAsyncEngine<R, V, T>
@@ -187,7 +176,7 @@ where
                 };
                 gate::admit_api_command(
                     s,
-                    &view_of(row),
+                    &super::session::view_at(row, now),
                     action,
                     id,
                     meta.request.0,

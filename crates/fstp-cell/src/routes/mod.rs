@@ -35,7 +35,7 @@ pub mod signup_code;
 
 pub(crate) use api::{sign_ticket, unmask_claims};
 pub use auth::{CHALLENGE_US, MAGIC_LINK_US};
-pub(crate) use auth::{holds, live as live_session, send_enrolment_by};
+pub(crate) use auth::{live_after, send_enrolment_by};
 pub use backend::{
     AnchorRow, Backend, BackendFault, ChallengePurpose, ChallengeRow, ErasureRow, SessionRow,
     TokenKind, TokenRow,

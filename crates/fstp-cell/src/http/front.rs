@@ -337,6 +337,13 @@ fn event(
 ) -> LogEvent {
     let status = resp.status.as_u16();
     match outcome.rule {
+        Some(Rule::Fault(class)) => LogEvent::Fault {
+            method,
+            route,
+            class,
+            status,
+            elapsed: started.elapsed(),
+        },
         Some(rule) => LogEvent::Refused {
             method,
             route,
@@ -350,6 +357,23 @@ fn event(
             elapsed: started.elapsed(),
         },
     }
+}
+
+/// The route and outcome of a web adapter answer, from its log note. A
+/// rule that is no rule reference, such as `actor`, logs as TH-05 on a
+/// 401 or 403, as ADR-024 on a 429, and as no rule otherwise.
+fn web_outcome(resp: &Response) -> (&'static str, Outcome) {
+    let rule = resp.log.rule.and_then(|r| {
+        if fstp_obs::is_rule_ref(r) {
+            return Some(Rule::Spec(r));
+        }
+        match resp.status.as_u16() {
+            401 | 403 => Some(Rule::Th05),
+            429 => Some(Rule::Adr024),
+            _ => None,
+        }
+    });
+    (resp.log.route.unwrap_or(UNROUTED), Outcome { rule })
 }
 
 /// The closed `fstp-obs` method of `m`. No method text is logged.
@@ -530,10 +554,14 @@ impl<B: Backend, L: LogSink> Front<B, L> {
             resp = see_home();
         }
         if !logged {
-            let outcome = Outcome { rule };
+            let (route, outcome) = if from_web {
+                web_outcome(&resp)
+            } else {
+                (UNROUTED, Outcome { rule })
+            };
             self.inner
                 .log
-                .log(event(method, UNROUTED, &resp, outcome, started));
+                .log(event(method, route, &resp, outcome, started));
         }
         if from_web {
             // The adapter set the fields of its surface (ADR-014). The
@@ -622,9 +650,8 @@ const HOME: &str = "/app/";
 
 /// Whether a 404 answer to `req` becomes 303 to home (SA-09 amendment,
 /// Daniel 2026-11-15): a browser page request
-/// ([`fstp_http::is_page_navigation`]) outside `/api/`. Home itself keeps
-/// its 404, since this front does not serve `/app/` and a redirect to
-/// itself would loop.
+/// ([`fstp_http::is_page_navigation`]) outside `/api/`. Home itself is
+/// never sent home, which would loop.
 fn goes_home(req: &Request) -> bool {
     let path = req.target.path();
     let api = path == "/api" || path.starts_with("/api/");
@@ -767,6 +794,81 @@ mod web_path_tests {
         }
         for p in ["/legally", "/p/x/", "/auth/login"] {
             assert!(!web_path(p), "{p}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod web_log_tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+
+    use fstp_http::{LogNote, Response, StatusCode};
+    use fstp_obs::{LogEvent, Method, UNROUTED, encode_log};
+
+    use super::{Outcome, Rule, web_outcome};
+
+    fn answer(status: u16, route: Option<&'static str>, rule: Option<&'static str>) -> Response {
+        let mut r = Response::new(StatusCode::from_u16(status).unwrap());
+        r.log = LogNote { route, rule };
+        r
+    }
+
+    /// R-NF-02: a rule reference is logged as it is, with the template.
+    #[test]
+    fn r_nf_02_web_answer_logs_its_template_and_rule() {
+        let r = answer(403, Some("/api/v1/me/roles"), Some("ADR-021"));
+        assert_eq!(
+            web_outcome(&r),
+            (
+                "/api/v1/me/roles",
+                Outcome {
+                    rule: Some(Rule::Spec("ADR-021"))
+                }
+            )
+        );
+    }
+
+    /// R-NF-02: a rule that is no reference is never logged as text. A
+    /// missing session or permission is TH-05, a rate limit ADR-024.
+    #[test]
+    fn r_nf_02_web_rule_words_map_to_references_or_nothing() {
+        for (status, rule, want) in [
+            (401, "actor", Some(Rule::Th05)),
+            (403, "actor", Some(Rule::Th05)),
+            (429, "rate", Some(Rule::Adr024)),
+            (404, "route", None),
+        ] {
+            let (_, outcome) = web_outcome(&answer(status, Some("/api/v1/me/roles"), Some(rule)));
+            assert_eq!(outcome.rule, want, "{status} {rule}");
+        }
+    }
+
+    /// R-NF-02: an answer with no note logs as unrouted, with no rule.
+    #[test]
+    fn r_nf_02_web_answer_without_note_is_unrouted() {
+        assert_eq!(
+            web_outcome(&answer(200, None, None)),
+            (UNROUTED, Outcome { rule: None })
+        );
+    }
+
+    /// R-NF-02: every template the web adapter can name passes the log
+    /// encoder, so no line is lost to a template it refuses.
+    #[test]
+    fn r_nf_02_every_web_template_encodes() {
+        let api = fstp_access::OPS
+            .iter()
+            .filter_map(|spec| spec.route)
+            .map(|(_, p)| &*Box::leak(format!("/api/v1{p}").into_boxed_str()));
+        let pages = fstp_access::PAGES.iter().map(|row| row.pattern);
+        for route in api.chain(pages).chain(["/app/assets/{file}"]) {
+            let line = encode_log(&LogEvent::Refused {
+                method: Method::Get,
+                route,
+                rule: "ADR-021",
+                status: 403,
+            });
+            assert!(line.is_ok(), "{route}");
         }
     }
 }

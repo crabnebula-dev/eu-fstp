@@ -248,6 +248,17 @@ impl fmt::Debug for Request {
     }
 }
 
+/// What a handler tells the server's request log about its answer: the
+/// route template that matched and the rule of a refusal. Both are
+/// constants of the handler, never request text. It is never sent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LogNote {
+    /// The route template that matched, such as `/calls/{call}`.
+    pub route: Option<&'static str>,
+    /// The rule a refusal names, such as `I-77`.
+    pub rule: Option<&'static str>,
+}
+
 /// An HTTP response with a fully buffered body.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Response {
@@ -262,6 +273,8 @@ pub struct Response {
     pub body: Vec<u8>,
     /// Trailer fields received with a chunked response body.
     pub trailers: Headers,
+    /// The note for the request log. The encoder ignores it.
+    pub log: LogNote,
 }
 
 impl Response {
@@ -274,6 +287,7 @@ impl Response {
             headers: Headers::new(),
             body: Vec::new(),
             trailers: Headers::new(),
+            log: LogNote::default(),
         }
     }
 
@@ -308,6 +322,7 @@ impl Response {
             headers: head.headers,
             body,
             trailers,
+            log: LogNote::default(),
         }
     }
 
@@ -350,6 +365,7 @@ impl fmt::Debug for Response {
                 &format_args!("<redacted {} bytes>", self.body.len()),
             )
             .field("trailers", &self.trailers)
+            .field("log", &self.log)
             .finish()
     }
 }

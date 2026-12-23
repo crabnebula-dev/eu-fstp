@@ -118,6 +118,31 @@ fn need_file(path: &Path, what: &'static str) -> Result<(), Fail> {
     }
 }
 
+/// The group and other permission bits a secret file must not have.
+const NOT_PRIVATE: u32 = 0o077;
+
+/// Checks that the secret file `path` exists and, when it lies in the
+/// `traversable` directory, that only its owner can read it. A secret
+/// elsewhere, such as a `tls.key` in `/etc/ssl/private`, keeps the
+/// protection of its own directory.
+fn need_secret(path: &Path, what: &'static str, traversable: Option<&Path>) -> Result<(), Fail> {
+    use std::os::unix::fs::PermissionsExt;
+    need_file(path, what)?;
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+    if !traversable.is_some_and(|dir| real(path).starts_with(real(dir))) {
+        return Ok(());
+    }
+    let mode = std::fs::metadata(path)
+        .map_err(|_| Fail::Missing(path.to_owned(), what))?
+        .permissions()
+        .mode();
+    if mode & NOT_PRIVATE == 0 {
+        Ok(())
+    } else {
+        Err(Fail::Exposed(path.to_owned(), what))
+    }
+}
+
 /// Checks what the admin supplies before anything changes.
 ///
 /// # Errors
@@ -168,31 +193,35 @@ pub fn preflight(layout: &Layout) -> Result<(), Fail> {
             return Err(Fail::Missing(dir, "the migration files (paths.share)"));
         }
     }
-    need_file(
+    let traversable = (cfg.services == Services::Systemd).then_some(cfg.paths.etc.as_path());
+    need_secret(
         &cfg.mail.password_file,
         "the mail relay password (mail.password_file)",
+        traversable,
     )?;
     if let Some(t) = &cfg.tls {
         need_file(&t.cert, "the public certificate (tls.cert)")?;
-        need_file(&t.key, "the public certificate key (tls.key)")?;
+        need_secret(&t.key, "the public certificate key (tls.key)", traversable)?;
     }
     if let Some(b) = &cfg.backup {
         need_file(
             &b.access_key_file,
             "the object store access key id (backup.access_key_file)",
         )?;
-        need_file(
+        need_secret(
             &b.secret_key_file,
             "the object store secret key (backup.secret_key_file)",
+            traversable,
         )?;
         for c in &b.copies {
             need_file(
                 &c.access_key_file,
                 "the access key id of a further object store (backup.copies)",
             )?;
-            need_file(
+            need_secret(
                 &c.secret_key_file,
                 "the secret key of a further object store (backup.copies)",
+                traversable,
             )?;
         }
     }
@@ -269,6 +298,251 @@ fn issue_to(
 fn copy(from: &Path, to: &Path, step: &'static str) -> Result<(), Fail> {
     let bytes = std::fs::read(from).map_err(io(step))?;
     write_atomic(to, &bytes, 0o600).map_err(io(step))
+}
+
+/// The public keys that other service users read by name, such as
+/// `fstp-witness register` running as the witness's user, and their kinds.
+const PUBLIC_KEYS: [(&str, StagedKey); 3] = [
+    ("anchor.pub", StagedKey::Composite),
+    ("vault-anchor.pub", StagedKey::Composite),
+    ("ticket.pub", StagedKey::Ed25519),
+];
+
+/// Sets the permission bits of `path` to `mode` when it is a `kind` and
+/// they differ, whatever the umask did at creation.
+fn set_mode_of(
+    path: &Path,
+    kind: fn(&std::fs::Metadata) -> bool,
+    mode: u32,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let m = std::fs::symlink_metadata(path)?;
+    if kind(&m) && m.permissions().mode() & 0o777 != mode {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+/// The kind of public key a service writes to its staging directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StagedKey {
+    /// A composite ML-DSA-65 and Ed25519 key: an anchor key or the
+    /// witness receipt key.
+    Composite,
+    /// An Ed25519 key: the ticket key.
+    Ed25519,
+}
+
+impl StagedKey {
+    /// The length of the key in bytes.
+    const fn len(self) -> usize {
+        match self {
+            StagedKey::Composite => fstp_crypto::composite::PUBLIC_KEY_LEN,
+            StagedKey::Ed25519 => fstp_crypto::sig::ED25519_PUBLIC_KEY_LEN,
+        }
+    }
+
+    /// The longest text of a key of this kind: its hex digits and the
+    /// newline.
+    const fn line_len(self) -> usize {
+        self.len().saturating_mul(2).saturating_add(1)
+    }
+
+    /// Whether `bytes` is a key of this kind.
+    fn holds(self, bytes: &[u8]) -> bool {
+        match self {
+            StagedKey::Composite => {
+                fstp_crypto::composite::CompositePublicKey::from_bytes(bytes).is_ok()
+            }
+            StagedKey::Ed25519 => fstp_crypto::composite::ed25519_public_key_check(bytes).is_ok(),
+        }
+    }
+}
+
+/// Parses the text of a staged public key file: one line of lowercase hex
+/// of a key of `kind`, ended by a newline. Returns the line to publish,
+/// encoded again from the key. `None` for any other text.
+#[must_use]
+pub fn parse_staged_key(text: &[u8], kind: StagedKey) -> Option<Vec<u8>> {
+    if text.len() > kind.line_len() {
+        return None;
+    }
+    let line = text.strip_suffix(b"\n")?;
+    let bytes = std::str::from_utf8(line)
+        .ok()
+        .and_then(crate::witness::unhex)?;
+    if !kind.holds(&bytes) {
+        return None;
+    }
+    let mut out = crate::pki::hex(&bytes).into_bytes();
+    out.push(b'\n');
+    Some(out)
+}
+
+/// `O_NOFOLLOW | O_NONBLOCK` of the target. std names neither, and no
+/// crate that does is on the runtime allowlist.
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "x86", target_arch = "riscv64")
+))]
+const NO_FOLLOW_NO_WAIT: i32 = 0o400_000 | 0o4000;
+#[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+const NO_FOLLOW_NO_WAIT: i32 = 0o100_000 | 0o4000;
+#[cfg(target_os = "macos")]
+const NO_FOLLOW_NO_WAIT: i32 = 0x100 | 0x4;
+#[cfg(not(any(
+    all(
+        target_os = "linux",
+        any(
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "riscv64",
+            target_arch = "aarch64",
+            target_arch = "arm"
+        )
+    ),
+    target_os = "macos"
+)))]
+compile_error!("set O_NOFOLLOW | O_NONBLOCK of this target in NO_FOLLOW_NO_WAIT");
+
+/// Reads the public key file at `path` and returns the line to publish.
+///
+/// Checks the opened file's type and link count, then validates its
+/// bounded hex line for the requested key type. The open follows no link
+/// and does not wait, so a FIFO or a link swapped into a service-owned
+/// staging directory is refused rather than read or waited on. Root never
+/// publishes a file the service user could not read.
+///
+/// # Errors
+///
+/// The error of the open or the read, or
+/// [`std::io::ErrorKind::InvalidData`] for an entry or content that is
+/// refused.
+pub(crate) fn read_staged_key(path: &Path, kind: StagedKey) -> std::io::Result<Vec<u8>> {
+    let limit = u64::try_from(kind.line_len())
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+    let text = read_regular(path, limit)?;
+    parse_staged_key(&text, kind).ok_or_else(|| std::io::ErrorKind::InvalidData.into())
+}
+
+/// Reads at most `limit` bytes of the file at `path`.
+///
+/// Opens the final path component without following a symlink or waiting
+/// for a FIFO writer. Requires a regular file with one link, then reads
+/// at most `limit` bytes plus one.
+///
+/// # Errors
+///
+/// The error of the open or the read, or
+/// [`std::io::ErrorKind::InvalidData`] for a link, another kind of entry,
+/// a file with more than one link, or a file longer than `limit`.
+pub(crate) fn read_regular(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let refused = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(NO_FOLLOW_NO_WAIT)
+        .open(path)
+    {
+        Ok(f) => f,
+        Err(e) => {
+            // The no-follow open of a link fails with ELOOP, which std
+            // names no kind for.
+            return match std::fs::symlink_metadata(path) {
+                Ok(m) if m.file_type().is_symlink() => Err(refused()),
+                _ => Err(e),
+            };
+        }
+    };
+    let opened = file.metadata()?;
+    if !opened.is_file() || opened.nlink() != 1 {
+        return Err(refused());
+    }
+    let mut text = Vec::new();
+    file.take(limit.saturating_add(1)).read_to_end(&mut text)?;
+    if u64::try_from(text.len()).map_or(true, |n| n > limit) {
+        return Err(refused());
+    }
+    Ok(text)
+}
+
+/// Publishes the public key staged at `from` to `to` at 0644, once
+/// [`read_staged_key`] accepts it.
+///
+/// # Errors
+///
+/// As [`read_staged_key`], or the error of the write.
+pub(crate) fn publish_key(from: &Path, to: &Path, kind: StagedKey) -> std::io::Result<()> {
+    let bytes = read_staged_key(from, kind)?;
+    write_atomic(to, &bytes, 0o644)?;
+    set_mode_of(to, std::fs::Metadata::is_file, 0o644)
+}
+
+fn copy_public(from: &Path, to: &Path, kind: StagedKey, step: &'static str) -> Result<(), Fail> {
+    publish_key(from, to, kind).map_err(io(step))
+}
+
+/// Publishes each public key again at 0644 once it reads as a key of its
+/// kind. Hosts set up before this change hold 0600 copies that other
+/// service users cannot read. A file that is not a valid key keeps its
+/// mode, and setup stops and names it.
+fn open_public_keys(public: &Path, step: &'static str) -> Result<(), Fail> {
+    for (name, kind) in PUBLIC_KEYS {
+        let path = public.join(name);
+        match read_staged_key(&path, kind) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                return Err(Fail::BadPublicKey(path));
+            }
+            Err(e) => return Err(io(step)(e)),
+            Ok(line) => {
+                write_atomic(&path, &line, 0o644).map_err(io(step))?;
+                set_mode_of(&path, std::fs::Metadata::is_file, 0o644).map_err(io(step))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn open_public_dir(public: &Path) -> std::io::Result<()> {
+    set_mode_of(public, std::fs::Metadata::is_dir, 0o755)
+}
+
+const ETC_TRAVERSE: u32 = 0o111;
+
+/// In systemd mode, adds the search bits to the configuration directory
+/// so each service user reaches its own credentials by name. Read and
+/// write bits stay as they are. Direct mode runs every service as the
+/// admin's user and leaves the directory alone, since its preflight does
+/// not check secret modes. Returns whether the mode changed.
+fn open_etc(etc: &Path, services: Services) -> std::io::Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    match services {
+        Services::Systemd => {}
+        Services::Direct => return Ok(false),
+    }
+    let mode = std::fs::metadata(etc)?.permissions().mode() & 0o7777;
+    if mode & ETC_TRAVERSE == ETC_TRAVERSE {
+        return Ok(false);
+    }
+    std::fs::set_permissions(etc, std::fs::Permissions::from_mode(mode | ETC_TRAVERSE))?;
+    Ok(true)
+}
+
+/// Starts cluster `c` with `start` once its server pair belongs to the
+/// database user again, through `run`. An existing cluster's pair that an
+/// earlier renewal left to root would stop the cluster from starting.
+fn start_cluster(
+    layout: &Layout,
+    c: Cluster,
+    run: impl FnOnce(&mut std::process::Command) -> Result<(), crate::svc::RunFail>,
+    start: impl FnOnce() -> Result<bool, crate::svc::RunFail>,
+) -> Result<(), Fail> {
+    crate::pg::own_server_tls_with(layout, c, run)
+        .map_err(|e| Fail::Step("databases", e.into()))?;
+    start().map_err(|e| Fail::Step("databases", e.into()))?;
+    Ok(())
 }
 
 fn put(to: &Path, bytes: &[u8], step: &'static str) -> Result<(), Fail> {
@@ -566,30 +840,10 @@ pub fn credentials(
         if needs_issue(&layout.pg_dir(cl).join("super.pem")) && layout.pg_dir(cl).is_dir() {
             crate::pg::issue_super(layout, cl, ca).map_err(|e| Fail::Step(step, e.into()))?;
         }
-        let tls = layout.pg_data(cl).join("tls");
-        if tls.is_dir()
-            && let Some(i) = issue_to(
-                ca,
-                &tls,
-                "server.pem",
-                "server.key",
-                &Leaf {
-                    cn: "127.0.0.1",
-                    ou: Some(cl.kind()),
-                    kind: CertKind::Server,
-                    dns: &["localhost"],
-                    ips: &LOOPBACK,
-                },
-                step,
-            )?
-        {
-            state
-                .set(
-                    &format!("server-spki.{}", cl.name()),
-                    &crate::pki::hex(&i.spki_sha256),
-                )
-                .map_err(io(step))?;
-        }
+        let log = Manager::new(layout).log();
+        server_tls(layout, state, cl, ca, step, |cmd| {
+            crate::svc::run_ok(cmd, &log)
+        })?;
     }
     if layout.cfg.services == Services::Systemd {
         for (dir, user) in [
@@ -604,13 +858,95 @@ pub fn credentials(
     facts(layout, state, cell)
 }
 
-/// The facts of the configuration files, from the files on disk.
+/// Issues cluster `c`'s server pair when due, then gives it back to the
+/// database user through `run`. The new digest stays pending until that
+/// repair succeeds, and only then becomes `server-spki.<cluster>`. A
+/// renewal that fails at the repair still sees the digest change when it
+/// runs again, so it restarts the database.
 ///
 /// # Errors
 ///
-/// [`Fail::Step`] when a needed file is missing.
+/// [`Fail::Step`] of `step` for the issue, the repair or the state.
+pub(crate) fn server_tls(
+    layout: &Layout,
+    state: &mut State,
+    c: Cluster,
+    ca: &Ca,
+    step: &'static str,
+    run: impl FnOnce(&mut std::process::Command) -> Result<(), crate::svc::RunFail>,
+) -> Result<(), Fail> {
+    let pending = format!("server-spki-pending.{}", c.name());
+    let tls = layout.pg_data(c).join("tls");
+    if tls.is_dir()
+        && let Some(i) = issue_to(
+            ca,
+            &tls,
+            "server.pem",
+            "server.key",
+            &Leaf {
+                cn: "127.0.0.1",
+                ou: Some(c.kind()),
+                kind: CertKind::Server,
+                dns: &["localhost"],
+                ips: &LOOPBACK,
+            },
+            step,
+        )?
+    {
+        state
+            .set(&pending, &crate::pki::hex(&i.spki_sha256))
+            .map_err(io(step))?;
+    }
+    // Every run, so a pair an earlier renewal left to root is repaired.
+    crate::pg::own_server_tls_with(layout, c, run).map_err(|e| Fail::Step(step, e.into()))?;
+    if let Some(digest) = state.get(&pending).map(str::to_owned) {
+        state
+            .set(&format!("server-spki.{}", c.name()), &digest)
+            .map_err(io(step))?;
+        state.remove(&pending).map_err(io(step))?;
+    }
+    Ok(())
+}
+
+/// Reads the published public key `name` of `kind` in `public` for the
+/// configuration files, through [`read_staged_key`]. `None` while the key
+/// does not exist yet.
+///
+/// # Errors
+///
+/// [`Fail::BadPublicKey`] for a file that is not a valid key of its kind,
+/// such as a link, a FIFO or other text, or [`Fail::Step`] for another
+/// read error.
+fn published_key(
+    public: &Path,
+    name: &str,
+    kind: StagedKey,
+    step: &'static str,
+) -> Result<Option<String>, Fail> {
+    let path = public.join(name);
+    match read_staged_key(&path, kind) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Err(Fail::BadPublicKey(path)),
+        Err(e) => Err(io(step)(e)),
+        Ok(line) => match String::from_utf8(line) {
+            Ok(text) => Ok(Some(text.trim_end().to_owned())),
+            Err(_) => Err(Fail::BadPublicKey(path)),
+        },
+    }
+}
+
+/// The facts of the configuration files, from the files on disk. The
+/// receipt and ticket keys are validated before anything uses them.
+///
+/// # Errors
+///
+/// [`Fail::Step`] when a needed file is missing, or
+/// [`Fail::BadPublicKey`] when a published key is not a valid key.
 pub fn facts(layout: &Layout, state: &State, cell: [u8; 16]) -> Result<Facts, Fail> {
     let step = "configuration files";
+    let public = layout.public_dir();
+    let receipt = published_key(&public, "receipt.pub", StagedKey::Composite, step)?;
+    let ticket = published_key(&public, "ticket.pub", StagedKey::Ed25519, step)?;
     let spki = |c: Cluster| -> Result<[u8; 32], Fail> {
         state
             .get(&format!("server-spki.{}", c.name()))
@@ -620,18 +956,13 @@ pub fn facts(layout: &Layout, state: &State, cell: [u8; 16]) -> Result<Facts, Fa
     };
     let witness_ca = Ca::open_or_create(&layout.ca_dir(), "fstp-witness-ca")
         .map_err(|e| Fail::Step(step, Cause::Pki(e)))?;
-    let public = layout.public_dir();
-    let receipt = std::fs::read_to_string(public.join("receipt.pub")).ok();
-    let ticket = std::fs::read_to_string(public.join("ticket.pub")).ok();
     Ok(Facts {
         cell,
         app_server_spki: spki(Cluster::App)?,
         vault_server_spki: spki(Cluster::Vault)?,
         witness_ca_spki: witness_ca.spki_sha256(),
-        receipt_keys: receipt
-            .map(|r| vec![r.trim().to_owned()])
-            .unwrap_or_default(),
-        ticket_key: ticket.map(|t| t.trim().to_owned()),
+        receipt_keys: receipt.into_iter().collect(),
+        ticket_key: ticket,
         assets: layout.assets().is_dir(),
         edge_id: state.get("edge-id").map(str::to_owned),
     })
@@ -784,6 +1115,11 @@ fn custodian_step(layout: &Layout) -> Result<(), Fail> {
 )]
 pub fn run(layout: &Layout) -> Result<(), Fail> {
     preflight(layout)?;
+    let traversable = open_etc(&layout.cfg.paths.etc, layout.cfg.services)
+        .map_err(io("configuration directory"))?;
+    if layout.cfg.services == Services::Systemd {
+        say_done("configuration directory traversable", traversable);
+    }
     let m = Manager::new(layout);
     std::fs::create_dir_all(layout.admin_dir()).map_err(io("state"))?;
     let mut state = State::load(&layout.admin_dir().join("state")).map_err(io("state"))?;
@@ -833,8 +1169,13 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
         }
         crate::pg::write_agent(layout, c, ca, &cas.tunnel)
             .map_err(|e| Fail::Step("databases", e.into()))?;
-        m.ensure(&crate::pg::service(layout, c))
-            .map_err(|e| Fail::Step("databases", e.into()))?;
+        let log = m.log();
+        start_cluster(
+            layout,
+            c,
+            |cmd| crate::svc::run_ok(cmd, &log),
+            || m.ensure(&crate::pg::service(layout, c)),
+        )?;
     }
     say_done("database clusters", created);
 
@@ -858,6 +1199,7 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
     keyd(layout, &m, &[Entry::Witness])?;
     let public = layout.public_dir();
     std::fs::create_dir_all(&public).map_err(io("witness keys"))?;
+    open_public_dir(&public).map_err(io("witness keys"))?;
     write_atomic(
         &layout.config_file("witness"),
         render::witness(layout).as_bytes(),
@@ -889,14 +1231,16 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
             &["init-keys".as_ref(), tmp.as_os_str()],
             "cell keys",
         )?;
-        copy(
+        copy_public(
             &tmp.join("anchor.pub"),
             &public.join("anchor.pub"),
+            StagedKey::Composite,
             "cell keys",
         )?;
-        copy(
+        copy_public(
             &tmp.join("ticket.pub"),
             &public.join("ticket.pub"),
+            StagedKey::Ed25519,
             "cell keys",
         )?;
         say_done("cell keys", true);
@@ -920,9 +1264,10 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
             &["init-keys".as_ref(), tmp.as_os_str()],
             "vault keys",
         )?;
-        copy(
+        copy_public(
             &tmp.join("anchor.pub"),
             &public.join("vault-anchor.pub"),
+            StagedKey::Composite,
             "vault keys",
         )?;
         say_done("vault keys", true);
@@ -935,6 +1280,7 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
         let w = stack::witness(layout);
         m.stop(&w)
             .map_err(|e| Fail::Step("witness registration", e.into()))?;
+        open_public_keys(&public, "witness registration")?;
         crate::witness::register(layout, &crate::pki::hex(&cell), &public)
             .map_err(|e| Fail::Step("witness registration", e.into()))?;
         state
@@ -1180,6 +1526,554 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("fstp-admin-{tag}-{}", random_hex(8).unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A layout under `root` in `services` mode.
+    fn layout_in(root: &Path, services: &str) -> Layout {
+        let text = format!(
+            r#"{{"domain":"grants.example.eu","operator_email":"admin@example.eu",
+            "mail":{{"relay":"smtp.example.eu","username":"cell"}},"services":"{services}",
+            "paths":{{"etc":"{0}/etc","state":"{0}/state","bin":"{0}/bin","pg_bin":"/usr/lib/postgresql/16/bin"}}}}"#,
+            root.display()
+        );
+        Layout::new(crate::config::decode(text.as_bytes()).unwrap())
+    }
+
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    fn set_mode(path: &Path, m: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(m)).unwrap();
+    }
+
+    #[test]
+    fn adr028_preflight_refuses_a_secret_other_users_can_read() {
+        let root = scratch("secret");
+        let f = root.join("mail.password");
+        std::fs::write(&f, b"x").unwrap();
+        for (m, ok) in [
+            (0o600, true),
+            (0o400, true),
+            (0o640, false),
+            (0o644, false),
+            (0o604, false),
+        ] {
+            set_mode(&f, m);
+            match need_secret(&f, "a secret", Some(&root)) {
+                Ok(()) => assert!(ok, "mode {m:o} passed"),
+                Err(Fail::Exposed(p, _)) => assert!(!ok && p == f, "mode {m:o}"),
+                Err(e) => panic!("mode {m:o}: {e:?}"),
+            }
+        }
+        assert!(matches!(
+            need_secret(&root.join("none"), "a secret", Some(&root)),
+            Err(Fail::Missing(..))
+        ));
+        set_mode(&f, 0o644);
+        let elsewhere = scratch("secret-elsewhere");
+        assert!(need_secret(&f, "a secret", Some(&elsewhere)).is_ok());
+        assert!(need_secret(&f, "a secret", None).is_ok());
+        assert!(matches!(
+            need_secret(&root.join("none"), "a secret", None),
+            Err(Fail::Missing(..))
+        ));
+        std::fs::remove_dir_all(&elsewhere).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR-028: direct mode never changes the configuration directory, so
+    /// a private one stays private. Its preflight does not check secret
+    /// modes, so search bits could expose a readable secret by name.
+    #[test]
+    fn adr028_direct_setup_leaves_the_configuration_directory_alone() {
+        let root = scratch("etc-direct");
+        let etc = root.join("etc");
+        std::fs::create_dir(&etc).unwrap();
+        for before in [0o700, 0o750, 0o755] {
+            set_mode(&etc, before);
+            assert!(
+                !open_etc(&etc, Services::Direct).unwrap(),
+                "mode {before:o}"
+            );
+            assert_eq!(mode(&etc), before, "mode {before:o}");
+        }
+        assert!(!open_etc(&root.join("missing"), Services::Direct).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn adr028_setup_makes_the_configuration_directory_traversable_only() {
+        let root = scratch("etc");
+        let etc = root.join("etc");
+        std::fs::create_dir(&etc).unwrap();
+        for (before, after, changed) in [
+            (0o700, 0o711, true),
+            (0o750, 0o751, true),
+            (0o711, 0o711, false),
+            (0o755, 0o755, false),
+        ] {
+            set_mode(&etc, before);
+            assert_eq!(
+                open_etc(&etc, Services::Systemd).unwrap(),
+                changed,
+                "mode {before:o}"
+            );
+            assert_eq!(mode(&etc), after, "mode {before:o}");
+        }
+        assert_eq!(
+            open_etc(&root.join("missing"), Services::Systemd)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::NotFound
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A composite public key as `init-keys` stages it.
+    fn composite_line() -> Vec<u8> {
+        let k = fstp_crypto::composite::generate().unwrap();
+        let mut line = crate::pki::hex(&k.public_key().to_bytes()).into_bytes();
+        line.push(b'\n');
+        line
+    }
+
+    /// An Ed25519 public key as `fstp-cell init-keys` stages it.
+    fn ed25519_line() -> Vec<u8> {
+        let k = fstp_crypto::sig::Ed25519SigningKey::generate().unwrap();
+        let mut line = crate::pki::hex(&k.public_key()).into_bytes();
+        line.push(b'\n');
+        line
+    }
+
+    /// ADR-028: a staged line of each kind parses to itself.
+    #[test]
+    fn adr028_staged_key_parses_each_kind_to_itself() {
+        for (kind, line) in [
+            (StagedKey::Composite, composite_line()),
+            (StagedKey::Ed25519, ed25519_line()),
+        ] {
+            assert_eq!(parse_staged_key(&line, kind), Some(line), "{kind:?}");
+        }
+    }
+
+    /// ADR-028: empty text and a lone newline are no key.
+    #[test]
+    fn adr028_staged_key_refuses_empty_text() {
+        for kind in [StagedKey::Composite, StagedKey::Ed25519] {
+            assert_eq!(parse_staged_key(b"", kind), None, "{kind:?}");
+            assert_eq!(parse_staged_key(b"\n", kind), None, "{kind:?}");
+        }
+    }
+
+    /// ADR-028: a second line, a missing newline and a small-order ticket
+    /// key are refused.
+    #[test]
+    fn adr028_staged_key_refuses_other_lines() {
+        let line = ed25519_line();
+        let mut twice = line.clone();
+        twice.extend_from_slice(&line);
+        let bare = line.strip_suffix(b"\n").unwrap();
+        let mut zero = vec![b'0'; 64];
+        zero.push(b'\n');
+        for text in [twice.as_slice(), bare, zero.as_slice()] {
+            assert_eq!(parse_staged_key(text, StagedKey::Ed25519), None);
+        }
+    }
+
+    /// ADR-028: setup publishes a staged key of the expected kind at 0644.
+    #[test]
+    fn adr028_publish_key_accepts_each_staged_kind() {
+        let root = scratch("staged-ok");
+        for (kind, line) in [
+            (StagedKey::Composite, composite_line()),
+            (StagedKey::Ed25519, ed25519_line()),
+        ] {
+            let from = root.join("staged.pub");
+            let to = root.join("published.pub");
+            std::fs::write(&from, &line).unwrap();
+            publish_key(&from, &to, kind).unwrap();
+            assert_eq!(std::fs::read(&to).unwrap(), line, "{kind:?}");
+            assert_eq!(mode(&to), 0o644, "{kind:?}");
+            std::fs::remove_file(&from).unwrap();
+            std::fs::remove_file(&to).unwrap();
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Rejects a symlink, hard link, directory or missing staging entry before publication.
+    #[test]
+    fn adr028_publish_key_refuses_a_linked_staging_entry() {
+        let root = scratch("staged-link");
+        let target = root.join("root-only.pub");
+        std::fs::write(&target, composite_line()).unwrap();
+        set_mode(&target, 0o600);
+        let to = root.join("published.pub");
+        let soft = root.join("soft.pub");
+        std::os::unix::fs::symlink(&target, &soft).unwrap();
+        let hard = root.join("hard.pub");
+        std::fs::hard_link(&target, &hard).unwrap();
+        let dir = root.join("dir.pub");
+        std::fs::create_dir(&dir).unwrap();
+        for from in [&soft, &hard, &dir] {
+            let e = publish_key(from, &to, StagedKey::Composite).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{from:?}");
+            assert!(!to.exists(), "{from:?} was published");
+        }
+        let e = publish_key(&root.join("none.pub"), &to, StagedKey::Composite).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR-028: a FIFO in the staging directory is refused at once. The
+    /// open does not wait for a writer, so setup cannot hang on it.
+    #[test]
+    fn adr028_publish_key_refuses_a_fifo_without_waiting() {
+        let root = scratch("staged-fifo");
+        let fifo = root.join("fifo.pub");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let to = root.join("published.pub");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (from, dest) = (fifo.clone(), to.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(publish_key(&from, &dest, StagedKey::Ed25519).map_err(|e| e.kind()));
+        });
+        let r = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the open waited on the FIFO");
+        assert_eq!(r, Err(std::io::ErrorKind::InvalidData));
+        assert!(!to.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR-028: a staged file that is not one line of lowercase hex of
+    /// the expected key, or is longer than one, is refused.
+    #[test]
+    fn adr028_publish_key_refuses_other_content() {
+        let root = scratch("staged-content");
+        let from = root.join("staged.pub");
+        let to = root.join("published.pub");
+        let composite = composite_line();
+        let mut long = composite.clone();
+        long.extend_from_slice(b"00\n");
+        let mut upper = composite.clone();
+        upper.make_ascii_uppercase();
+        let no_newline = composite.strip_suffix(b"\n").unwrap().to_vec();
+        let mut small_order = vec![b'0'; fstp_crypto::composite::PUBLIC_KEY_LEN * 2];
+        small_order.push(b'\n');
+        let mut small_ticket = vec![b'0'; fstp_crypto::sig::ED25519_PUBLIC_KEY_LEN * 2];
+        small_ticket.push(b'\n');
+        for (kind, bytes) in [
+            (StagedKey::Composite, ed25519_line()),
+            (StagedKey::Ed25519, composite.clone()),
+            (StagedKey::Composite, long),
+            (StagedKey::Composite, upper),
+            (StagedKey::Composite, no_newline),
+            (StagedKey::Composite, small_order),
+            (StagedKey::Ed25519, small_ticket),
+            (
+                StagedKey::Ed25519,
+                b"-----BEGIN PRIVATE KEY-----\n".to_vec(),
+            ),
+            (StagedKey::Ed25519, Vec::new()),
+        ] {
+            std::fs::write(&from, &bytes).unwrap();
+            let e = publish_key(&from, &to, kind).unwrap_err();
+            assert_eq!(
+                e.kind(),
+                std::io::ErrorKind::InvalidData,
+                "{kind:?} {} bytes",
+                bytes.len()
+            );
+            assert!(!to.exists());
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn adr028_setup_leaves_public_keys_readable() {
+        let root = scratch("public");
+        let src = root.join("src.pub");
+        let key = composite_line();
+        std::fs::write(&src, &key).unwrap();
+        copy_public(&src, &root.join("anchor.pub"), StagedKey::Composite, "test").unwrap();
+        assert_eq!(mode(&root.join("anchor.pub")), 0o644);
+        assert_eq!(std::fs::read(root.join("anchor.pub")).unwrap(), key);
+
+        let ticket = ed25519_line();
+        std::fs::write(root.join("ticket.pub"), &ticket).unwrap();
+        set_mode(&root.join("ticket.pub"), 0o600);
+        std::fs::write(root.join("other.key"), b"secret").unwrap();
+        set_mode(&root.join("other.key"), 0o600);
+        open_public_keys(&root, "test").unwrap();
+        assert_eq!(mode(&root.join("ticket.pub")), 0o644);
+        assert_eq!(std::fs::read(root.join("ticket.pub")).unwrap(), ticket);
+        assert_eq!(mode(&root.join("other.key")), 0o600);
+        assert!(!root.join("vault-anchor.pub").exists());
+
+        assert!(
+            copy_public(
+                &root.join("missing.pub"),
+                &root.join("x.pub"),
+                StagedKey::Composite,
+                "test"
+            )
+            .is_err()
+        );
+
+        let public = root.join("public");
+        std::fs::create_dir(&public).unwrap();
+        set_mode(&public, 0o750);
+        open_public_dir(&public).unwrap();
+        assert_eq!(mode(&public), 0o755);
+        open_public_dir(&public).unwrap();
+        assert_eq!(mode(&public), 0o755);
+        assert!(open_public_dir(&root.join("absent")).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR-028 "Services": setup gives an existing cluster's server pair
+    /// back to the database user before it starts the cluster, so a
+    /// stopped cluster whose pair an earlier renewal left to root starts
+    /// again. A failed ownership change stops setup before the start.
+    #[test]
+    fn adr028_setup_repairs_server_tls_before_starting_a_cluster() {
+        let root = scratch("start-cluster");
+        let layout = layout_in(&root, "systemd");
+        let tls = layout.pg_data(Cluster::App).join("tls");
+        std::fs::create_dir_all(&tls).unwrap();
+        let steps = std::cell::RefCell::new(Vec::new());
+        start_cluster(
+            &layout,
+            Cluster::App,
+            |cmd| {
+                let arg = cmd.get_args().last().map(std::ffi::OsStr::to_owned);
+                steps
+                    .borrow_mut()
+                    .push(format!("{:?} {arg:?}", cmd.get_program()));
+                Ok(())
+            },
+            || {
+                steps.borrow_mut().push("start".to_owned());
+                Ok(true)
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            steps.into_inner(),
+            [
+                format!("\"chown\" {:?}", Some(tls.as_os_str())),
+                "start".to_owned()
+            ]
+        );
+        let r = start_cluster(
+            &layout,
+            Cluster::App,
+            |_| Err(crate::svc::RunFail::Exit("chown".into(), Some(1))),
+            || panic!("started before the repair"),
+        );
+        assert!(matches!(r, Err(Fail::Step("databases", _))), "{r:?}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR-028: a public key file from an earlier setup that is not a
+    /// valid key of its kind stays private, and setup names it. A ticket
+    /// key of small order, a private key and a one-byte file all count.
+    #[test]
+    fn adr028_setup_keeps_a_malformed_public_key_private() {
+        let mut small_order = vec![b'0'; fstp_crypto::sig::ED25519_PUBLIC_KEY_LEN * 2];
+        small_order.push(b'\n');
+        for (name, bytes) in [
+            ("ticket.pub", b"t".to_vec()),
+            ("ticket.pub", small_order),
+            (
+                "anchor.pub",
+                b"-----BEGIN PRIVATE KEY-----\nMC4C\n".to_vec(),
+            ),
+            ("vault-anchor.pub", ed25519_line()),
+        ] {
+            let root = scratch("public-bad");
+            let path = root.join(name);
+            std::fs::write(&path, &bytes).unwrap();
+            set_mode(&path, 0o600);
+            match open_public_keys(&root, "test") {
+                Err(Fail::BadPublicKey(p)) => assert_eq!(p, path, "{name}"),
+                other => panic!("{name}: {other:?}"),
+            }
+            assert_eq!(mode(&path), 0o600, "{name}");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes, "{name}");
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
+    /// ADR-028: a renewal whose ownership repair fails keeps the old
+    /// server digest active. The retry repairs the pair, makes the new
+    /// digest active and restarts both database clusters.
+    #[test]
+    fn adr028_renew_retry_after_a_failed_repair_restarts_the_databases() {
+        let root = scratch("renew-retry");
+        let layout = layout_in(&root, "systemd");
+        let tls = layout.pg_data(Cluster::App).join("tls");
+        std::fs::create_dir_all(&tls).unwrap();
+        std::fs::create_dir_all(layout.admin_dir()).unwrap();
+        let ca = Ca::open_or_create(&root.join("ca"), "app-db").unwrap();
+        let state_file = layout.admin_dir().join("state");
+        let old = "ab".repeat(32);
+        let mut state = State::load(&state_file).unwrap();
+        state.set("server-spki.app", &old).unwrap();
+
+        let r = server_tls(&layout, &mut state, Cluster::App, &ca, "renew", |_| {
+            Err(crate::svc::RunFail::Exit("chown".into(), Some(1)))
+        });
+        assert!(matches!(r, Err(Fail::Step("renew", _))), "{r:?}");
+        assert!(tls.join("server.pem").is_file());
+        assert_eq!(state.get("server-spki.app"), Some(old.as_str()));
+
+        let mut state = State::load(&state_file).unwrap();
+        let before = state.get("server-spki.app").map(str::to_owned);
+        assert_eq!(before.as_deref(), Some(old.as_str()));
+        let new = state.get("server-spki-pending.app").unwrap().to_owned();
+        let ran = std::cell::RefCell::new(Vec::new());
+        server_tls(&layout, &mut state, Cluster::App, &ca, "renew", |cmd| {
+            ran.borrow_mut().push(cmd.get_program().to_owned());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(ran.into_inner(), [std::ffi::OsString::from("chown")]);
+        let after = state.get("server-spki.app").map(str::to_owned);
+        assert_eq!(after.as_deref(), Some(new.as_str()));
+        assert_ne!(after, before);
+        assert_eq!(state.get("server-spki-pending.app"), None);
+
+        let restarts: Vec<String> = crate::ops::renew_restarts(&layout, false, after != before)
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        for c in Cluster::ALL {
+            assert!(
+                restarts.contains(&crate::pg::service(&layout, c).name),
+                "{restarts:?}"
+            );
+        }
+        assert!(crate::ops::renew_restarts(&layout, false, false).is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A layout under `root` whose state holds both server digests, so
+    /// [`facts`] reaches the public keys.
+    fn facts_layout(root: &Path) -> (Layout, State) {
+        let layout = layout_in(root, "direct");
+        std::fs::create_dir_all(layout.admin_dir()).unwrap();
+        std::fs::create_dir_all(layout.public_dir()).unwrap();
+        let mut state = State::load(&layout.admin_dir().join("state")).unwrap();
+        for c in Cluster::ALL {
+            state
+                .set(&format!("server-spki.{}", c.name()), &"ab".repeat(32))
+                .unwrap();
+        }
+        (layout, state)
+    }
+
+    /// ADR-028: the configuration files take the receipt and ticket keys
+    /// only once they read as valid keys. A private line, a small-order
+    /// ticket key, a link or a FIFO stops setup and renewal with the
+    /// file's path, and no configuration file is written.
+    #[test]
+    fn adr028_configs_never_take_an_invalid_public_key() {
+        let mut small_order = vec![b'0'; fstp_crypto::sig::ED25519_PUBLIC_KEY_LEN * 2];
+        small_order.push(b'\n');
+        for (name, entry) in [
+            ("ticket.pub", "private"),
+            ("ticket.pub", "small"),
+            ("ticket.pub", "link"),
+            ("receipt.pub", "private"),
+            ("receipt.pub", "link"),
+            ("receipt.pub", "fifo"),
+        ] {
+            let root = scratch("facts-bad");
+            let (layout, state) = facts_layout(&root);
+            let path = layout.public_dir().join(name);
+            match entry {
+                "private" => {
+                    std::fs::write(&path, b"secret-password-1\n").unwrap();
+                    set_mode(&path, 0o600);
+                }
+                "small" => std::fs::write(&path, &small_order).unwrap(),
+                "link" => {
+                    let target = root.join("target.pub");
+                    let line = if name == "ticket.pub" {
+                        ed25519_line()
+                    } else {
+                        composite_line()
+                    };
+                    std::fs::write(&target, line).unwrap();
+                    std::os::unix::fs::symlink(&target, &path).unwrap();
+                }
+                _ => {
+                    let made = std::process::Command::new("mkfifo")
+                        .arg(&path)
+                        .status()
+                        .unwrap();
+                    assert!(made.success());
+                }
+            }
+            let cfg = layout.config_file("cell");
+            std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+            std::fs::write(&cfg, b"before").unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let l = layout.clone();
+            std::thread::spawn(move || {
+                let r = facts(&l, &state, [7; 16]).and_then(|f| write_configs(&l, &f));
+                let _ = tx.send(r);
+            });
+            let r = rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("{name} {entry}: waited"));
+            match r {
+                Err(Fail::BadPublicKey(p)) => assert_eq!(p, path, "{name} {entry}"),
+                other => panic!("{name} {entry}: {other:?}"),
+            }
+            assert_eq!(std::fs::read(&cfg).unwrap(), b"before", "{name} {entry}");
+            assert!(!layout.config_file("vault").exists(), "{name} {entry}");
+            assert!(
+                !layout.creds("cell").join("witness-receipt-keys").exists(),
+                "{name} {entry}"
+            );
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
+    /// ADR-028: valid receipt and ticket keys reach the facts as their hex
+    /// lines, and a key that does not exist yet is left out.
+    #[test]
+    fn adr028_facts_take_valid_public_keys() {
+        let root = scratch("facts-good");
+        let (layout, state) = facts_layout(&root);
+        let f = facts(&layout, &state, [7; 16]).unwrap();
+        assert!(f.receipt_keys.is_empty());
+        assert_eq!(f.ticket_key, None);
+
+        let receipt = composite_line();
+        let ticket = ed25519_line();
+        std::fs::write(layout.public_dir().join("receipt.pub"), &receipt).unwrap();
+        std::fs::write(layout.public_dir().join("ticket.pub"), &ticket).unwrap();
+        let f = facts(&layout, &state, [7; 16]).unwrap();
+        let text = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap().trim_end().to_owned();
+        assert_eq!(f.receipt_keys, vec![text(&receipt)]);
+        assert_eq!(f.ticket_key, Some(text(&ticket)));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     /// ADR-028 record of lane `m10/backup-followups`, row "Snapshot key
     /// upgrade": `setup` restarts the cell or the vault only while its

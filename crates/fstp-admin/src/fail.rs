@@ -32,6 +32,17 @@ pub enum Fail {
     Usage,
     /// A file the admin supplies is missing: the path and what it is.
     Missing(PathBuf, &'static str),
+    /// A secret file the admin supplies with a group or other permission
+    /// bit set: the path and what it is. In systemd mode every service
+    /// user can traverse the configuration directory, so its mode does
+    /// not protect the file.
+    Exposed(PathBuf, &'static str),
+    /// A public key file that does not hold a valid key of its kind. It
+    /// keeps its mode, so a private file is never made readable.
+    BadPublicKey(PathBuf),
+    /// `backup-keys` did not finish its copy, or some services did not
+    /// start again, or both.
+    KeyCopy(KeyCopyEnd),
     /// Systemd mode needs root.
     NotRoot,
     /// Direct mode needs `FSTP_DEPLOYMENT_MODE=development`.
@@ -69,6 +80,20 @@ pub enum TimeRefusal {
     ArchiveEndsFirst,
     /// The operator did not type `yes`.
     NotConfirmed,
+}
+
+/// How `backup-keys` ended when its copy or its services failed
+/// (ADR-028 "Simple key backup").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyCopyEnd {
+    /// The copy did not finish and nothing was recorded, while every
+    /// service started again: the cause.
+    NotCopied(Cause),
+    /// The copy is complete and recorded: the cause of the failed start.
+    NotStarted(Cause),
+    /// The copy did not finish and nothing was recorded: the cause of
+    /// that, then the cause of the failed start.
+    Neither(Cause, Cause),
 }
 
 /// The cause of a failed step.
@@ -365,6 +390,48 @@ pub fn report(f: &Fail) {
             err(&[Part::T(
                 "Fix: put it there, then run the same command again.",
             )]);
+        }
+        Fail::Exposed(path, what) => {
+            err(&[
+                Part::T("Group or other permission bits are set on "),
+                Part::T(what),
+                Part::T(": "),
+                Part::P(path),
+            ]);
+            err(&[Part::T(
+                "Fix: set the file mode to 0600, then run the same command again.",
+            )]);
+        }
+        Fail::BadPublicKey(path) => {
+            err(&[
+                Part::T("Not a valid public key, so its mode was left unchanged: "),
+                Part::P(path),
+            ]);
+            err(&[Part::T(
+                "Fix: put the service's public key there as one line of lowercase hex, then run fstp-admin setup again.",
+            )]);
+        }
+        Fail::KeyCopy(KeyCopyEnd::NotCopied(copy)) => {
+            err(&[Part::T(
+                "The key copy did not finish. Fix the file or export error below, then run fstp-admin backup-keys again with an empty destination.",
+            )]);
+            cause_line(copy);
+        }
+        Fail::KeyCopy(KeyCopyEnd::NotStarted(start)) => {
+            err(&[Part::T(
+                "The key copy is complete. Some services failed to start. Fix the service error below, then run fstp-admin start.",
+            )]);
+            cause_line(start);
+        }
+        Fail::KeyCopy(KeyCopyEnd::Neither(copy, start)) => {
+            err(&[Part::T(
+                "The key copy did not finish and was not recorded. Fix the cause below, then run fstp-admin backup-keys again into an empty directory.",
+            )]);
+            cause_line(copy);
+            err(&[Part::T(
+                "Some services also failed to start. Fix the service error below, then run fstp-admin start.",
+            )]);
+            cause_line(start);
         }
         Fail::NotRoot => err(&[Part::T("Run this as root, for example with sudo.")]),
         Fail::NotDevelopment => err(&[Part::T(

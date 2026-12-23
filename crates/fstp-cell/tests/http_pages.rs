@@ -298,3 +298,103 @@ fn sa09_unknown_browser_pages_go_home() {
         assert_eq!(navigate(&f, "/auth/magic").status.as_u16(), 200);
     }
 }
+
+/// A pages directory as a release installs it: modules, shell and
+/// stylesheets side by side.
+fn installed() -> PathBuf {
+    let dir = scratch("installed");
+    std::fs::create_dir_all(dir.join("pages")).unwrap();
+    std::fs::write(dir.join("main.js"), b"import './pages/login.js';\n").unwrap();
+    std::fs::write(dir.join("pages").join("login.js"), b"export {};\n").unwrap();
+    std::fs::write(dir.join("shell.html"), SHELL).unwrap();
+    std::fs::write(dir.join("auth.css"), b"main { margin: 0; }\n").unwrap();
+    std::fs::write(dir.join("tokens.css"), b":root { }\n").unwrap();
+    dir
+}
+
+#[test]
+fn adr003_installed_pages_directory_loads() {
+    let dir = installed();
+    let pages = Pages::load(&dir, &dir).unwrap();
+    assert_eq!(pages.shell(), SHELL);
+    let paths: Vec<&str> = pages.asset_paths().collect();
+    assert_eq!(
+        paths,
+        ["auth.css", "main.js", "pages/login.js", "tokens.css"],
+        "served another set"
+    );
+    assert_eq!(pages.asset("auth.css").unwrap().content_type, CSS);
+    assert_eq!(pages.asset("main.js").unwrap().content_type, JAVASCRIPT);
+}
+
+#[test]
+fn adr003_installed_pages_directory_refuses_planted_files() {
+    for (planted, body) in [
+        ("main.js.map", &b"{}"[..]),
+        ("main.ts", b"source"),
+        ("other.html", b"<html></html>"),
+        ("shell.htm", b"<html></html>"),
+        ("pages/extra.css", b"x { }"),
+    ] {
+        let dir = installed();
+        std::fs::write(dir.join(planted), body).unwrap();
+        assert!(
+            matches!(Pages::load(&dir, &dir), Err(PagesError::Name(_))),
+            "{planted} beside an installed build loaded"
+        );
+    }
+    #[cfg(unix)]
+    {
+        let dir = installed();
+        let shell = dir.join("shell.html");
+        let real = dir.join("real.html");
+        std::fs::rename(&shell, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &shell).unwrap();
+        assert!(
+            Pages::load(&dir, &dir).is_err(),
+            "a shell link in an installed build loaded"
+        );
+    }
+}
+
+#[test]
+fn adr003_separate_compiled_directory_still_refuses_sources() {
+    for planted in ["auth.css", "shell.html"] {
+        let (compiled, sources) = fixture();
+        std::fs::write(compiled.join(planted), b"x").unwrap();
+        assert!(
+            matches!(Pages::load(&compiled, &sources), Err(PagesError::Name(_))),
+            "{planted} in a separate compiled directory loaded"
+        );
+    }
+}
+
+/// SA-09: a browser that follows every redirect from home or sign-in
+/// reaches a final answer, with or without the auth pages loaded. Home
+/// answers 404 itself and never redirects to sign-in, so a front with no
+/// sign-in page cannot loop between the two.
+#[test]
+fn sa09_home_and_sign_in_redirects_end() {
+    for (f, pages) in [(front(Some(loaded())), true), (front(None), false)] {
+        for start in ["/app/", "/auth/login", "/nonexistent"] {
+            let mut path = start.to_owned();
+            let mut hops = 0;
+            let last = loop {
+                let r = navigate(&f, &path);
+                if r.status.as_u16() != 303 {
+                    break r;
+                }
+                hops += 1;
+                assert!(hops <= 2, "{start} still redirects at {path}");
+                let to = header(&r, "location").expect("a 303 names its target");
+                path = String::from_utf8(to.to_vec()).expect("an ASCII location");
+            };
+            let want = if start == "/auth/login" && pages {
+                200
+            } else {
+                404
+            };
+            assert_eq!(last.status.as_u16(), want, "{start} ended at {path}");
+        }
+    }
+}

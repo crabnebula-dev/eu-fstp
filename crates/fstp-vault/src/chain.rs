@@ -47,10 +47,9 @@ use fstp_audit::witness::{Prepare, WitnessRecord};
 use fstp_audit::{CellId, ChainId, CompositeSigningKey, Link, LostInRestore};
 use fstp_pgwire::Client;
 use fstp_rt::Runtime;
+use fstp_witness::client::{ClientConn, ClientFault, Limits, REUSE_IDLE};
 use fstp_witness::lock::AsyncMutex;
-use fstp_witness::wire::{
-    WireReply, WireRequest, decode_reply, encode_request, read_frame, write_frame,
-};
+use fstp_witness::wire::{WireReply, WireRequest};
 
 use crate::VaultError;
 use crate::origin::JournalEntry;
@@ -182,59 +181,35 @@ enum Fault {
     Refused,
 }
 
-struct Conn<R: Runtime> {
-    stream: Option<fstp_tls::TlsStream<R::Tcp>>,
-}
-
-impl<R: Runtime> Default for Conn<R> {
-    fn default() -> Self {
-        Conn { stream: None }
-    }
-}
+/// The time limits of the link's connection.
+const LIMITS: Limits = Limits {
+    connect: CONNECT_TIMEOUT,
+    exchange: EXCHANGE_TIMEOUT,
+    reuse_idle: REUSE_IDLE,
+};
 
 /// The vault's link to its witness: one connection over mutual TLS, one
 /// framed exchange at a time. A failed exchange drops the connection.
 struct WitnessLink<R: Runtime> {
     rt: R,
     endpoint: VaultWitness,
-    conn: AsyncMutex<Conn<R>>,
+    conn: AsyncMutex<ClientConn<fstp_tls::TlsStream<R::Tcp>>>,
 }
 
 impl<R: Runtime> WitnessLink<R> {
-    async fn connect(&self) -> Result<fstp_tls::TlsStream<R::Tcp>, Fault> {
-        let open = async {
-            let tcp = self.rt.connect_tcp(self.endpoint.addr).await?;
-            fstp_tls::connect(&self.endpoint.tls, &self.endpoint.server_name, tcp).await
-        };
-        match fstp_rt::timeout(&self.rt, CONNECT_TIMEOUT, open).await {
-            Ok(Ok(stream)) => Ok(stream),
-            _ => Err(Fault::Unreachable),
-        }
+    async fn connect(&self) -> std::io::Result<fstp_tls::TlsStream<R::Tcp>> {
+        let tcp = self.rt.connect_tcp(self.endpoint.addr).await?;
+        fstp_tls::connect(&self.endpoint.tls, &self.endpoint.server_name, tcp).await
     }
 
     async fn exchange(&self, req: &WireRequest) -> Result<WireReply, Fault> {
-        let bytes = encode_request(req).map_err(|_| Fault::Refused)?;
         let mut conn = self.conn.lock().await;
-        if conn.stream.is_none() {
-            conn.stream = Some(self.connect().await?);
-        }
-        let Some(stream) = conn.stream.as_mut() else {
-            return Err(Fault::Unreachable);
-        };
-        let run = async {
-            write_frame(stream, &bytes).await?;
-            read_frame(stream).await
-        };
-        match fstp_rt::timeout(&self.rt, EXCHANGE_TIMEOUT, run).await {
-            Ok(Ok(Some(frame))) => decode_reply(&frame).map_err(|_| {
-                conn.stream = None;
-                Fault::Unreachable
-            }),
-            _ => {
-                conn.stream = None;
-                Err(Fault::Unreachable)
-            }
-        }
+        conn.exchange(&self.rt, &LIMITS, req, || self.connect())
+            .await
+            .map_err(|f| match f {
+                ClientFault::Encode => Fault::Refused,
+                ClientFault::Unreachable => Fault::Unreachable,
+            })
     }
 
     async fn message(&self, m: fstp_witness::WitnessMessage) -> Result<WireReply, Fault> {
@@ -475,7 +450,7 @@ impl<R: Runtime> VaultChain<R> {
         let link = WitnessLink {
             rt,
             endpoint: parts.witness,
-            conn: AsyncMutex::new(Conn::default()),
+            conn: AsyncMutex::new(ClientConn::default()),
         };
         let open = link.outstanding(cell).await.map_err(|_| NO_WITNESS)?;
         if let Some(head) = open {
