@@ -770,3 +770,29 @@ fn adr028_ci_documented_install_commands_run_a_downloaded_file() {
         }
     }
 }
+
+/// ADR-028 "Going back": rollback refuses a caller that is not root, so
+/// every restore or rollback command the guide gives to copy runs with
+/// sudo. A command is the tool's name followed by its arguments.
+#[test]
+fn adr028_ci_documented_recovery_commands_run_with_sudo() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = std::fs::read_to_string(root.join("docs/guide/upgrades.md")).unwrap();
+    let mut found = 0;
+    for command in [
+        "fstp-admin restore --to ",
+        "fstp-admin rollback v",
+        "fstp-admin rollback <",
+    ] {
+        for (at, _) in text.match_indices(command) {
+            found += 1;
+            let before = &text[..at];
+            assert!(
+                before.ends_with("sudo "),
+                "runs without sudo: {}",
+                text[at..].lines().next().unwrap()
+            );
+        }
+    }
+    assert!(found >= 4, "the guide shows {found} recovery commands");
+}

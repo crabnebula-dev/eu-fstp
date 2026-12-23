@@ -81,8 +81,8 @@ after:
   to the time the services stopped, which it prints:
 
   ```sh
-  fstp-admin restore --to 2026-12-02T19:21:05Z
-  fstp-admin rollback v0.2.0-pilot.2
+  sudo fstp-admin restore --to 2026-12-02T19:21:05Z
+  sudo fstp-admin rollback v0.2.0-pilot.2
   ```
 
 `/var/lib/fstp/admin/upgrades.log` keeps one line per step, with that
@@ -101,8 +101,8 @@ changes nothing. Recover by hand:
 2. In `upgrades.log`, read the lines after the last `upgrade-begin`. An
    `upgrade-start` line there gives the restore point, the time the
    services stopped. Without one, no setup ran.
-3. As needed, run `fstp-admin restore --to <that time>` and
-   `fstp-admin rollback <version>`.
+3. As needed, run `sudo fstp-admin restore --to <that time>` and
+   `sudo fstp-admin rollback <version>`.
 4. Remove the marker, then upgrade again:
 
    ```sh
@@ -115,7 +115,7 @@ changes nothing. Recover by hand:
 
 ```text
 fstp-admin releases                            the installed releases; the live one is marked
-fstp-admin rollback <version>                  switch back to an installed release, no backup
+sudo fstp-admin rollback <version>             switch back to an installed release, no backup
 ```
 
 The host keeps the five most recently installed releases, and always
