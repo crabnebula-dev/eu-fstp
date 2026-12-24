@@ -15,7 +15,7 @@
 
 use fstp_cell::http::front::{CELL_CSP, PUBLIC_CSP};
 use fstp_cell::routes::memory::LocalCell;
-use fstp_cell::routes::{draft_table, public_table, registration_table, site_table, table};
+use fstp_cell::routes::{public_table, registration_table, site_table, table};
 use fstp_http::{Method, Request, RequestTarget, Response};
 
 const CELL: [u8; 16] = [0xB2; 16];
@@ -103,7 +103,6 @@ fn m10_f083_th26_cell_routes_have_one_spelling() {
         .iter()
         .chain(public_table())
         .chain(site_table())
-        .chain(draft_table())
         .chain(registration_table());
     let mut checked = 0;
     for route in routes {
@@ -160,11 +159,7 @@ fn m10_f083_r_pb_04_header_profile_follows_the_endpoint() {
     }
     let r = c.serve(request("GET", "/p/abc/no/such/page"));
     assert_eq!(csp(&r), PUBLIC_CSP, "the unrouted public answer");
-    for route in table()
-        .iter()
-        .chain(draft_table())
-        .chain(registration_table())
-    {
+    for route in table().iter().chain(registration_table()) {
         let (method, pattern, _) = route.parts();
         if pattern == "/healthz" {
             continue;
