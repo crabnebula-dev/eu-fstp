@@ -193,7 +193,7 @@ const LABELS: Readonly<Record<string, string>> = {
   "studio.knock_outs.saving": "Saving the knock-out criteria.",
   "studio.knock_outs.saved": "The knock-out criteria are saved.",
   "studio.knock_outs.saved_active":
-    "The knock-out criteria are saved. The next call a programme manager publishes freezes them (I-12).",
+    "The knock-out criteria are saved. The next call a programme manager publishes freezes them.",
   "studio.knock_outs.home": "Back to Home",
   "studio.calls.waiting": "{call}: {state}",
   "studio.calls.prefilled": "The number of the first call waiting for its approval or publication is filled in.",

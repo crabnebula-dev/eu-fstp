@@ -3,6 +3,8 @@
 //! policy parameters (lane m4/fast-flow, decided by Daniel on 2026-11-12).
 //!
 //! - A call drafter may author a policy version whose only change is P-09.
+//! - A call drafter may save P-09 unchanged. That save ends no approval and
+//!   makes the drafter no author of P-09.
 //! - A call drafter may not change any other parameter, alone or with P-09.
 //! - The drafter becomes the last author of P-09, so an approval made
 //!   before the change no longer counts, and the call must be approved
@@ -93,5 +95,21 @@ fn r_pc_03_knock_out_change_after_approval_needs_a_new_approval() {
     let r = w.publish(PM_A, 1).unwrap();
     assert!(r.is_err(), "the earlier approval no longer counts: {r:?}");
     assert!(w.approve(PM_B, 1).is_ok());
+    assert!(w.publish(PM_A, 1).unwrap().is_ok());
+}
+
+/// The roles table, R-PC-03 NOTE: a call drafter who saves the criteria
+/// without a change is not refused as the wrong actor. P-09 keeps its last
+/// author, so an approval made before the save still counts.
+#[test]
+fn r_pc_03_call_drafter_saves_unchanged_knock_out_criteria() {
+    let mut w = world();
+    assert!(w.draft(DRAFTER_1, 1, P1).unwrap().is_ok());
+    assert!(w.approve(PM_B, 1).is_ok());
+    let author = |w: &PolicyWorld| w.state().policy().programme(P1).unwrap().last_author_p09();
+    let before = author(&w);
+    let r = w.edit(DRAFTER_1, P1, |_| {}).unwrap();
+    assert!(r.is_ok(), "an unchanged save: {r:?}");
+    assert_eq!(author(&w), before, "the last author of P-09 stays");
     assert!(w.publish(PM_A, 1).unwrap().is_ok());
 }

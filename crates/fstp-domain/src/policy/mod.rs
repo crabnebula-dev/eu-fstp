@@ -818,14 +818,14 @@ fn check_create(state: &State, policy: &PolicyVersion, ctx: &Ctx) -> Result<Acco
     Ok(by)
 }
 
-/// Whether `version` differs from `head` in P-09 only: the same
+/// Whether `version` differs from `head` in P-09 at most: the same
 /// programme and currency, the same live values and every other frozen
-/// value unchanged, with a different P-09.
+/// value unchanged. A version that keeps P-09 too counts, so a call
+/// drafter may save the criteria without a change.
 pub fn changes_only_knock_outs(head: &PolicyVersion, version: &PolicyVersion) -> bool {
     if version.programme != head.programme
         || version.currency != head.currency
         || version.live != head.live
-        || version.frozen.p09 == head.frozen.p09
     {
         return false;
     }
@@ -858,7 +858,7 @@ fn check_edit<'a>(
         .ok_or_else(unknown)?;
     // The roles table: the programme manager sets policy parameters, and
     // the call drafter writes the knock-out criteria. So a call drafter
-    // may author a version that changes P-09 alone (lane m4/fast-flow,
+    // may author a version that changes P-09 at most (lane m4/fast-flow,
     // Daniel's decision of 2026-11-12). Both are Drafting roles (SoD-01),
     // and the fold makes the author the last author of P-09 (R-PC-03).
     let editors: &[Role] = if programme
