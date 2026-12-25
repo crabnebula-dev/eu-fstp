@@ -718,14 +718,11 @@ impl Ghost {
         };
         // The roles table: the programme manager sets policy parameters,
         // and the call drafter writes the knock-out criteria, so a call
-        // drafter may author a version whose only change is P-09.
+        // drafter may author a version that changes P-09 at most.
         let knock_outs_only = self.head(v.programme).is_some_and(|h| {
             let mut rest = v.frozen.clone();
             rest.p09 = h.frozen.p09.clone();
-            v.frozen.p09 != h.frozen.p09
-                && rest == h.frozen
-                && v.live == h.live
-                && v.currency == h.currency
+            rest == h.frozen && v.live == h.live && v.currency == h.currency
         });
         // SA-12 (Daniel, 2026-11-15 night): a tenant admin, as the shell
         // attests, edits without a Drafting binding.
