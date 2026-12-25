@@ -1,0 +1,242 @@
+name: infra
+
+on:
+  pull_request:
+    paths: ["infra/**", ".github/workflows/infra.yml"]
+  push:
+    branches: [main]
+    paths: ["infra/**", ".github/workflows/infra.yml"]
+  workflow_dispatch:
+    inputs:
+      allow_changes:
+        description: Allow resource creates, updates, imports and output changes for this run. Resource deletion, replacement and removal from state remain blocked.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # Deployment runs (a push or a manual run on the deployment branch) share
+  # one queue, so one OpenTofu run at a time reaches the account. Pull
+  # requests and manual runs on other refs only check, each in its own
+  # group, so they never replace a queued deployment.
+  group: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'infra-pilot' || format('infra-check-{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: false
+
+env:
+  GIT_TERMINAL_PROMPT: "0"
+  TF_IN_AUTOMATION: "1"
+  TF_INPUT: "0"
+  TOFU_VERSION: "1.13.11"
+  # The linux_amd64.tar.gz line of the release's tofu_<version>_SHA256SUMS.
+  TOFU_SHA256: "a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44"
+  # plan-guard.sh refuses any plan with changes unless this is true.
+  ALLOW_CHANGES: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_changes) || vars.INFRA_ALLOW_CHANGES == 'true' }}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: infra
+
+jobs:
+  check:
+    name: fmt, validate and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out with plain git
+        working-directory: .
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git init -q "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          # The header lives only in this command's environment, never in .git/config.
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='checked out %H %s'
+      - name: Install OpenTofu
+        working-directory: .
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/tofu.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$archive" \
+            "https://github.com/opentofu/opentofu/releases/download/v$TOFU_VERSION/tofu_${TOFU_VERSION}_linux_amd64.tar.gz"
+          echo "$TOFU_SHA256  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/tofu"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/tofu" tofu
+          echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/tofu/tofu" version
+      - name: fmt
+        run: tofu fmt -check -diff -recursive
+      - name: validate
+        env:
+          # validate reads the encryption block but opens no state.
+          TF_VAR_state_passphrase: validate-only-not-a-secret
+        run: |
+          set -euo pipefail
+          tofu init -backend=false -lockfile=readonly
+          tofu validate
+          for f in envs/*.tfvars; do
+            echo "checking $f"
+            tofu validate -var-file="$f" > /dev/null
+          done
+      - name: test
+        run: tofu test
+      - name: plan guard tests
+        run: ci/plan-guard-test.sh
+
+  plan:
+    name: plan
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: pilot-infra-plan
+    outputs:
+      changes: ${{ steps.plan.outputs.changes }}
+      digest: ${{ steps.plan.outputs.digest }}
+    env:
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_READ }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
+      MINIO_USER: ${{ secrets.S3_ACCESS_KEY_ID }}
+      MINIO_PASSWORD: ${{ secrets.S3_SECRET_ACCESS_KEY }}
+      TF_VAR_state_passphrase: ${{ secrets.TOFU_STATE_PASSPHRASE }}
+    steps:
+      - name: Check out with plain git
+        working-directory: .
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git init -q "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          # The header lives only in this command's environment, never in .git/config.
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='checked out %H %s'
+      - name: Install OpenTofu
+        working-directory: .
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/tofu.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$archive" \
+            "https://github.com/opentofu/opentofu/releases/download/v$TOFU_VERSION/tofu_${TOFU_VERSION}_linux_amd64.tar.gz"
+          echo "$TOFU_SHA256  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/tofu"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/tofu" tofu
+          echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/tofu/tofu" version
+      - name: plan
+        id: plan
+        run: |
+          set -euo pipefail
+          # Remove the temporary plan files when the shell exits.
+          trap 'rm -f "$RUNNER_TEMP/plan" "$RUNNER_TEMP/plan.txt"' EXIT
+          tofu init -lockfile=readonly -backend-config=envs/pilot.s3.tfbackend
+          rc=0
+          tofu plan -var-file=envs/pilot.tfvars -lock-timeout=5m -detailed-exitcode -out "$RUNNER_TEMP/plan" || rc=$?
+          case "$rc" in
+            0 | 2) ;;
+            *) exit "$rc" ;;
+          esac
+          tofu show -no-color "$RUNNER_TEMP/plan" > "$RUNNER_TEMP/plan.txt"
+          digest="$(sha256sum "$RUNNER_TEMP/plan.txt" | cut -d' ' -f1)"
+          {
+            echo "### OpenTofu plan"
+            echo
+            echo "Digest \`$digest\`. Changes: $([ "$rc" = 2 ] && echo yes || echo none). Changes enabled: $ALLOW_CHANGES."
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/plan.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # The summary above shows the plan even when the guard refuses it.
+          # With changes disabled the guard refuses every plan with changes,
+          # so apply never starts. The JSON goes through a pipe only.
+          tofu show -json "$RUNNER_TEMP/plan" | ci/plan-guard.sh "$rc"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "changes=$([ "$rc" = 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  apply:
+    name: apply
+    needs: plan
+    if: needs.plan.outputs.changes == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: pilot-infra
+    env:
+      HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN_WRITE }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
+      MINIO_USER: ${{ secrets.S3_ACCESS_KEY_ID }}
+      MINIO_PASSWORD: ${{ secrets.S3_SECRET_ACCESS_KEY }}
+      TF_VAR_state_passphrase: ${{ secrets.TOFU_STATE_PASSPHRASE }}
+      APPROVED_DIGEST: ${{ needs.plan.outputs.digest }}
+    steps:
+      - name: Check out with plain git
+        working-directory: .
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git init -q "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          # The header lives only in this command's environment, never in .git/config.
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git log -1 --format='checked out %H %s'
+      - name: Install OpenTofu
+        working-directory: .
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/tofu.tar.gz"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$archive" \
+            "https://github.com/opentofu/opentofu/releases/download/v$TOFU_VERSION/tofu_${TOFU_VERSION}_linux_amd64.tar.gz"
+          echo "$TOFU_SHA256  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/tofu"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/tofu" tofu
+          echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/tofu/tofu" version
+      - name: apply the approved plan
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$RUNNER_TEMP/plan" "$RUNNER_TEMP/plan.txt"' EXIT
+          tofu init -lockfile=readonly -backend-config=envs/pilot.s3.tfbackend
+          rc=0
+          tofu plan -var-file=envs/pilot.tfvars -lock-timeout=5m -detailed-exitcode -out "$RUNNER_TEMP/plan" || rc=$?
+          case "$rc" in
+            0 | 2) ;;
+            *) exit "$rc" ;;
+          esac
+          tofu show -json "$RUNNER_TEMP/plan" | ci/plan-guard.sh "$rc"
+          tofu show -no-color "$RUNNER_TEMP/plan" > "$RUNNER_TEMP/plan.txt"
+          digest="$(sha256sum "$RUNNER_TEMP/plan.txt" | cut -d' ' -f1)"
+          if [ "$digest" != "$APPROVED_DIGEST" ]; then
+            echo "The plan changed since it was approved ($APPROVED_DIGEST, now $digest). Nothing applied. Run the workflow again."
+            cat "$RUNNER_TEMP/plan.txt"
+            exit 1
+          fi
+          tofu apply -lock-timeout=5m "$RUNNER_TEMP/plan"
+          tofu plan -var-file=envs/pilot.tfvars -lock-timeout=5m -detailed-exitcode
