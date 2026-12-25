@@ -3,8 +3,9 @@
 # from scratch. OpenTofu ignores changes to this file on a running server.
 #
 # The custodian runs one service, fstp-keyd as a guard on TCP 7460. This
-# file only hardens the host. The fstp-keyd binary and its pairing stay
-# with the operator (infra/README.md, ADR-028).
+# file only hardens the host. The operator installs the release, which
+# brings fstp-keyd and fstp-admin, and pairs the custodian with
+# `fstp-admin custodian <pair file>` (infra/README.md, ADR-028).
 
 # One account per person (var.admins), each with their own key and sudo.
 # Root cannot log in over SSH, and no account has a password.

@@ -112,7 +112,18 @@ Use this for a new environment or after losing a host. A new main server starts 
 
    On retry, `sudo stat -c '%U:%G %a' /etc/fstp/mail.password` must print `root:root 600`, and the file must hold one line of 64 hex digits.
 5. Add the relay account `cell` with that password: `sudo sh -c 'saslpasswd2 -p -c -u <domain> cell < /etc/fstp/mail.password'`, then `sudo systemctl reload postfix`.
-6. Install the release. Before the first setup, write the production configuration to `/etc/fstp/fstp.json`, including the domain and operator email. Set `mail.relay` to `relay.fstp.internal`, `mail.username` to `cell`, `mail.address` to `127.0.0.1:465` and `mail.ca_file` to `/etc/fstp/mail-ca/ca.pem`. Set `mail.sender` to the approved sender address at the configured `sender_domain`. Set `tls.cert` and `tls.key` to the certificate's `fullchain.pem` and `privkey.pem` paths from step 2 before running setup. Then run `sudo fstp-admin setup`. Setup asks no questions when the file exists. Without `mail.address`, the cell resolves the relay name and refuses its loopback address.
-7. Pair the second custodian, following part 2a of the production guide. After a loss, restore keys and data from backup (ADR-012).
+6. Install the release before you write `/etc/fstp/fstp.json`. Without that file, the installer only places the release. With it, the installer also runs setup.
 
-A new custodian starts from `modules/fstp/cloud-init/custodian.yaml`, with the same accounts. It then needs the `fstp-keyd` binary and pairing, both done by hand.
+   ```sh
+   curl -fsSL -o install.sh https://raw.githubusercontent.com/crabnebula-dev/eu-fstp/refs/heads/main/install.sh && sudo sh install.sh
+   ```
+
+   To choose a version or install by hand, see [`docs/guide/upgrades.md`](../docs/guide/upgrades.md#install-on-a-host).
+7. Write the production configuration to `/etc/fstp/fstp.json`, including the domain and operator email. Set `mail.relay` to `relay.fstp.internal`, `mail.username` to `cell`, `mail.address` to `127.0.0.1:465` and `mail.ca_file` to `/etc/fstp/mail-ca/ca.pem`. Set `mail.sender` to the approved sender address at the configured `sender_domain`. Set `tls.cert` and `tls.key` to the certificate's `fullchain.pem` and `privkey.pem` paths from step 2. Then run `sudo fstp-admin setup`. Setup asks no questions when the file exists. Without `mail.address`, the cell resolves the relay name and refuses its loopback address.
+8. Pair the second custodian, following part 2a of the production guide. After a loss, restore keys and data from backup (ADR-012).
+
+A new custodian starts from `modules/fstp/cloud-init/custodian.yaml`, with the same accounts. Install the release there with the same `install.sh` command. It places both `fstp-keyd` and `fstp-admin`. The installer then suggests `fstp-admin setup`, which is for the main server only. On the custodian, run `sudo fstp-admin custodian <pair file>` instead, with the file from part 2a of the production guide.
+
+## Upgrade the hosts
+
+Follow [`docs/guide/upgrades.md`](../docs/guide/upgrades.md). Upgrade the main server first, then the second custodian. OpenTofu plays no part in it.
