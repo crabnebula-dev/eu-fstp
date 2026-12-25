@@ -7,6 +7,7 @@ import { clear, h } from './dom.js';
 import { fillFunding } from './funding.js';
 import { createI18n } from './i18n.js';
 import { AUTH_EN, type AuthMessageId } from './messages.en.js';
+import { withReturn } from './emailreturn.js';
 import { LANDING_META, homeOf } from './next.js';
 import { Failure, type FailureCode } from './webauthn.js';
 
@@ -22,7 +23,6 @@ export function t(id: AuthMessageId, args?: Readonly<Record<string, string>>): s
 export const PATHS = {
   login: '/auth/login',
   signup: '/auth/signup',
-  draft: '/auth/draft',
   invite: '/auth/invite',
   magic: '/auth/magic',
   recovery: '/auth/recovery',
@@ -59,6 +59,19 @@ const PUBLIC_LINKS: readonly (readonly [AuthMessageId, string])[] = [
 ];
 
 /**
+ * The public links of the top bar for a page whose query is `search`: the
+ * message, the path and the href of each. The sign-in and sign-up links
+ * carry on a validated `next` return path, so switching between them keeps
+ * the person's way back to the call (ADR-040).
+ */
+export function publicLinks(search: string): readonly (readonly [AuthMessageId, string, string])[] {
+  return PUBLIC_LINKS.map(
+    ([id, path]) =>
+      [id, path, path === PATHS.login || path === PATHS.signup ? withReturn(path, search) : path] as const,
+  );
+}
+
+/**
  * The tenant's logo on the sign-in pages (ADR-030): the light and the
  * dark image from the stable paths, which answer the current logo or
  * 404. An image that does not load is removed, so a tenant with no logo
@@ -92,8 +105,8 @@ function chrome(main: HTMLElement): void {
       h(
         'ul',
         {},
-        PUBLIC_LINKS.map(([id, href]) =>
-          h('li', {}, [h('a', href === here ? { href, 'aria-current': 'page' } : { href }, [t(id)])]),
+        publicLinks(location.search).map(([id, path, href]) =>
+          h('li', {}, [h('a', path === here ? { href, 'aria-current': 'page' } : { href }, [t(id)])]),
         ),
       ),
     ]),

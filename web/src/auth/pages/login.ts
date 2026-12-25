@@ -15,6 +15,7 @@
 import { ok, post } from '../api.js';
 import { h } from '../dom.js';
 import { PATHS, busy, emailField, frame, go, hush, showFailure, signedInHome, statusRegion, t } from '../layout.js';
+import { keepReturn, withReturn } from '../emailreturn.js';
 import { landingAfterSignIn } from '../next.js';
 import { assertion, failureOf, optionsOf } from '../webauthn.js';
 
@@ -84,6 +85,8 @@ export function mount(): void {
     busy(request, async () => {
       const r = await post('/auth/magic/request', { email: address });
       if (ok(r)) {
+        // ADR-040: the link from the email lands where this page was sent.
+        keepReturn(location.search);
         status.textContent = t('login.magic.sent');
       } else {
         showFailure(alert, failureOf(r.status));
@@ -113,7 +116,7 @@ export function mount(): void {
         ]),
     h('nav', { 'aria-label': t('login.more') }, [
       h('ul', { class: 'links' }, [
-        h('li', {}, [h('a', { href: PATHS.signup }, [t('login.signup')])]),
+        h('li', {}, [h('a', { href: withReturn(PATHS.signup, location.search) }, [t('login.signup')])]),
         h('li', {}, [h('a', { href: PATHS.recovery }, [t('login.recovery')])]),
       ]),
     ]),

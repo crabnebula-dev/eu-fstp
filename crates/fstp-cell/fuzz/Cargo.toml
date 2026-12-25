@@ -26,13 +26,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "anon_draft_body_decode"
-path = "fuzz_targets/anon_draft_body_decode.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "signup_code_decode"
 path = "fuzz_targets/signup_code_decode.rs"
 test = false

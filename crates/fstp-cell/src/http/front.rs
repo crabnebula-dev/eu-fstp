@@ -67,8 +67,8 @@ use fstp_webauthn::RelyingParty;
 
 use crate::http::pages::Pages;
 use crate::routes::{
-    Access, Backend, CellCfg, Ctx, Endpoint, Outcome, Route, Rule, draft_table, page_table,
-    public_table, registration_table, serve_route, site_table, table,
+    Access, Backend, CellCfg, Ctx, Endpoint, Outcome, Route, Rule, page_table, public_table,
+    registration_table, serve_route, site_table, table,
 };
 
 /// The CSP of the cell origin, verbatim from design section 11.2.
@@ -465,7 +465,6 @@ impl<B: Backend, L: LogSink> Front<B, L> {
             .iter()
             .chain(public_table())
             .chain(site_table())
-            .chain(draft_table())
             .chain(registration_table())
             .chain(pages_rows)
         {
@@ -698,9 +697,7 @@ fn strip_cors(resp: &mut Response) {
 #[cfg(test)]
 mod profile_tests {
     use super::{encodes_unreserved, public_endpoint};
-    use crate::routes::{
-        draft_table, page_table, public_table, registration_table, site_table, table,
-    };
+    use crate::routes::{page_table, public_table, registration_table, site_table, table};
 
     /// M10 F-083, TH-26: an encoded unreserved character, in either case
     /// of hexadecimal, gives a second spelling. An encoded reserved
@@ -746,7 +743,6 @@ mod profile_tests {
             .iter()
             .chain(page_table())
             .chain(site_table())
-            .chain(draft_table())
             .chain(registration_table())
         {
             assert!(!public_endpoint(r.endpoint()), "{:?}", r.parts());
