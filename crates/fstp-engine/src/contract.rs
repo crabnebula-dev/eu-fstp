@@ -12,6 +12,10 @@
 //!   port, decided by `fstp_domain::decide` with its own vault answers.
 //!   The entry holds the core records first, then `ContractEffective`.
 //!
+//! A draft names the contract template that governs its proposal, the one
+//! its original call froze (R-CT-01, ADR-039). `decide` refuses a draft on
+//! any other, and the fold refuses such a record.
+//!
 //! The fold refuses a `ContractEffective` whose entry holds no core
 //! `ContractFactRecorded` of the same contract (`lib.rs`, entry pairings).
 //! Contract refusals map onto existing rule references until the domain
@@ -19,11 +23,13 @@
 //! faults `Actor`, and unknown ids `Input`.
 
 use fstp_contract_core::{ContractCommand, ContractFoldError, ContractRecord, ContractRefusal};
+use fstp_domain::ContractTemplate;
 use fstp_domain::command::{Actor, ContractEvent, Ctx, SystemCause};
 use fstp_domain::engine::FoldError;
 use fstp_domain::id::{AccountId, ContractId, ProposalId};
 use fstp_domain::oracle::{Answers, Query};
 use fstp_domain::refusal::{Refusal, RefusalReason, RuleRef};
+use fstp_domain::rules::ParamId;
 
 use crate::{EngineState, Record};
 
@@ -107,6 +113,24 @@ fn effective_of(records: &[ContractRecord]) -> Option<ContractId> {
     })
 }
 
+/// Whether `template` governs the contracts of `proposal` (R-CT-01).
+fn governs(state: &EngineState, proposal: ProposalId, template: ContractTemplate) -> bool {
+    fstp_domain::contract_template::of_proposal(&state.core, proposal) == Some(template)
+}
+
+/// Refuses a draft on a template that does not govern its proposal.
+fn check_template(state: &EngineState, cmd: &ContractCommand) -> Result<(), Refusal> {
+    match cmd {
+        ContractCommand::Draft {
+            proposal, template, ..
+        } if !governs(state, *proposal, *template) => Err(Refusal::new(
+            RuleRef::Param(ParamId::P29),
+            RefusalReason::InvalidValue,
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// The vault questions of a contract command.
 pub(crate) fn contract_queries(
     state: &EngineState,
@@ -116,6 +140,7 @@ pub(crate) fn contract_queries(
     crate::ledger_clock(state, ctx)?;
     let records =
         fstp_contract_core::decide(&state.contracts, cmd, actor_account(ctx)).map_err(refusal)?;
+    check_template(state, cmd)?;
     match cmd {
         ContractCommand::Send { contract, .. } => {
             fstp_domain::grant::grant_preconditions(&state.core, proposal_of(state, *contract)?)
@@ -141,6 +166,7 @@ pub(crate) fn decide_contract(
     crate::ledger_clock(state, ctx)?;
     let records =
         fstp_contract_core::decide(&state.contracts, cmd, actor_account(ctx)).map_err(refusal)?;
+    check_template(state, cmd)?;
     if let ContractCommand::Send { contract, .. } = cmd {
         fstp_domain::grant::check_grant_preconditions(
             &state.core,
@@ -174,6 +200,7 @@ fn contract_fold(e: ContractFoldError) -> FoldError {
 
 /// Folds a contract record. A `ContractEffective` needs a core
 /// `ContractFactRecorded` of the same contract earlier in its entry.
+/// A `ContractDrafted` needs the template that governs its proposal.
 pub(crate) fn apply_contract(
     state: &mut EngineState,
     contract_facts: &[ContractId],
@@ -181,6 +208,13 @@ pub(crate) fn apply_contract(
 ) -> Result<(), FoldError> {
     if let ContractRecord::Effective { contract, .. } = r
         && !contract_facts.contains(contract)
+    {
+        return Err(FoldError::Inconsistent);
+    }
+    if let ContractRecord::Drafted {
+        proposal, template, ..
+    } = r
+        && !governs(state, *proposal, *template)
     {
         return Err(FoldError::Inconsistent);
     }

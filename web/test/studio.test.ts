@@ -490,3 +490,14 @@ test("r_pc_03_p81_refused_publication_says_why_in_words", () => {
   assert(!below.includes("P-81"), "no spec id in the message");
   assert(refusedText("R-PC-03", undefined).includes("R-PC-03"), "any other rule keeps its name");
 });
+
+// ---------------------------------------------------------------------------
+// The refusal of an unknown contract template (P-29, issue #122)
+// ---------------------------------------------------------------------------
+
+test("r_ct_01_refused_contract_template_says_why_in_words", () => {
+  const said = refusedText("P-29", { "P-29": "unknown_template" });
+  assert(said.includes("contract template and version of this programme do not exist"), "the reason in words");
+  assert(!said.includes("P-29") && !said.includes("unknown_template"), "no spec id or code in the message");
+  assert(refusedText("P-29", undefined).includes("P-29"), "any other refusal of the parameter keeps its name");
+});

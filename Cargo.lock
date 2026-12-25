@@ -611,6 +611,7 @@ dependencies = [
 name = "fstp-domain-testkit"
 version = "0.1.0"
 dependencies = [
+ "fstp-contract-core",
  "fstp-creator",
  "fstp-domain",
  "fstp-engine",

@@ -302,6 +302,9 @@ pub(crate) fn exec_failed(e: &ExecError) -> Reply {
                     fstp_domain::RefusalDetail::MinimumOpenPeriodBelowProfile => {
                         v.insert("P-81", Value::String("below_profile".to_owned()));
                     }
+                    fstp_domain::RefusalDetail::ContractTemplateUnknown => {
+                        v.insert("P-29", Value::String("unknown_template".to_owned()));
+                    }
                 }
                 o.insert("values", Value::Object(v));
             }

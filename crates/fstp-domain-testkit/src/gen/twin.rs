@@ -59,6 +59,7 @@ use core::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU8, NonZeroU16};
 
+use fstp_domain::ContractTemplate;
 use fstp_domain::amendment::AmendmentRoute;
 use fstp_domain::assignment::AssignmentKind;
 use fstp_domain::command::{Actor, Command, DeclarationSubject, Via};
@@ -94,7 +95,7 @@ use crate::r#gen::money::{
     determine, milestone_n, money_plan, nonneg, propose_amendment, record_deliverable,
     route_amendment, start_execution, terminate,
 };
-use crate::r#gen::policy::{knock_outs, model, next_version, opaque, text};
+use crate::r#gen::policy::{knock_outs, model, next_version, opaque, p29, text};
 use crate::r#gen::review::{
     COORDINATOR, IRC, O1, O2, O3, R1, R2, R3, R4, declare, judge_binding, plan_of, read,
     records_of, run_records, submit, withdraw,
@@ -278,6 +279,10 @@ fn small(n: u8) -> Result<NonZeroU8, String> {
 }
 
 fn opaque_candidates(label: &str) -> Result<Vec<OpaqueValue>, String> {
+    if label == ParamId::P29.spec_id() {
+        // A stored P-29 names a known contract template (R-CT-01).
+        return ContractTemplate::KNOWN.iter().map(|t| p29(*t)).collect();
+    }
     (0..3)
         .map(|k| opaque(&format!("synthetic {label} edit {k}")))
         .collect()

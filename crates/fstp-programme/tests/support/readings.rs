@@ -312,7 +312,7 @@ pub(crate) fn readings() -> Vec<SuperSafeReading> {
             P29,
             "MoU",
             PartlySynthetic(
-                r#"{"instrument":"mou","template":{"id":"annexe-6-mou","version":1}}"#,
+                r#"{"instrument":"mou","template":{"id":"annexe-6-mou","version":2}}"#,
                 "the version of the Annexe 6 MoU template is not in the spec",
             ),
         ),

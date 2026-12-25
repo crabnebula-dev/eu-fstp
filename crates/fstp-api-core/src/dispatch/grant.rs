@@ -21,8 +21,8 @@
 //! - The contract parties are the lead, the guardian of a minor-flagged
 //!   proposal (R-CT-02) and the first Contract signatory of the
 //!   programme. Team members do not sign yet.
-//! - The terms list the amount and the agreed plan, then each accepted
-//!   clause change. `TODO(legal)`: the clause texts come from the signed
+//! - The terms are the text of the template the call froze (P-29), then
+//!   each accepted clause change. `TODO(legal)`: the clause texts come from the signed
 //!   grant agreement and legal review (`contracts.md`, I-49).
 //! - In test and demo cells the server prepares the signature increment
 //!   that the signer's LibPDF Worker prepares in production (M5 design
@@ -39,6 +39,7 @@ use fstp_contract::{
     Party, PartyRole, Route, Side, SignatureDeclaration, SignaturePort, SignerRef, TermsBlock,
     VersionState,
 };
+use fstp_domain::ContractTemplate;
 use fstp_domain::assignment::{AssignmentKind, AssignmentStatus};
 use fstp_domain::command::Via;
 use fstp_domain::id::{AccountId, CallId, ContractId, ProgrammeId, ProposalId, RequestId};
@@ -868,13 +869,22 @@ pub(super) async fn command<P: Seams>(
 /// The currency the agreement and the open call package show.
 const AGREEMENT_CURRENCY: &str = "EUR";
 
-/// The terms of version `version` of a contract for proposal `p`.
+/// The refusal of terms whose frozen template has no usable text.
+fn template_refused() -> ApiError {
+    ApiError::refused(ErrorCode::Refused, "R-CT-01")
+}
+
+/// The terms of version `version` of a contract for proposal `p`, from
+/// the template its original call froze (R-CT-01, ADR-039). An amendment
+/// uses the same template as the first version.
 fn base_terms(
     state: &EngineState,
     p: ProposalId,
     version: u32,
     parties: &[Party],
-) -> ContractTerms {
+) -> Result<ContractTerms, ApiError> {
+    let template =
+        fstp_domain::contract_template::of_proposal(&state.core, p).ok_or_else(template_refused)?;
     let money = state.core.money();
     let amount = money
         .determined(p)
@@ -884,25 +894,29 @@ fn base_terms(
         .determined(p)
         .map(|(plan, _)| plan.raw().to_string())
         .unwrap_or_default();
-    ContractTerms {
-        title: format!(
-            "Sub-grant agreement for proposal {}, version {version}",
-            p.raw()
-        ),
-        // TODO(legal): the clause texts come from the signed grant
-        // agreement and legal review (`contracts.md`, I-49).
-        blocks: fstp_contract::render::agreement_blocks(&fstp_contract::AgreementValues {
+    let blocks = fstp_contract::agreement_blocks(
+        template,
+        &fstp_contract::AgreementValues {
             proposal: &p.raw().to_string(),
             currency: AGREEMENT_CURRENCY,
             amount: &amount,
             plan: &plan,
-        }),
+        },
+    )
+    .map_err(|_| template_refused())?;
+    Ok(ContractTerms {
+        template,
+        title: format!(
+            "Sub-grant agreement for proposal {}, version {version}",
+            p.raw()
+        ),
+        blocks,
         parties: parties
             .iter()
             .map(|x| (x.field.clone(), party_label(x.role).to_owned()))
             .collect(),
         letterhead: fstp_pdf::Letterhead::default(),
-    }
+    })
 }
 
 /// The visible label of a party role on the contract and its preview.
@@ -964,7 +978,7 @@ async fn draft<P: Seams>(
         }
         _ => (ContractId::from_raw(call.draw()?), 1),
     };
-    let mut terms = base_terms(state, p, version, &parties);
+    let mut terms = base_terms(state, p, version, &parties)?;
     // ADR-030: the logos of the tenant and the programme, captured now,
     // so revision 0 renders what the draft digest names.
     terms.letterhead = super::brand::letterhead(call.ports, state, Some(programme)).await;
@@ -973,7 +987,7 @@ async fn draft<P: Seams>(
         contract,
         proposal: p,
         version,
-        template: 1,
+        template: terms.template,
         plan,
         determination,
         parties,
@@ -1522,7 +1536,8 @@ fn para(text: impl Into<String>) -> fstp_pdf::Block {
 /// The stored Guide of `call` with the parts the package adds. The data
 /// protection notice and the privacy statement address are the ones the
 /// Guide stored at publication (R-GA-01, I-53). The proposal form and the
-/// contract template are the same skeletons the contract draft uses.
+/// contract template are the ones the contract draft uses, the template at
+/// the version this call froze (P-29).
 fn package_parts(state: &EngineState, call: CallId) -> Result<PackageParts, ApiError> {
     let stored = fstp_domain::programme::stored_guide(&state.core, call).ok_or_else(not_found)?;
     let canonical = stored.canonical().to_owned();
@@ -1539,9 +1554,10 @@ fn package_parts(state: &EngineState, call: CallId) -> Result<PackageParts, ApiE
         proposal_form: vec![para(
             "Proposal form: title, summary, team, plan and milestones, budget lines.",
         )],
-        // TODO(legal): the clause texts come from the signed grant
-        // agreement and legal review (`contracts.md`, I-49).
-        contract_template: contract_template(),
+        contract_template: contract_template(
+            fstp_domain::contract_template::of_call(&state.core, call)
+                .ok_or_else(template_refused)?,
+        )?,
         data_protection: vec![para(format!(
             "{summary} Portal Privacy Statement: {privacy_url}"
         ))],
@@ -1549,17 +1565,21 @@ fn package_parts(state: &EngineState, call: CallId) -> Result<PackageParts, ApiE
     })
 }
 
-/// The agreement as the open call package shows it: the blocks the
-/// contract PDF renders, with a marker for each value only a grant sets
+/// The agreement on `template` as the open call package shows it: the
+/// blocks the contract PDF renders, with a marker for each value only a grant sets
 /// (R-RP-04, R-CT-01).
-fn contract_template() -> Vec<fstp_pdf::Block> {
-    let blocks = fstp_contract::render::agreement_blocks(&fstp_contract::AgreementValues {
-        proposal: &per_grant("proposal"),
-        currency: AGREEMENT_CURRENCY,
-        amount: &per_grant("granted amount"),
-        plan: &per_grant("agreed plan version"),
-    });
-    blocks
+fn contract_template(template: ContractTemplate) -> Result<Vec<fstp_pdf::Block>, ApiError> {
+    let blocks = fstp_contract::agreement_blocks(
+        template,
+        &fstp_contract::AgreementValues {
+            proposal: &per_grant("proposal"),
+            currency: AGREEMENT_CURRENCY,
+            amount: &per_grant("granted amount"),
+            plan: &per_grant("agreed plan version"),
+        },
+    )
+    .map_err(|_| template_refused())?;
+    Ok(blocks
         .into_iter()
         .map(|b| match b {
             // Under the package's own "Contract template" heading.
@@ -1567,10 +1587,9 @@ fn contract_template() -> Vec<fstp_pdf::Block> {
                 kind: fstp_pdf::BlockKind::Heading2,
                 text,
             },
-            TermsBlock::Clause(text) => para(text),
-            TermsBlock::Slot(s) => para(s.text()),
+            TermsBlock::Clause(text) | TermsBlock::Slot(_, text) => para(text),
         })
-        .collect()
+        .collect())
 }
 
 /// `report.approve`: a Financial signatory who did not generate the
@@ -1694,27 +1713,30 @@ mod tests {
     /// only a grant sets. So it holds every clause the agreement must.
     #[test]
     fn r_rp_04_package_contract_template_is_the_agreement() {
-        let shown: Vec<String> = contract_template().into_iter().map(|b| b.text).collect();
-        for slot in fstp_contract::ClauseSlot::ALL {
-            assert!(
-                shown.iter().any(|t| t == slot.text()),
-                "{slot:?}: {shown:?}"
-            );
-        }
-        let agreement = fstp_contract::render::agreement_blocks(&fstp_contract::AgreementValues {
-            proposal: "[proposal: set for each grant]",
-            currency: AGREEMENT_CURRENCY,
-            amount: "[granted amount: set for each grant]",
-            plan: "[agreed plan version: set for each grant]",
-        });
-        let agreement: Vec<String> = agreement
-            .into_iter()
-            .map(|b| match b {
-                TermsBlock::Heading(t) | TermsBlock::Clause(t) => t,
-                TermsBlock::Slot(s) => s.text().to_owned(),
-            })
+        let mut packages = Vec::new();
+        for t in ContractTemplate::KNOWN {
+            let shown: Vec<String> = contract_template(*t)
+                .unwrap()
+                .into_iter()
+                .map(|b| b.text)
+                .collect();
+            let agreement: Vec<String> = fstp_contract::agreement_blocks(
+                *t,
+                &fstp_contract::AgreementValues {
+                    proposal: "[proposal: set for each grant]",
+                    currency: AGREEMENT_CURRENCY,
+                    amount: "[granted amount: set for each grant]",
+                    plan: "[agreed plan version: set for each grant]",
+                },
+            )
+            .unwrap()
+            .iter()
+            .map(|b| b.text().to_owned())
             .collect();
-        assert_eq!(shown, agreement);
+            assert_eq!(shown, agreement, "{t:?}");
+            assert!(!packages.contains(&shown), "{t:?} repeats another version");
+            packages.push(shown);
+        }
     }
 
     /// R-PR-13: a return the journal may have dropped shows as unknown on

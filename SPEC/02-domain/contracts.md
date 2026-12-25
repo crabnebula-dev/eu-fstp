@@ -4,6 +4,17 @@
 
 Each programme selects its contract instrument and template version (P-29). The SuperSAFE default is a memorandum of understanding (Annexe 6). The template version is frozen at call publication, so applicants know the terms before submitting.
 
+The platform ships the contract templates (ADR-039, Proposed). Each version of a template names exactly one text, which never changes. A new text gets a new version.
+
+| Template | Version | Text |
+| --- | --- | --- |
+| `annexe-6-mou` | 1 | One line for every clause, and the recovery clause, all pending legal review |
+| `annexe-6-mou` | 2 | Every required clause by name, each pending legal review |
+
+A policy that names a template or version outside this list is refused where it would be stored, and a call on such a policy is not published.
+
+A contract, and each amendment, uses the template that the proposal's original call froze. A deferred proposal keeps it in a later call (`state-machine.md` NOTE 8). The ledger records the template by id and version. A draft or a record that names another template is refused.
+
 ## Generation
 
 A contract is generated from the template and the agreed plan version. Generated content includes parties, amount, tasks with their milestones, milestone amounts, deliverables, start dates and due dates, licence obligations (P-26), the hardship clause (P-27) and the payment mode (P-20).

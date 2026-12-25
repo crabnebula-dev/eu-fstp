@@ -26,6 +26,7 @@ use fstp_contract::{
     ContractCommand, ContractRecord, ContractRefusal, ContractStore, Digest, Party, PartyRole,
     Route, Side, SignatureDeclaration, VersionState, apply, decide,
 };
+use fstp_domain::ContractTemplate;
 use fstp_domain::id::{AccountId, ContractId, DecisionId, PlanVersionId, ProposalId};
 use fstp_prop::{Config, Gen, check_with, prop_assert, prop_assert_eq};
 
@@ -106,7 +107,7 @@ fn command(g: &mut Gen, store: &ContractStore) -> (ContractCommand, AccountId) {
                 } else {
                     version
                 },
-                template: 1,
+                template: ContractTemplate::Annexe6MouV1,
                 plan: PlanVersionId::from_raw(3),
                 determination: DecisionId::from_raw(4),
                 parties: parties(g.bool()),
@@ -277,7 +278,7 @@ fn drafted(store: &mut ContractStore, contract: ContractId) {
         contract,
         proposal: ProposalId::from_raw(7),
         version: 1,
-        template: 1,
+        template: ContractTemplate::Annexe6MouV1,
         plan: PlanVersionId::from_raw(3),
         determination: DecisionId::from_raw(4),
         parties: parties(false),
@@ -358,7 +359,7 @@ fn i30_change_after_send_is_refused_except_as_new_version() {
             contract: c,
             proposal: ProposalId::from_raw(7),
             version: 2,
-            template: 1,
+            template: ContractTemplate::Annexe6MouV1,
             plan: PlanVersionId::from_raw(3),
             determination: DecisionId::from_raw(4),
             parties: parties(false),
@@ -427,7 +428,7 @@ fn i30_effective_needs_every_party_and_amendment_signed_by_all() {
             contract: c,
             proposal: ProposalId::from_raw(7),
             version: 2,
-            template: 1,
+            template: ContractTemplate::Annexe6MouV1,
             plan: PlanVersionId::from_raw(3),
             determination: DecisionId::from_raw(4),
             parties: parties(true),

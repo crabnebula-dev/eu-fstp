@@ -65,6 +65,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fstp_creator::{AckSet, CreatorCommand, Invitee};
+use fstp_domain::ContractTemplate;
 use fstp_domain::id::{ContentDigest, TextId};
 use fstp_import::{BlobAddress, ProgrammeRef, TextDigest};
 
@@ -952,19 +953,29 @@ fn spec_labels(spec: &Value, path: &[&str]) -> Option<Vec<String>> {
     (!labels.is_empty()).then_some(labels)
 }
 
+/// The contract template id and version a draft spec names in P-29.
+fn spec_template(spec: &Value) -> Option<(String, u64)> {
+    let t = spec
+        .get("contract")?
+        .get("p29_instrument")?
+        .get("template")?;
+    Some((
+        t.get("id")?.as_str()?.to_owned(),
+        t.get("version")?.as_u64()?,
+    ))
+}
+
 /// The contract placeholder preview of a draft spec (R-PG-01, R-CT-01;
 /// `programme-creator.md` step 11).
 ///
-/// It lays out the sub-grant agreement of `fstp-contract`
-/// ([`fstp_contract::render::agreement_blocks`]), the layout the contract
-/// PDF uses, as text blocks. The draft supplies the programme, the
-/// currency, the instrument and template (P-29), the grant range (P-04),
-/// the flow-down obligations (I-49) and the signature cascade (P-30).
-/// Each value that only a grant sets shows one visible marker: the
-/// proposal, the amount, the plan version, the dates and the parties.
-/// The clause texts stay the pending-review clause of the contract.
-/// `TODO(legal)`: the clause texts come from the signed grant agreement
-/// and legal review (`contracts.md`, I-49).
+/// It lays out the text of the contract template the draft names (P-29,
+/// [`fstp_contract::agreement_blocks`]), as the contract PDF does. The draft
+/// supplies the programme, the currency, the instrument and template, the
+/// grant range (P-04), the flow-down obligations (I-49) and the signature
+/// cascade (P-30). Each value that only a grant sets shows one visible
+/// marker: the proposal, the amount, the plan version, the dates and the
+/// parties. A draft that names no template, or one without a text, shows a
+/// marker in place of the text.
 fn contract_preview(spec: &Value) -> Vec<fstp_guide::PreviewBlock> {
     use fstp_contract::TermsBlock;
     use fstp_guide::{PreviewBlock, PreviewKind};
@@ -974,18 +985,33 @@ fn contract_preview(spec: &Value) -> Vec<fstp_guide::PreviewBlock> {
     let proposal = per_grant("proposal");
     let amount = per_grant("granted amount");
     let plan = per_grant("agreed plan version");
-    let terms = fstp_contract::render::agreement_blocks(&fstp_contract::AgreementValues {
+    let values = fstp_contract::AgreementValues {
         proposal: &proposal,
         currency: &currency,
         amount: &amount,
         plan: &plan,
-    });
-    let mut terms = terms.into_iter().map(|b| match b {
+    };
+    let named = spec_template(inner);
+    let blocks = named
+        .as_ref()
+        .and_then(|(id, version)| ContractTemplate::find(id, *version))
+        .and_then(|t| fstp_contract::agreement_blocks(t, &values).ok());
+    let missing = match (&blocks, &named) {
+        (Some(_), _) => None,
+        (None, Some(_)) => {
+            Some("[contract template: this template and version do not exist]".to_owned())
+        }
+        (None, None) => Some(unset("contract.p29_instrument")),
+    };
+    let mut terms = blocks.unwrap_or_default().into_iter().map(|b| match b {
         TermsBlock::Heading(t) => block(PreviewKind::Heading, t),
-        TermsBlock::Clause(t) => block(PreviewKind::Paragraph, t),
-        TermsBlock::Slot(s) => block(PreviewKind::Paragraph, s.text().to_owned()),
+        TermsBlock::Clause(t) | TermsBlock::Slot(_, t) => block(PreviewKind::Paragraph, t),
     });
-    let mut out: Vec<PreviewBlock> = terms.next().into_iter().collect();
+    let mut out = vec![
+        terms
+            .next()
+            .unwrap_or_else(|| block(PreviewKind::Heading, "Sub-grant agreement".to_owned())),
+    ];
     out.push(block(
         PreviewKind::Paragraph,
         format!(
@@ -994,21 +1020,17 @@ fn contract_preview(spec: &Value) -> Vec<fstp_guide::PreviewBlock> {
         ),
     ));
     let instrument = spec_scalar(inner, &["contract", "p29_instrument", "instrument"]);
-    let template = spec_scalar(inner, &["contract", "p29_instrument", "template", "id"]);
-    let version = spec_scalar(
-        inner,
-        &["contract", "p29_instrument", "template", "version"],
-    );
     out.push(block(
         PreviewKind::Paragraph,
-        match (instrument, template, version) {
-            (Some(i), Some(t), Some(v)) => {
+        match (instrument, named) {
+            (Some(i), Some((t, v))) => {
                 format!("Instrument: {}, template {t} version {v}.", token_label(&i))
             }
             _ => format!("Instrument: {}.", unset("contract.p29_instrument")),
         },
     ));
     out.extend(terms);
+    out.extend(missing.map(|m| block(PreviewKind::Paragraph, m)));
     out.push(block(
         PreviewKind::Paragraph,
         match (
@@ -1336,31 +1358,90 @@ async fn stored_document<P: Seams>(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, reason = "test code")]
+
     use super::*;
+
+    fn preview_spec(template: &str, version: u32) -> Value {
+        let text = format!(
+            r#"{{"currency":"EUR","identity":{{"name":"Synthetic programme"}},
+            "money":{{"p04_grant_range":{{"max":"100000.00","min":"5000.00"}}}},
+            "contract":{{"flow_down":["record_keeping"],
+            "p29_instrument":{{"instrument":"mou","template":{{"id":"{template}","version":{version}}}}},
+            "p30_signature_cascade":["wallet_qes"]}}}}"#
+        );
+        fstp_json::parse(text.as_bytes()).unwrap()
+    }
+
+    /// R-PG-01, R-CT-01, issue 122: the preview shows every line of the
+    /// template version the draft names, and a marker in place of the text
+    /// when the draft names none or one that does not exist.
+    #[test]
+    fn r_pg_01_contract_preview_shows_the_chosen_template() {
+        let shown = |spec: &Value| -> Vec<String> {
+            contract_preview(spec).into_iter().map(|b| b.text).collect()
+        };
+        for t in ContractTemplate::KNOWN {
+            let texts = shown(&preview_spec(t.id(), u32::from(t.version())));
+            let values = fstp_contract::AgreementValues {
+                proposal: &per_grant("proposal"),
+                currency: "EUR",
+                amount: &per_grant("granted amount"),
+                plan: &per_grant("agreed plan version"),
+            };
+            for b in fstp_contract::agreement_blocks(*t, &values).unwrap() {
+                assert!(texts.iter().any(|x| x == b.text()), "{t:?} lacks {b:?}");
+            }
+        }
+        let unset = "[contract.p29_instrument: not set in the draft]".to_owned();
+        let unknown = "[contract template: this template and version do not exist]".to_owned();
+        for (spec, want) in [
+            (preview_spec("annexe-6-mou", 99), &unknown),
+            (preview_spec("t-1", 1), &unknown),
+            (Value::Null, &unset),
+        ] {
+            let texts = shown(&spec);
+            assert!(texts.contains(want), "{texts:?}");
+            assert!(
+                !texts.iter().any(|t| t.starts_with("Granted amount")),
+                "no template text without a template: {texts:?}"
+            );
+        }
+    }
+
+    /// I-49, ADR-039: the last template requires a clause for each
+    /// flow-down obligation a programme can list, by the same name.
+    #[test]
+    fn i49_every_flow_down_obligation_has_a_required_clause() {
+        use fstp_contract::template::required;
+        let names: Vec<&str> = required(ContractTemplate::Annexe6MouV2)
+            .iter()
+            .map(|c| c.name())
+            .collect();
+        for o in fstp_programme::kinds::FlowDownObligation::ALL {
+            assert!(names.contains(&o.as_str()), "{o:?}: {names:?}");
+        }
+    }
 
     /// R-PG-01, R-CT-01: the contract preview of a spec lays out the
     /// `fstp-contract` agreement over the draft's values, with one marker
     /// for each value only a grant sets, and never a made-up amount.
     #[test]
     fn r_pg_01_contract_preview_marks_per_grant_values() {
-        let spec = fstp_json::parse(
-            br#"{"currency":"EUR","identity":{"name":"Synthetic programme"},
-            "money":{"p04_grant_range":{"max":"100000.00","min":"5000.00"}},
-            "contract":{"flow_down":["record_keeping"],
-            "p29_instrument":{"instrument":"mou","template":{"id":"t-1","version":1}},
-            "p30_signature_cascade":["wallet_qes"]}}"#,
-        )
-        .unwrap_or(Value::Null);
+        let spec = preview_spec("annexe-6-mou", 1);
         let blocks = contract_preview(&spec);
         let texts: Vec<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
-        let heading = fstp_contract::render::agreement_heading(&per_grant("proposal"));
-        assert_eq!(texts.first(), Some(&heading.as_str()), "{texts:?}");
+        assert_eq!(
+            texts.first(),
+            Some(&"Sub-grant agreement for proposal [proposal: set for each grant]"),
+            "{texts:?}"
+        );
         for want in [
             "Programme: Synthetic programme",
             "Granted amount: EUR [granted amount: set for each grant].",
             "Agreed plan version: [agreed plan version: set for each grant].",
-            fstp_contract::render::CLAUSES_PENDING,
-            fstp_contract::render::RECOVERY_PENDING,
+            "Clause texts pending legal review.",
+            "Recovery of the grant after a false declaration: clause text pending legal review.",
             "Grant range per proposal: EUR 5000.00 to EUR 100000.00.",
             "Record keeping",
             "Lead applicant: [party: set for each grant]",

@@ -229,6 +229,8 @@ pub enum Invalid {
     FrozenKeys,
     /// The live opaque map holds a frozen, typed or non-programme key (I-12).
     LiveKeys,
+    /// P-29 names no contract template that has a text (R-CT-01, ADR-039).
+    P29,
     /// P-81 is missing or is not `{"months":N}` (NOTE 11).
     P81,
 }
@@ -285,6 +287,14 @@ pub fn validate(v: &PolicyVersion) -> Result<Result<(), Invalid>, String> {
     let allowed = allowed_live_opaque()?;
     if v.live.opaque.keys().any(|k| !allowed.contains(k.spec_id())) {
         return Ok(Err(Invalid::LiveKeys));
+    }
+    // The two templates of ADR-039, in the canonical form of P-29.
+    let templates = [1, 2].map(|n| {
+        format!(r#"{{"instrument":"mou","template":{{"id":"annexe-6-mou","version":{n}}}}}"#)
+    });
+    let p29 = v.frozen.opaque.iter().find(|(k, _)| k.spec_id() == "P-29");
+    if !p29.is_some_and(|(_, x)| templates.iter().any(|t| t == x.as_str())) {
+        return Ok(Err(Invalid::P29));
     }
     let months: BTreeSet<String> = (0..=u8::MAX)
         .map(|n| format!("{{\"months\":{n}}}"))

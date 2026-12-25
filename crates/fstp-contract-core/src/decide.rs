@@ -16,6 +16,7 @@
 //! does not fit the store, and re-checks the I-30 shape, but never
 //! re-runs actor checks.
 
+use fstp_domain::ContractTemplate;
 use fstp_domain::id::{AccountId, ContractId, DecisionId, PlanVersionId, ProposalId};
 use fstp_domain::proposal::DeclarationWording;
 
@@ -38,8 +39,8 @@ pub enum ContractCommand {
         proposal: ProposalId,
         /// The version number.
         version: u32,
-        /// The template version (P-29).
-        template: u32,
+        /// The template, by id and version (P-29, ADR-039).
+        template: ContractTemplate,
         /// The plan version.
         plan: PlanVersionId,
         /// The amount determination.

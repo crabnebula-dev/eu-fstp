@@ -1,14 +1,15 @@
 //! The contract PDF, revision 0 (R-CT-01, M5 design section 3.1 step 1).
 //!
-//! The terms come from the template and the agreed plan version. This
-//! module only lays them out through `fstp-pdf`, which renders the same
-//! terms to the same bytes. The platform supplies no clause wording:
-//! `TODO(legal)`: the clause texts come from the signed grant agreement
-//! and legal review (`contracts.md`, I-49).
+//! The terms come from the template the call froze ([`crate::template`])
+//! and the agreed plan version. This module only lays them out through
+//! `fstp-pdf`, which renders the same terms to the same bytes. It supplies
+//! no clause wording.
 
+use fstp_domain::ContractTemplate;
 use fstp_pdf::{Block, BlockKind, Document, Letterhead, SignatureField, WriteError};
 
 use crate::digest::Digest;
+use crate::template::{ClauseSlot, required};
 
 /// One block of the terms.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -17,43 +18,25 @@ pub enum TermsBlock {
     Heading(String),
     /// A clause.
     Clause(String),
-    /// A clause the agreement must carry, whose wording comes from legal
-    /// review (`contracts.md` Recovery after a false declaration).
-    Slot(ClauseSlot),
+    /// A clause the template names, with its text.
+    Slot(ClauseSlot, String),
 }
 
-/// A clause every sub-grant agreement carries, the way I-49 requires
-/// its flow-down clauses. Rendering refuses terms that lack one
-/// ([`ContractTerms::missing_slots`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ClauseSlot {
-    /// The operator may recover the grant when the applicant declaration
-    /// proves false (`contracts.md` Recovery after a false declaration).
-    Recovery,
-}
-
-impl ClauseSlot {
-    /// Every slot, in agreement order.
-    pub const ALL: &[ClauseSlot] = &[ClauseSlot::Recovery];
-
-    /// The text the agreement shows for the slot.
+impl TermsBlock {
+    /// The words the block shows.
     #[must_use]
-    pub const fn text(self) -> &'static str {
+    pub fn text(&self) -> &str {
         match self {
-            ClauseSlot::Recovery => RECOVERY_PENDING,
+            TermsBlock::Heading(t) | TermsBlock::Clause(t) | TermsBlock::Slot(_, t) => t,
         }
     }
 }
 
-/// The text of [`ClauseSlot::Recovery`] until legal review.
-/// `TODO(legal)`: the clause that lets the operator recover the grant
-/// after a false declaration comes from legal review (`contracts.md`).
-pub const RECOVERY_PENDING: &str =
-    "Recovery of the grant after a false declaration: clause text pending legal review.";
-
 /// The terms of one contract version, ready to render.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ContractTerms {
+    /// The template the terms come from, which says what they must carry.
+    pub template: ContractTemplate,
     /// The document title.
     pub title: String,
     /// The blocks, in order.
@@ -81,36 +64,12 @@ pub struct AgreementValues<'a> {
     pub plan: &'a str,
 }
 
-/// The clause that stands in for every clause text until legal review.
-/// `TODO(legal)`: the clause texts come from the signed grant agreement
-/// and legal review (`contracts.md`, I-49).
-pub const CLAUSES_PENDING: &str = "Clause texts pending legal review.";
-
-/// The heading of the sub-grant agreement for `proposal`.
-#[must_use]
-pub fn agreement_heading(proposal: &str) -> String {
-    format!("Sub-grant agreement for proposal {proposal}")
-}
-
-/// The blocks of the sub-grant agreement: one layout for the contract
-/// PDF and the creator's contract preview (R-CT-01, R-PG-01).
-#[must_use]
-pub fn agreement_blocks(v: &AgreementValues<'_>) -> Vec<TermsBlock> {
-    vec![
-        TermsBlock::Heading(agreement_heading(v.proposal)),
-        TermsBlock::Clause(format!("Granted amount: {} {}.", v.currency, v.amount)),
-        TermsBlock::Clause(format!("Agreed plan version: {}.", v.plan)),
-        TermsBlock::Clause(CLAUSES_PENDING.to_owned()),
-        TermsBlock::Slot(ClauseSlot::Recovery),
-    ]
-}
-
 /// Why rendering failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderError {
     /// `fstp-pdf` refused the document.
     Pdf(WriteError),
-    /// The terms lack a clause every agreement carries.
+    /// The terms lack a clause their template requires.
     MissingSlot(ClauseSlot),
 }
 
@@ -121,7 +80,8 @@ impl std::fmt::Display for RenderError {
             RenderError::MissingSlot(s) => {
                 write!(
                     f,
-                    "contract rendering failed: the terms lack the {s:?} clause"
+                    "contract rendering failed: the terms lack the {} clause",
+                    s.name()
                 )
             }
         }
@@ -131,13 +91,18 @@ impl std::fmt::Display for RenderError {
 impl std::error::Error for RenderError {}
 
 impl ContractTerms {
-    /// The clauses of [`ClauseSlot::ALL`] these terms lack, in order.
+    /// The clauses the template requires and these terms lack, in order.
     #[must_use]
     pub fn missing_slots(&self) -> Vec<ClauseSlot> {
-        ClauseSlot::ALL
+        let held = |s: ClauseSlot| {
+            self.blocks
+                .iter()
+                .any(|b| matches!(b, TermsBlock::Slot(c, _) if *c == s))
+        };
+        required(self.template)
             .iter()
             .copied()
-            .filter(|s| !self.blocks.contains(&TermsBlock::Slot(*s)))
+            .filter(|s| !held(*s))
             .collect()
     }
 
@@ -150,19 +115,12 @@ impl ContractTerms {
             blocks: self
                 .blocks
                 .iter()
-                .map(|b| match b {
-                    TermsBlock::Heading(t) => Block {
-                        kind: BlockKind::Heading1,
-                        text: t.clone(),
+                .map(|b| Block {
+                    kind: match b {
+                        TermsBlock::Heading(_) => BlockKind::Heading1,
+                        TermsBlock::Clause(_) | TermsBlock::Slot(..) => BlockKind::Paragraph,
                     },
-                    TermsBlock::Clause(t) => Block {
-                        kind: BlockKind::Paragraph,
-                        text: t.clone(),
-                    },
-                    TermsBlock::Slot(s) => Block {
-                        kind: BlockKind::Paragraph,
-                        text: s.text().to_owned(),
-                    },
+                    text: b.text().to_owned(),
                 })
                 .collect(),
             signature_fields: self
@@ -181,9 +139,9 @@ impl ContractTerms {
 ///
 /// # Errors
 ///
-/// [`RenderError::MissingSlot`] when the terms lack a clause of
-/// [`ClauseSlot::ALL`], and [`RenderError::Pdf`] when `fstp-pdf` refuses
-/// the document.
+/// [`RenderError::MissingSlot`] when the terms lack a clause their
+/// template requires, and [`RenderError::Pdf`] when `fstp-pdf` refuses the
+/// document.
 pub fn render(terms: &ContractTerms) -> Result<Vec<u8>, RenderError> {
     if let Some(s) = terms.missing_slots().first() {
         return Err(RenderError::MissingSlot(*s));

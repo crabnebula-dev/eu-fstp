@@ -714,6 +714,17 @@ fn pos(minor: i64) -> PosAmount {
         .unwrap_or_else(|e| panic!("amount: {e:?}"))
 }
 
+/// P-29 naming a known contract template (R-CT-01).
+#[allow(
+    clippy::panic,
+    reason = "a fixed synthetic fixture that cannot be built fails the test"
+)]
+fn contract_template() -> OpaqueValue {
+    let text = r#"{"instrument":"mou","template":{"id":"annexe-6-mou","version":1}}"#;
+    let v = fstp_json::parse_str(text).unwrap_or_else(|e| panic!("{e:?}"));
+    OpaqueValue::from_value(&v).unwrap_or_else(|e| panic!("{e:?}"))
+}
+
 #[allow(
     clippy::panic,
     reason = "a fixed synthetic fixture that cannot be built fails the test"
@@ -846,6 +857,7 @@ fn policy_version(id: u128, programme: ProgrammeId, p77: McpBindingActions) -> P
             opaque: FROZEN_OPAQUE
                 .iter()
                 .map(|p| (*p, opaque(&format!("synthetic {}", p.spec_id()))))
+                .chain([(ParamId::P29, contract_template())])
                 .collect(),
         },
         live: LiveValues {

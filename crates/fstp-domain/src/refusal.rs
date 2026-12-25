@@ -453,6 +453,9 @@ pub enum RefusalDetail {
     /// P-81: the policy would set a shorter minimum open period than its
     /// funder profile (NOTE 11; David, 2026-12-17).
     MinimumOpenPeriodBelowProfile,
+    /// R-CT-01, P-29: the policy names no contract template that has a
+    /// text. It is not stored, and a call on it does not publish (ADR-039).
+    ContractTemplateUnknown,
 }
 
 impl core::fmt::Display for RefusalDetail {
@@ -468,6 +471,9 @@ impl core::fmt::Display for RefusalDetail {
             }
             RefusalDetail::MinimumOpenPeriodBelowProfile => {
                 f.write_str("P-81 is below the minimum of the funder profile")
+            }
+            RefusalDetail::ContractTemplateUnknown => {
+                f.write_str("P-29 names no known contract template")
             }
         }
     }

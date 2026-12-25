@@ -34,8 +34,18 @@ fn p80_older_spec_decodes_with_the_default() {
         older.spec.get(FieldId::P80),
         Field::Set(FieldValue::P80(DeliverableAcceptances(1)))
     );
-    let now = supersafe_fixture().expect("the fixture");
-    assert_eq!(older, now, "P-80 at its default is the only difference");
+    // The fixture also moved to the second contract template since (issue
+    // 122), a synthetic value that no template start applies.
+    let mut now = supersafe_fixture().expect("the fixture");
+    assert!(now.synthetic.contains_key(&FieldId::P29));
+    let Field::Set(p29) = older.spec.get(FieldId::P29) else {
+        panic!("the older fixture sets P-29");
+    };
+    now.spec.set(p29);
+    assert_eq!(
+        older, now,
+        "P-80 at its default and P-29 are the only differences"
+    );
     let again = decode_spec(encode_spec(&older.spec).as_bytes()).expect("round trip");
     assert_eq!(again, older.spec);
 }

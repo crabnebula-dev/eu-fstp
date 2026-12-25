@@ -57,6 +57,7 @@ use core::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU8, NonZeroU16};
 
+use fstp_domain::ContractTemplate;
 use fstp_domain::command::{Actor, Command, Ctx, Via};
 use fstp_domain::id::{
     AccountId, BindingId, CallId, ClassId, ContentDigest, CriterionId, DecisionId,
@@ -224,6 +225,17 @@ pub fn opaque(s: &str) -> Result<OpaqueValue, String> {
         .map_err(|e| format!("opaque value: {e:?}"))
 }
 
+/// The P-29 value that names `t`, in the form `fstp-programme` records.
+pub fn p29(t: ContractTemplate) -> Result<OpaqueValue, String> {
+    let text = format!(
+        r#"{{"instrument":"mou","template":{{"id":"{}","version":{}}}}}"#,
+        t.id(),
+        t.version()
+    );
+    let v = fstp_json::parse_str(&text).map_err(|e| format!("P-29: {e:?}"))?;
+    OpaqueValue::from_value(&v).map_err(|e| format!("P-29: {e:?}"))
+}
+
 /// A EUR amount of `minor` cents, zero or more.
 pub fn eur(minor: i64) -> Result<NonNegAmount, String> {
     let a = Amount::from_minor(minor, Currency::Eur).map_err(|e| format!("amount: {e:?}"))?;
@@ -268,6 +280,8 @@ pub fn base_version(
     for p in FROZEN_OPAQUE {
         frozen_opaque.insert(p, opaque(&format!("synthetic {}", p.spec_id()))?);
     }
+    // A policy names a contract template that has a text (R-CT-01, ADR-039).
+    frozen_opaque.insert(ParamId::P29, p29(ContractTemplate::Annexe6MouV1)?);
     let mut live_opaque = BTreeMap::new();
     for p in LIVE_OPAQUE {
         live_opaque.insert(p, opaque(&format!("synthetic {}", p.spec_id()))?);
@@ -382,6 +396,8 @@ pub enum Defect {
     P04MaxAboveP05,
     /// The first P-09 criterion id repeated with another text (design 2.4).
     RepeatedP09,
+    /// P-29 names a contract template without a text (R-CT-01, ADR-039).
+    UnknownTemplate,
 }
 
 /// Applies `defect` to `v`. A defect that cannot be built leaves `v` unchanged.
@@ -422,6 +438,11 @@ pub fn apply_defect(v: &mut PolicyVersion, defect: Defect) {
                 v.live.p05 = a;
             }
         }
+        Defect::UnknownTemplate => {
+            if let Ok(x) = filler {
+                v.frozen.opaque.insert(ParamId::P29, x);
+            }
+        }
         Defect::RepeatedP09 => {
             if let Some(first) = v.frozen.p09.0.first().copied() {
                 v.frozen.p09.0.push(KnockOutCriterion {
@@ -436,7 +457,7 @@ pub fn apply_defect(v: &mut PolicyVersion, defect: Defect) {
 /// Draws a defect, mostly none. Invalid and warning-only defects come up
 /// often enough to test both directions.
 pub fn gen_defect(g: &mut Gen) -> Defect {
-    match g.weighted(&[12, 2, 1, 1, 2, 1, 2, 2, 1, 1, 1, 2]) {
+    match g.weighted(&[12, 2, 1, 1, 2, 1, 2, 2, 1, 1, 1, 2, 2]) {
         1 => Defect::DropFrozenOpaque(*g.pick(&FROZEN_OPAQUE)),
         // P-75 is typed since M4 change D6, so it may no longer sit in
         // the frozen opaque map either.
@@ -457,6 +478,7 @@ pub fn gen_defect(g: &mut Gen) -> Defect {
         9 => Defect::P39AboveP03,
         10 => Defect::P04MaxAboveP05,
         11 => Defect::RepeatedP09,
+        12 => Defect::UnknownTemplate,
         _ => Defect::None,
     }
 }

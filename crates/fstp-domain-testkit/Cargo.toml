@@ -24,5 +24,9 @@ fstp-json.workspace = true
 fstp-prop.workspace = true
 fstp-mc.workspace = true
 
+[dev-dependencies]
+# The contract envelope over a published call (tests/m5_contract_envelope.rs).
+fstp-contract-core.workspace = true
+
 [lints]
 workspace = true

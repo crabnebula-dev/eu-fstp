@@ -5290,6 +5290,21 @@ mod tests {
         );
     }
 
+    /// R-CT-01, issue 122: the refusal of a contract template without a text
+    /// says so in its JSON body.
+    #[test]
+    fn r_ct_01_api_refusal_names_the_unknown_template() {
+        let rule = RuleRef::Param(fstp_domain::rules::ParamId::P29);
+        let r = refusal(
+            Refusal::new(rule, fstp_domain::RefusalReason::InvalidValue)
+                .naming(fstp_domain::RefusalDetail::ContractTemplateUnknown),
+        );
+        assert_eq!(
+            fstp_json::to_canonical(&r.to_json()).unwrap(),
+            r#"{"code":"refused","rule":"P-29","values":{"P-29":"unknown_template"}}"#
+        );
+    }
+
     /// R-EV-08, TH-26, change D5: dispatch answers `committee.open_round`
     /// with the round it drew and nothing else, and that body fits the
     /// reply shape of `fstp_access::REPLIES`.

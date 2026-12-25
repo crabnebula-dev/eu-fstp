@@ -9,6 +9,7 @@
 
 use std::num::{NonZeroU8, NonZeroU16};
 
+use fstp_domain::ContractTemplate;
 use fstp_domain::id::{
     ActivityTypeId, ClassId, CriterionId, KnockOutCriterionId, OrganisationId, ProximityListId,
 };
@@ -609,7 +610,8 @@ impl Codec for Precheck {
 
 /// A contract template and its version, which P-29 freezes at call
 /// publication (`contracts.md`, R-CT-01). JSON: `{"id": token,
-/// "version": n}` with `n` at least 1. Interim, pending Daniel.
+/// "version": n}` with `n` at least 1. The domain refuses a pair that is no
+/// [`ContractTemplate`] (ADR-039). Interim, pending Daniel.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ContractTemplateRef {
     /// The template, such as `annexe-6-mou`.
@@ -632,10 +634,13 @@ impl Codec for ContractTemplateRef {
             ("version", self.version.encode()),
         ])
     }
-    fn placeholder(c: Currency) -> Option<ContractTemplateRef> {
+    /// A known template: the domain stores no policy that names another
+    /// (R-CT-01). The field still counts as unset.
+    fn placeholder(_: Currency) -> Option<ContractTemplateRef> {
+        let t = ContractTemplate::PLACEHOLDER;
         Some(ContractTemplateRef {
-            id: Token::placeholder(c)?,
-            version: NonZeroU16::MIN,
+            id: Token::new(t.id())?,
+            version: NonZeroU16::new(t.version())?,
         })
     }
 }

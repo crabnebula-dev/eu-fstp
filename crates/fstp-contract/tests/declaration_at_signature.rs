@@ -14,6 +14,7 @@ use fstp_contract::{
     ContractCommand, ContractFoldError, ContractRecord, ContractRefusal, ContractStore, Digest,
     Party, PartyRole, Route, SignatureDeclaration, VersionState, apply, decide,
 };
+use fstp_domain::ContractTemplate;
 use fstp_domain::id::{AccountId, ContractId, DecisionId, PlanVersionId, ProposalId};
 use fstp_domain::proposal::DeclarationWording;
 use fstp_prop::{Config, check_with, prop_assert, prop_assert_eq};
@@ -48,7 +49,7 @@ fn sent(store: &mut ContractStore, version: u32, r0: Digest) {
         contract: C,
         proposal: ProposalId::from_raw(7),
         version,
-        template: 1,
+        template: ContractTemplate::Annexe6MouV1,
         plan: PlanVersionId::from_raw(3),
         determination: DecisionId::from_raw(4),
         parties,
@@ -341,7 +342,7 @@ fn r_ct_02_every_lead_signature_has_a_bound_declaration() {
                             contract: C,
                             proposal: ProposalId::from_raw(7),
                             version,
-                            template: 1,
+                            template: ContractTemplate::Annexe6MouV1,
                             plan: PlanVersionId::from_raw(3),
                             determination: DecisionId::from_raw(4),
                             parties: v.parties().to_vec(),

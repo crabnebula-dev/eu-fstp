@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use fstp_domain::ContractTemplate;
 use fstp_domain::id::{AccountId, ContractId, DecisionId, PlanVersionId, ProposalId};
 use fstp_domain::proposal::DeclarationWording;
 
@@ -164,7 +165,7 @@ pub struct SignatureDeclaration {
 pub struct Version {
     /// The version number, from 1.
     pub number: u32,
-    pub(crate) template: u32,
+    pub(crate) template: ContractTemplate,
     pub(crate) plan: PlanVersionId,
     pub(crate) determination: DecisionId,
     pub(crate) parties: Vec<Party>,
@@ -180,9 +181,9 @@ pub struct Version {
 }
 
 impl Version {
-    /// The template version (P-29).
+    /// The template the terms come from (P-29).
     #[must_use]
-    pub fn template(&self) -> u32 {
+    pub fn template(&self) -> ContractTemplate {
         self.template
     }
 

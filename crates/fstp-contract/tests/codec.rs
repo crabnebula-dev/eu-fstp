@@ -9,6 +9,7 @@
 )]
 
 use fstp_contract::{ChangeStatus, ContractRecord, Digest, Party, PartyRole, Route, Side};
+use fstp_domain::ContractTemplate;
 use fstp_domain::id::{AccountId, ContractId, DecisionId, PlanVersionId, ProposalId};
 use fstp_json::{FromJson, ToJson, parse};
 use fstp_prop::{Gen, check, prop_assert_eq};
@@ -31,7 +32,7 @@ fn record(g: &mut Gen) -> ContractRecord {
             contract,
             proposal: ProposalId::from_raw(wide(g)),
             version,
-            template: g.u32(),
+            template: *g.pick(ContractTemplate::KNOWN),
             plan: PlanVersionId::from_raw(wide(g)),
             determination: DecisionId::from_raw(wide(g)),
             parties: vec![
@@ -144,5 +145,30 @@ fn r_nf_02_malformed_contract_records_are_refused() {
     ] {
         let e = ContractRecord::from_json(&parse(bad.as_bytes()).unwrap()).unwrap_err();
         assert!(!format!("{e}").contains("secretname"), "{e}");
+    }
+}
+
+/// R-CT-01, ADR-039: a drafted record names its template by id and
+/// version. The bare number of earlier records, an unknown template and an
+/// unknown member are refused.
+#[test]
+fn r_ct_01_a_drafted_record_names_a_known_template() {
+    let good = include_str!("../../fstp-contract-core/fuzz/seeds/contract_record_decode/drafted");
+    let named = r#"{"id":"annexe-6-mou","version":1}"#;
+    let read = |s: &str| ContractRecord::from_json(&parse(s.as_bytes()).unwrap());
+    assert!(good.contains(named));
+    let ContractRecord::Drafted { template, .. } = read(good.trim()).unwrap() else {
+        panic!("the seed is a drafted record");
+    };
+    assert_eq!(template, ContractTemplate::Annexe6MouV1);
+    for bad in [
+        "1",
+        "null",
+        r#"{"id":"annexe-6-mou"}"#,
+        r#"{"id":"annexe-6-mou","version":99}"#,
+        r#"{"id":"annexe-7","version":1}"#,
+        r#"{"id":"annexe-6-mou","version":1,"more":1}"#,
+    ] {
+        assert!(read(&good.replace(named, bad)).is_err(), "{bad}");
     }
 }

@@ -244,8 +244,8 @@ impl std::fmt::Display for ApiError {
 impl std::error::Error for ApiError {}
 
 /// The `"values"` member of a refusal that names `detail`: each parameter
-/// id with its value as an ADR-006 string, or for P-81 the word
-/// that says what is wrong with it.
+/// id with its value as an ADR-006 string, or for P-81 and
+/// P-29 the word that says what is wrong with it.
 fn detail_json(detail: &fstp_domain::RefusalDetail) -> Value {
     let mut o = Object::new();
     match detail {
@@ -258,6 +258,9 @@ fn detail_json(detail: &fstp_domain::RefusalDetail) -> Value {
         }
         fstp_domain::RefusalDetail::MinimumOpenPeriodBelowProfile => {
             let _ = o.insert("P-81", Value::from("below_profile"));
+        }
+        fstp_domain::RefusalDetail::ContractTemplateUnknown => {
+            let _ = o.insert("P-29", Value::from("unknown_template"));
         }
     }
     Value::Object(o)

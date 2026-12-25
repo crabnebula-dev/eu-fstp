@@ -59,6 +59,9 @@ pub mod visibility;
 pub mod decision;
 pub mod proposal;
 
+// ADR-039: the contract templates P-29 may name.
+pub mod contract_template;
+
 // L-MONEY.
 pub mod amendment;
 pub mod grant;
@@ -83,6 +86,7 @@ pub mod retention;
 pub mod view;
 
 pub use command::{Actor, Command, CommandKind, Ctx, SystemCause, Via};
+pub use contract_template::ContractTemplate;
 pub use engine::{
     FoldError, apply, decide, decide_creator_save, due, queries, queries_creator_save, replay,
     stage1_ready,

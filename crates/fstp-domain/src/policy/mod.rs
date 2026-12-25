@@ -14,10 +14,10 @@
 //!   which only the fold of `CallPublished` calls. No record changes it
 //!   afterwards. Guards read frozen values only through [`frozen_policy`],
 //!   and live values through [`live_values`], [`effective_p05`] and
-//!   [`effective_p13`]. [`head`] returns the whole head version. Only two
-//!   reads take frozen values from it, both about a version that no call
-//!   has frozen yet: the P-21 check of `PublishCall` and the P-77 of a
-//!   programme-scoped command.
+//!   [`effective_p13`]. [`head`] returns the whole head version. Only three
+//!   reads take frozen values from it, all about a version that no call
+//!   has frozen yet: the P-21 and P-29 checks of `PublishCall` and the P-77
+//!   of a programme-scoped command.
 //! - The engine names a per-lane `governing_policy` function for the MCP
 //!   P-77 scope (`crate::engine`). It is not the design's frozen read of
 //!   design 2.4 point 3, which is [`frozen_policy`] here.
@@ -39,6 +39,7 @@ use std::sync::Arc;
 use fstp_money::{AmountRange, Currency, NonNegAmount, Percent};
 
 use crate::command::{Actor, Command, Ctx};
+use crate::contract_template::ContractTemplate;
 use crate::engine::{FoldError, PolicyScope};
 use crate::id::{
     AccountId, CallId, ClassId, KnockOutCriterionId, OrganisationId, PolicyVersionId, ProgrammeId,
@@ -434,6 +435,7 @@ fn same_currency(a: NonNegAmount, c: Currency, p: ParamId) -> Result<(), Refusal
 /// - P-05 above P-58 (I-50);
 /// - a frozen parameter missing from the snapshot, or a key in either
 ///   opaque map that does not belong there (I-12);
+/// - P-29 naming no known contract template (R-CT-01, ADR-039);
 /// - P-81 missing or not readable (issue #102; David, 2026-12-17).
 pub fn validate(v: &PolicyVersion) -> Result<Vec<ValidationWarning>, Refusal> {
     let f = &v.frozen;
@@ -489,6 +491,7 @@ pub fn validate(v: &PolicyVersion) -> Result<Vec<ValidationWarning>, Refusal> {
     if l.opaque.keys().any(|k| !is_live_opaque(*k)) {
         return Err(Refusal::new(RuleRef::I12, RefusalReason::InvalidValue));
     }
+    let _ = contract_template(v)?;
     let _ = min_open_period(v)?;
 
     let mut warnings = Vec::new();
@@ -499,6 +502,16 @@ pub fn validate(v: &PolicyVersion) -> Result<Vec<ValidationWarning>, Refusal> {
         warnings.push(ValidationWarning::P39AboveP03);
     }
     Ok(warnings)
+}
+
+/// The contract template of `v`, from its P-29. A call freezes it at
+/// publication, so one without a text is refused before that (R-CT-01).
+pub(crate) fn contract_template(v: &PolicyVersion) -> Result<ContractTemplate, Refusal> {
+    v.frozen
+        .opaque
+        .get(&ParamId::P29)
+        .and_then(ContractTemplate::of_p29)
+        .ok_or(invalid(ParamId::P29).naming(crate::refusal::RefusalDetail::ContractTemplateUnknown))
 }
 
 /// The P-81 minimum call open period of `v`, from its live value
@@ -602,7 +615,7 @@ impl PolicyState {
 ///
 /// A guard never reads frozen values here. It reads them from the call's
 /// [`FrozenPolicy`] through [`frozen_policy`], and live values through
-/// [`live_values`]. The frozen values of the head serve only the two
+/// [`live_values`]. The frozen values of the head serve only the three
 /// pre-freeze reads in the module docs, and readers such as M4 views.
 /// The test `i12_guards_read_frozen_values_only_through_the_snapshot`
 /// fails on any other `.frozen` read in the domain crate.
