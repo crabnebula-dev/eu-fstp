@@ -139,6 +139,8 @@ interface Counts {
   readonly admins: number | null;
   /** The payment requests waiting on the caller's own line review (R-PR-08). */
   readonly toReview: number | null;
+  /** The payment requests whose milestones the caller accepts as FSTP coordinator (R-PR-14). */
+  readonly toAccept: number | null;
 }
 
 const isAdmins: Guard<{ readonly admins: readonly { readonly account: string; readonly handle: string; readonly verified: boolean }[] }> =
@@ -231,22 +233,37 @@ async function inIrcReview(env: ReturnType<typeof browserEnv>, x: AssignmentSumm
   return c.problem.kind === "refused" ? 0 : null;
 }
 
-let reviewCount: Promise<number | null> | null = null;
+let queueRows: Promise<readonly QueueRow[] | null> | null = null;
 
 /**
- * The payment requests waiting on the caller's own line review, read once per page load from
- * `payment.queue`, or null when it cannot be read (R-PR-08). The cell lists a request for
- * review only to an active assigned reviewer of its grant.
+ * Forgets the queue, so the next count reads it again. Every render of Home calls it: the
+ * document outlives an in-app link, and the caller may have worked on the queue since.
  */
-export function paymentReviewCount(): Promise<number | null> {
-  reviewCount ??= readOp(browserEnv(document.body), "payment.queue", {}, (v): v is readonly QueueRow[] => decodeQueue(v) !== null)
-    .then((q) => (q.ok ? (decodeQueue(q.data) ?? []).filter((r) => r.task === "review").length : null))
+function forgetPaymentQueue(): void {
+  queueRows = null;
+}
+
+/**
+ * The payment requests waiting on the caller's own `task`, read once per render of Home from
+ * `payment.queue`, or null when it cannot be read. The cell lists a request for review only
+ * to an active assigned reviewer of its grant (R-PR-08), and for milestone acceptance only
+ * to an FSTP coordinator of its programme who decided none of it (R-PR-14).
+ */
+export function paymentQueueCount(task: "review" | "accept"): Promise<number | null> {
+  queueRows ??= readOp(browserEnv(document.body), "payment.queue", {}, (v): v is readonly QueueRow[] => decodeQueue(v) !== null)
+    .then((q) => (q.ok ? (decodeQueue(q.data) ?? []) : null))
     .catch(() => null);
-  return reviewCount;
+  return queueRows.then((rows) => (rows === null ? null : rows.filter((r) => r.task === task).length));
+}
+
+/** The payment requests waiting on the caller's own line review (R-PR-08). */
+export function paymentReviewCount(): Promise<number | null> {
+  return paymentQueueCount("review");
 }
 
 /** Reads the counts the caller's cards show. Each read is made only for a card the caller has. */
 async function readCounts(w: Work, r: MyRoles): Promise<Counts> {
+  forgetPaymentQueue();
   const env = browserEnv(document.body);
   const has = (kind: string): boolean => w.items.some((i) => i.kind === kind);
   const toScore = has("assignments")
@@ -287,9 +304,12 @@ async function readCounts(w: Work, r: MyRoles): Promise<Counts> {
     ? readOp(env, "tenant.list_admins", {}, isAdmins).then((a) => (a.ok ? a.data.admins.length : null))
     : Promise.resolve(null);
   const toReview = has("assignments") ? paymentReviewCount() : Promise.resolve(null);
+  const coordinator = r.roles.some((b) => b.proposal === null && b.role === "fstp_coordinator");
+  const toAccept = coordinator ? paymentQueueCount("accept") : Promise.resolve(null);
   return {
     toScore: await toScore,
     toReview: await toReview,
+    toAccept: await toAccept,
     toRank: has("ranking") ? await toRank : null,
     knockOut: has("intake") ? await knockOut : null,
     queue: await queue,
@@ -381,6 +401,17 @@ function cards(w: Work, own: readonly ProposalInfo[], c: Counts): { readonly mai
       title: counted("home.to_review_payments", c.toReview),
       body: [h("p", {}, [homeLabel("home.to_review_payments.intro")])],
       items: [{ kind: "operations", href: WORK_PATHS.operations, text: { id: "home.work.payment_review", args: {} }, group: "committee" }],
+    });
+  }
+
+  // R-PR-14: an FSTP coordinator with milestones to accept gets a card linking to Operations,
+  // which carries the acceptance of each request.
+  if (c.toAccept !== null && c.toAccept > 0) {
+    out.push({
+      id: "home-milestone-accept",
+      title: counted("home.to_accept_milestones", c.toAccept),
+      body: [h("p", {}, [homeLabel("home.to_accept_milestones.intro")])],
+      items: [{ kind: "operations", href: WORK_PATHS.operations, text: { id: "home.work.milestone_accept", args: {} }, group: "coordinator" }],
     });
   }
 

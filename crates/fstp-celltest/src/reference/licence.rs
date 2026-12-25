@@ -1091,6 +1091,8 @@ pub const fn class_of(kind: CommandKind) -> RefClass {
         | CommandKind::ConfirmPaid
         | CommandKind::WithdrawPaymentRequest
         | CommandKind::RequestPaymentChanges
+        | CommandKind::DecideDeliverables
+        | CommandKind::AcceptMilestones
         | CommandKind::RecordChecks
         | CommandKind::ClosePaymentRequest => RefClass::Payments,
         // M6 lane L6-API: a copy request is a notification (R-SB-04).

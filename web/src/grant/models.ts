@@ -14,6 +14,7 @@
 // for the numbers. `grant.list_mine` and `contract.awaiting_me` list the
 // caller's grants and the contracts awaiting the caller's signature.
 
+import type { DeclarationWording } from "../applicant/wire.js";
 import { parseAmount } from "../core/money.js";
 
 type Rec = Readonly<Record<string, unknown>>;
@@ -265,6 +266,23 @@ export interface ContractView {
   readonly contract: string | null;
   readonly status: string | null;
   readonly versions: readonly Version[];
+  /**
+   * The applicant declaration a lead who still has to sign must make
+   * (`contracts.md` Declaration at signature), or `undefined` when none is sent.
+   */
+  readonly declaration: DeclarationWording | undefined;
+}
+
+/** `{version, text}`: `undefined` when absent, null when malformed. */
+function declarationWording(v: unknown): DeclarationWording | undefined | null {
+  if (v === undefined) {
+    return undefined;
+  }
+  const o = rec(v);
+  if (o === null || !count(o["version"]) || o["version"] < 1 || !text(o["text"]) || o["text"] === "") {
+    return null;
+  }
+  return Object.freeze({ version: o["version"], text: o["text"] });
 }
 
 const ROLES: readonly string[] = ["lead", "team_member", "guardian", "signatory"];
@@ -310,10 +328,11 @@ export function decodeContract(v: unknown): ContractView | null {
   const contract = nullOr(o["contract"], isIdText);
   const status = nullOr(o["status"], text);
   const versions = each(o["versions"], version);
-  if (contract === undefined || status === undefined || versions === null) {
+  const declaration = declarationWording(o["declaration"]);
+  if (contract === undefined || status === undefined || versions === null || declaration === null) {
     return null;
   }
-  return Object.freeze({ proposal: o["proposal"], contract, status, versions });
+  return Object.freeze({ proposal: o["proposal"], contract, status, versions, declaration });
 }
 
 // ---------------------------------------------------------------------------
@@ -344,6 +363,25 @@ export interface Line {
   readonly approved: string | null;
 }
 
+/** Where the committee stands on the deliverables of one milestone of a request. */
+export const DELIVERABLE_STATUSES = ["open", "accepted", "not_required", "changes_requested", "rejected", "unknown"] as const;
+
+/** The committee outcome on the deliverables of one milestone of a request (R-PR-13). */
+export interface DeliverableRow {
+  readonly milestone: string;
+  readonly status: (typeof DELIVERABLE_STATUSES)[number];
+  /** The reviewers who accepted them so far. */
+  readonly acceptances: number;
+  /** The acceptances the programme asks for. 0 when it has no committee review. */
+  readonly needed: number;
+  /** Whether the caller accepted them, so they decide nothing more here. False when the cell sent nothing. */
+  readonly accepted_by_me: boolean;
+  /** Why they were returned or rejected. The cell sends it to the grantee's team only. */
+  readonly reason: string | null;
+  /** Whether a recorded reason could not be loaded now, so trying again may show it. False when the cell sent nothing. */
+  readonly reason_failed: boolean;
+}
+
 /** One payment request of a grant. */
 export interface RequestRow {
   readonly request: string;
@@ -353,6 +391,10 @@ export interface RequestRow {
   readonly submission_checks: boolean;
   readonly acceptance_checks: boolean;
   readonly lines: readonly Line[];
+  /** One row per milestone of the request. Empty when the cell sent none. */
+  readonly deliverables: readonly DeliverableRow[];
+  /** Whether the FSTP coordinator accepted the milestones (R-PR-14). False when the cell sent nothing. */
+  readonly milestones_accepted: boolean;
 }
 
 function line(v: unknown): Line | null {
@@ -366,6 +408,22 @@ function line(v: unknown): Line | null {
     : Object.freeze({ line: o["line"], milestone: o["milestone"], requested: o["requested"], approved });
 }
 
+function deliverableRow(v: unknown): DeliverableRow | null {
+  const o = rec(v);
+  if (o === null || !isIdText(o["milestone"]) || !count(o["acceptances"]) || !count(o["needed"])) {
+    return null;
+  }
+  const status = (DELIVERABLE_STATUSES as readonly unknown[]).includes(o["status"])
+    ? (o["status"] as DeliverableRow["status"])
+    : null;
+  const mine = o["accepted_by_me"] === undefined ? false : o["accepted_by_me"];
+  const reason = o["reason"] === undefined ? null : nullOr(o["reason"], text);
+  const failed = o["reason_failed"] === undefined ? false : o["reason_failed"];
+  return status === null || typeof mine !== "boolean" || typeof failed !== "boolean" || reason === undefined
+    ? null
+    : Object.freeze({ milestone: o["milestone"], status, acceptances: o["acceptances"], needed: o["needed"], accepted_by_me: mine, reason, reason_failed: failed });
+}
+
 function requestRow(v: unknown): RequestRow | null {
   const o = rec(v);
   if (o === null || !isIdText(o["request"]) || !isIdText(o["proposal"])) {
@@ -374,10 +432,14 @@ function requestRow(v: unknown): RequestRow | null {
   const status = (REQUEST_STATUSES as readonly unknown[]).includes(o["status"]) ? (o["status"] as RequestRow["status"]) : null;
   const kind = o["kind"] === "milestone" || o["kind"] === "hardship" ? o["kind"] : null;
   const lines = each(o["lines"], line);
+  const deliverables = o["deliverables"] === undefined ? [] : each(o["deliverables"], deliverableRow);
+  const accepted = o["milestones_accepted"] === undefined ? false : o["milestones_accepted"];
   if (
     status === null ||
     kind === null ||
     lines === null ||
+    deliverables === null ||
+    typeof accepted !== "boolean" ||
     typeof o["submission_checks"] !== "boolean" ||
     typeof o["acceptance_checks"] !== "boolean"
   ) {
@@ -391,6 +453,8 @@ function requestRow(v: unknown): RequestRow | null {
     submission_checks: o["submission_checks"],
     acceptance_checks: o["acceptance_checks"],
     lines,
+    deliverables,
+    milestones_accepted: accepted,
   });
 }
 
@@ -400,7 +464,7 @@ export function decodePayments(v: unknown): readonly RequestRow[] | null {
 }
 
 /** What the caller does with a queued request. */
-export type QueueTask = "review" | "approve" | "release" | "confirm";
+export type QueueTask = "review" | "accept" | "approve" | "release" | "confirm";
 
 /** One item of the caller's payment work queue. */
 export interface QueueRow {
@@ -416,7 +480,7 @@ export function decodeQueue(v: unknown): readonly QueueRow[] | null {
       return null;
     }
     const t = o["task"];
-    const task = t === "review" || t === "approve" || t === "release" || t === "confirm" ? t : null;
+    const task = t === "review" || t === "accept" || t === "approve" || t === "release" || t === "confirm" ? t : null;
     const request = requestRow(o["request"]);
     return task === null || request === null ? null : Object.freeze({ task, request });
   });
@@ -563,9 +627,21 @@ export const ROUTES = ["wallet_qes", "qtsp_remote_qes", "advanced"] as const;
 /** One signature route. */
 export type Route = (typeof ROUTES)[number];
 
-/** `contract.sign`. */
-export function signBody(route: Route): Rec {
-  return { route };
+/**
+ * The applicant declaration a lead makes again when signing: the contract
+ * version it is made for, and the wording version shown (R-SB-05).
+ */
+export interface Declared {
+  readonly version: number;
+  readonly wording: number;
+}
+
+/**
+ * `contract.sign`. A lead passes the declaration they confirmed
+ * (`contracts.md` Declaration at signature); every other party passes `null`.
+ */
+export function signBody(route: Route, declared: Declared | null): Rec {
+  return declared === null ? { route } : { route, declaration: { version: declared.version, wording: declared.wording } };
 }
 
 /** `contract.approve_advanced` (P-30 step 3): the party and a recorded reason. */
@@ -613,6 +689,76 @@ export function reviewBody(approved: string, reason: string): Rec {
   return filled(reason) ? { approved, currency: "EUR", reason: reason.trim() } : { approved, currency: "EUR" };
 }
 
+/** The committee outcomes a reviewer can record on a milestone's deliverables. */
+export type DeliverableChoice = "accept" | "changes" | "reject";
+
+/**
+ * `payment.decide_deliverables` (R-PR-13): an acceptance, or a return or a rejection with its
+ * reason. Null when a return or a rejection has no reason.
+ */
+export function deliverablesBody(choice: DeliverableChoice, reason: string): Rec | null {
+  if (choice === "accept") {
+    return { outcome: { type: "Accepted" } };
+  }
+  if (!filled(reason)) {
+    return null;
+  }
+  const type = choice === "changes" ? "ChangesRequested" : "Rejected";
+  return { outcome: { type, reason: reason.trim() } };
+}
+
+/** The milestones of `lines` with a line approved above zero. Only these need accepted deliverables (I-98). */
+function paidMilestones(lines: readonly Line[]): ReadonlySet<string> {
+  return new Set(lines.filter((l) => l.approved !== null && !/^0+(\.0+)?$/.test(l.approved)).map((l) => l.milestone));
+}
+
+/**
+ * I-98: whether every milestone with a line approved above zero has accepted deliverables, or
+ * needs no acceptance because the programme has no committee review, and none has rejected ones.
+ */
+export function deliverablesReady(r: RequestRow): boolean {
+  if (r.deliverables.some((d) => d.status === "rejected")) {
+    return false;
+  }
+  return [...paidMilestones(r.lines)].every((m) => r.deliverables.some((d) => d.milestone === m && (d.status === "accepted" || d.needed === 0)));
+}
+
+/** A decision the assigned reviewer recorded on a request. */
+export type ReviewerStep =
+  | { readonly type: "line"; readonly line: string; readonly approved: string }
+  | { readonly type: "changes" }
+  | { readonly type: "deliverables"; readonly milestone: string; readonly choice: DeliverableChoice };
+
+/** Who acts on a request after the reviewer's decision closed its review, or `zero` when nothing is left to pay. */
+export type ReviewerNext = "grantee" | "rejected" | "zero" | "reviewer" | "coordinator";
+
+/**
+ * Who acts next once `step` closed the review of `r`, the request as the reviewer last read it
+ * (R-PR-08, R-PR-13, R-PR-14). `null` when the step does not explain the closing, such as a
+ * line left open because the acceptance checks failed (I-32).
+ */
+export function reviewerNext(r: RequestRow, step: ReviewerStep): ReviewerNext | null {
+  if (step.type === "changes" || (step.type === "deliverables" && step.choice === "changes")) {
+    return "grantee";
+  }
+  if ((step.type === "deliverables" && step.choice === "reject") || r.deliverables.some((d) => d.status === "rejected")) {
+    return "rejected";
+  }
+  const lines = r.lines.map((l) => (step.type === "line" && l.line === step.line ? { ...l, approved: step.approved } : l));
+  if (!r.acceptance_checks || lines.some((l) => l.approved === null)) {
+    return null;
+  }
+  const paid = paidMilestones(lines);
+  if (paid.size === 0) {
+    return "zero";
+  }
+  const short = r.deliverables.some((d) => {
+    const mine = step.type === "deliverables" && step.milestone === d.milestone ? 1 : 0;
+    return paid.has(d.milestone) && d.status !== "accepted" && d.acceptances + mine < d.needed;
+  });
+  return short ? "reviewer" : "coordinator";
+}
+
 /** Whether `s` is an ADR-006 EUR amount. */
 export function isAmountText(s: string): boolean {
   return amount(s);
@@ -643,9 +789,11 @@ export interface LineEvidence {
   readonly report: string | null;
 }
 
-/** `payment.line_review_view`: what the assigned reviewer needs to decide each line (R-PR-08). */
+/** `payment.line_review_view`: a request with its evidence, for its assigned reviewer (R-PR-08) and the FSTP coordinator (R-PR-14). */
 export interface LineReviewView {
   readonly request: RequestRow;
+  /** Whether the caller has a review to give on it. Otherwise the view is read only. */
+  readonly canDecide: boolean;
   readonly evidence: readonly LineEvidence[];
 }
 
@@ -667,8 +815,9 @@ export function decodeLineReview(v: unknown): LineReviewView | null {
     }
     return Object.freeze({ line: l["line"], location, release, licence, report });
   });
-  if (request === null || lines === null) {
+  const canDecide = o?.["can_decide"];
+  if (request === null || lines === null || typeof canDecide !== "boolean") {
     return null;
   }
-  return Object.freeze({ request, evidence: lines });
+  return Object.freeze({ request, canDecide, evidence: lines });
 }

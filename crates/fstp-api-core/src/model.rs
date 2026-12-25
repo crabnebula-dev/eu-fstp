@@ -20,7 +20,8 @@
 use fstp_domain::id::{AssignmentId, CallId, ProgrammeId, ProposalId};
 use fstp_domain::programme::{CallStatus, CallView};
 use fstp_domain::time::Timestamp;
-use fstp_json::{Array, Object, ToJson, Value};
+use fstp_json::{Array, Number, Object, ToJson, Value};
+use fstp_report::pending_wording::PendingWording;
 
 use crate::McpSafe;
 use crate::pending::PendingView;
@@ -51,7 +52,7 @@ pub enum ReadModel {
     /// `intake.queue`: the P-09 criteria and the submitted proposals.
     IntakeQueue(crate::views::IntakeQueue),
     /// `call.board`: the call's proposals in review.
-    Board(Vec<crate::views::ProposalRow>),
+    Board(Vec<crate::views::BoardRow>),
     /// `review.declaration_view`: title and neutral summary only (Q9).
     DeclarationView(crate::views::DeclarationView),
     /// `review.read_content` and `irc.case`: the submitted proposal.
@@ -530,6 +531,9 @@ pub struct ProposalSummary {
     /// The knock-out reason the FSTP coordinator recorded, for an
     /// INELIGIBLE proposal read through the web (O-54, R-EV-01).
     pub knock_out_reason: Option<String>,
+    /// The applicant declaration its submission must name, for one DRAFT
+    /// proposal read on its own (R-SB-05, ADR-036 section 10).
+    pub declaration: Option<PendingWording>,
 }
 
 impl ToJson for ProposalSummary {
@@ -544,6 +548,12 @@ impl ToJson for ProposalSummary {
         }
         if let Some(r) = &self.knock_out_reason {
             let _ = o.insert("knock_out_reason", Value::from(r.as_str()));
+        }
+        if let Some(w) = &self.declaration {
+            let mut d = Object::new();
+            let _ = d.insert("version", Value::Number(Number::from(w.version())));
+            let _ = d.insert("text", Value::from(w.text()));
+            let _ = o.insert("declaration", Value::Object(d));
         }
         Value::Object(o)
     }
@@ -1454,6 +1464,7 @@ pub(crate) mod reply_shape_tests {
             role: "lead",
             title: title.map(str::to_owned),
             knock_out_reason: None,
+            declaration: None,
         }
     }
 
@@ -1474,6 +1485,13 @@ pub(crate) mod reply_shape_tests {
             proposal: 1001,
             state,
             title: "Synthetic open sensor kit".to_owned(),
+        }
+    }
+
+    fn board_row(state: &'static str) -> crate::views::BoardRow {
+        crate::views::BoardRow {
+            row: row(state),
+            stage1_passed: matches!(state, "STAGE2" | "NEGOTIATION"),
         }
     }
 
@@ -2350,7 +2368,7 @@ pub(crate) mod reply_shape_tests {
                 }],
                 proposals: vec![row("SUBMITTED")],
             }),
-            ReadModel::Board(vec![row("STAGE1")]),
+            ReadModel::Board(vec![board_row("STAGE1")]),
             ReadModel::DeclarationView(crate::views::DeclarationView {
                 title: "Synthetic open sensor kit".to_owned(),
                 neutral_summary: "A synthetic summary.".to_owned(),
@@ -2563,7 +2581,7 @@ pub(crate) mod reply_shape_tests {
                 facts: crate::system::SystemFacts {
                     vault_answers: true,
                     mail: crate::system::MailState::Fails,
-                    host: crate::system::HostFile::Present(crate::system::HostReport {
+                    host: crate::system::HostFile::Present(Box::new(crate::system::HostReport {
                         written_at: fstp_domain::time::Timestamp::from_micros(
                             1_794_999_000_000_000,
                         ),
@@ -2607,9 +2625,11 @@ pub(crate) mod reply_shape_tests {
                         last_drill_passed: None,
                         drill_step: crate::system::DrillStep::Keystore,
                         drill_seconds: Some(412),
+                        drill_lost_windows: Some(1),
+                        drill_possible_deletions: Some(0),
                         witness_copy: crate::system::ArchiveState::Late,
                         last_witness_copied: None,
-                    }),
+                    })),
                     findings: vec![crate::system::Finding {
                         id: [0xAB; 32],
                         kind: crate::system::IntegrityFindingKind::LostInRestore,
@@ -2899,6 +2919,11 @@ pub(crate) mod reply_shape_tests {
         let mut unknown = own(None);
         unknown.state = "UNKNOWN".to_owned();
         assert_fits("proposal.view", &ReadModel::OwnProposal(unknown));
+        // R-SB-05: a draft read on its own carries the declaration.
+        let mut draft = own(None);
+        draft.state = "DRAFT".to_owned();
+        draft.declaration = Some(fstp_report::pending_wording::APPLICANT_DECLARATION);
+        assert_fits("proposal.view", &ReadModel::OwnProposal(draft));
     }
 
     /// I-17, R-IR-01, TH-26: the caller's assignments and IRC cases fit
@@ -3122,7 +3147,7 @@ pub(crate) mod reply_shape_tests {
             proposals: vec![row("SUBMITTED"), row("INELIGIBLE")],
         });
         assert_fits("intake.queue", &q);
-        let b = ReadModel::Board(vec![row("STAGE1"), row("NEGOTIATION")]);
+        let b = ReadModel::Board(vec![board_row("STAGE1"), board_row("NEGOTIATION")]);
         assert_fits("call.board", &b);
     }
 

@@ -347,7 +347,7 @@ pub enum ObservedClass {
 /// the actor. A refusal of a draft programme names I-66 (change D3), since
 /// only activation lifts it. The non-spec `RuleRef::Actor` travels as
 /// `"actor"`.
-const AUTH_RULES: [(&str, AuthClass); 32] = [
+const AUTH_RULES: [(&str, AuthClass); 34] = [
     ("actor", AuthClass::Actor),
     ("I-01", AuthClass::Actor),
     ("I-02", AuthClass::Actor),
@@ -368,6 +368,10 @@ const AUTH_RULES: [(&str, AuthClass); 32] = [
     ("SoD-12", AuthClass::Actor),
     // SoD-18: the requester of activation is not its approver.
     ("SoD-18", AuthClass::Actor),
+    // SoD-19 and SoD-20: who accepted the deliverables or the milestones
+    // of a request neither approves nor releases it (R-PR-13, R-PR-14).
+    ("SoD-19", AuthClass::Actor),
+    ("SoD-20", AuthClass::Actor),
     ("R-PC-03", AuthClass::Actor),
     ("R-AC-01", AuthClass::Visibility),
     ("I-17", AuthClass::Visibility),
@@ -389,7 +393,7 @@ const AUTH_RULES: [(&str, AuthClass); 32] = [
 /// guards, money, scoring, policy validation, the ledger and input
 /// checks. SoD-10 and SoD-11 refuse an assignment for the reviewer's
 /// organisation, which is the assignment's input, not the actor.
-const GUARD_RULES: [&str; 62] = [
+const GUARD_RULES: [&str; 64] = [
     "I-07",
     "I-08",
     "I-09",
@@ -456,6 +460,10 @@ const GUARD_RULES: [&str; 62] = [
     "R-CT-01",
     "R-RP-01",
     "R-RP-04",
+    // I-98 and I-99: an approval waits for the accepted deliverables and
+    // the coordinator's milestone acceptance, the request's state.
+    "I-98",
+    "I-99",
     // M9 lane P1: the public choice guards. I-41 judges the grant's state
     // and its current choice, I-42 its minor flag, never the actor.
     "I-41",
@@ -518,6 +526,24 @@ pub fn agrees(expected: Expected, observed: ObservedClass) -> bool {
         ),
         Expected::Deny(c) => observed == ObservedClass::Auth(c),
     }
+}
+
+/// Whether `observed` agrees with `expected` on `cell`. It is [`agrees`],
+/// and an allowed cell whose world holds a target in the right state must
+/// also complete. A guard refusal there would hide an operation that
+/// refuses every eligible caller.
+pub fn cell_agrees(cell: &Cell, expected: Expected, observed: &Observed) -> bool {
+    agrees(expected, class_of(observed))
+        && (expected != Expected::Allow
+            || !completes(cell)
+            || matches!(observed, Observed::Completed))
+}
+
+/// Whether an allowed `cell` must complete. R-PR-14: an IN_EXECUTION world
+/// holds a request that waits for its coordinator's milestone acceptance.
+fn completes(cell: &Cell) -> bool {
+    cell.op == "payment.accept_milestones"
+        && cell.state == StateProfile::Proposal(fstp_domain::StateTag::InExecution)
 }
 
 /// A part of the matrix: cell `i` belongs to shard `index` when
@@ -682,7 +708,7 @@ pub fn compare(
         let expected = reference.expected(&cell);
         let observed = channel.observe(&cell);
         let ok = match (&expected, &observed) {
-            (Some(e), Ok(o)) => agrees(*e, class_of(o)),
+            (Some(e), Ok(o)) => cell_agrees(&cell, *e, o),
             _ => false,
         };
         if !ok {
@@ -950,7 +976,7 @@ pub fn compare_grouped_with(
                                 let expected = m.reference.expected(&cell);
                                 let observed = channel.observe(&cell);
                                 let ok = match (&expected, &observed) {
-                                    (Some(e), Ok(o)) => agrees(*e, class_of(o)),
+                                    (Some(e), Ok(o)) => cell_agrees(&cell, *e, o),
                                     _ => false,
                                 };
                                 if !ok {
@@ -1335,6 +1361,37 @@ mod tests {
         };
         let c = compare(&m, None, &mut oracle, Shard::ALL);
         assert_eq!(c.failures, 1, "{}", report(&c));
+    }
+
+    /// T-AUTHZ-MATRIX, R-PR-14: an allowed coordinator acceptance on a
+    /// world whose request waits for it must complete. A guard refusal
+    /// agrees only where the world holds no such request. A denial is
+    /// judged as everywhere else.
+    #[test]
+    fn r_pr_14_t_authz_matrix_an_allowed_acceptance_must_complete() {
+        let guard = Observed::Refused(Some("I-07".to_owned()));
+        assert_eq!(class_of(&guard), ObservedClass::Guard);
+        let cell = |op: &'static str, state| CellKey {
+            op,
+            who: Who::Anonymous,
+            state: StateProfile::Proposal(state),
+            policy: Policy::SUPERSAFE,
+            session: Session {
+                login: None,
+                step_up: StepUp::Absent,
+                channel: Via::Web,
+            },
+        };
+        let accept = cell("payment.accept_milestones", StateTag::InExecution);
+        assert!(cell_agrees(&accept, Expected::Allow, &Observed::Completed));
+        assert!(!cell_agrees(&accept, Expected::Allow, &guard));
+        let granted = cell("payment.accept_milestones", StateTag::Granted);
+        assert!(cell_agrees(&granted, Expected::Allow, &guard));
+        let approve = cell("payment.approve", StateTag::InExecution);
+        assert!(cell_agrees(&approve, Expected::Allow, &guard));
+        let actor = Expected::Deny(AuthClass::Actor);
+        assert!(!cell_agrees(&accept, actor, &Observed::Completed));
+        assert!(!cell_agrees(&accept, actor, &guard));
     }
 
     /// T-AUTHZ-MATRIX, H-01: a `not_found` reply is classed by its rule.

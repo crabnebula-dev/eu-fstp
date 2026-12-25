@@ -47,7 +47,7 @@ This portal aims to meet the Web Content Accessibility Guidelines (WCAG) 2.2 at 
 
 If something on this portal is hard to use, tell us at {{tenant.accessibility_contact}}. We aim to reply within {{tenant.accessibility_response_time}}.
 
-For problems with the platform itself, you can also write to CrabNebula Ltd at TODO(legal): accessibility contact email.
+For problems with the platform itself, you can also write to CrabNebula Ltd. at info@crabnebula.dev.
 
 ### Enforcement
 

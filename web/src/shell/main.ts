@@ -46,7 +46,7 @@ import { h, installTrustedTypesPolicy } from "../core/dom.js";
 import { VISUALLY_HIDDEN_CLASS } from "../core/a11y.js";
 import { createRouter, rerender, startNavigation } from "../core/router.js";
 import { CREATOR_ROUTES, type PageRoute } from "../creator/routes.js";
-import { mountHome, paymentReviewCount } from "../home/page.js";
+import { mountHome, paymentQueueCount } from "../home/page.js";
 import { mountPostGrant } from "../grant/routes.js";
 import { addJudgingStrip } from "../journey/pages.js";
 import { JOURNEY_ROUTES } from "../journey/routes.js";
@@ -285,11 +285,13 @@ void myRoles().then(async (a) => {
       showMailboxCount(n);
     }
     // R-PR-08 (lane m5/polish-access): an assigned reviewer with payment lines to decide
-    // gets the Operations link, which lists them.
-    const reviewer = a.roles.roles.some((b) => b.proposal === null && b.role === "committee_member");
-    if (reviewer && !holdsOperations(a.roles)) {
-      const k = await paymentReviewCount();
-      if (k !== null && k > 0) {
+    // gets the Operations link, which lists them. R-PR-14: so does an FSTP coordinator
+    // with milestones to accept.
+    const staff = (role: string): boolean => a.roles.roles.some((b) => b.proposal === null && b.role === role);
+    if (!holdsOperations(a.roles)) {
+      const review = staff("committee_member") ? await paymentQueueCount("review") : null;
+      const accept = staff("fstp_coordinator") ? await paymentQueueCount("accept") : null;
+      if ((review ?? 0) > 0 || (accept ?? 0) > 0) {
         showReviewWork();
       }
     }

@@ -9,7 +9,8 @@
 //! ```text
 //! {"app_snapshot_failed":false,"app_snapshot_step":"none",
 //!  "backups_configured":true,"certificate_days":5,
-//!  "custodian":"linked","drill_seconds":412,"drill_step":"none",
+//!  "custodian":"linked","drill_lost_windows":0,
+//!  "drill_possible_deletions":0,"drill_seconds":412,"drill_step":"none",
 //!  "guard_copy_owed":false,"guard_owed":false,
 //!  "last_app_snapshot":1795000000,"last_backup":1795000000,
 //!  "last_drill_passed":1795000000,
@@ -49,6 +50,9 @@ pub const MAX_INSTANT: i64 = 253_402_300_799;
 
 /// The largest number of certificate days accepted, either sign.
 pub const MAX_DAYS: i64 = 36_500;
+
+/// The largest drill finding count, as `drill_status::MAX_FINDINGS`.
+pub const MAX_FINDINGS: i64 = 999_999_999;
 
 /// How one part of the host runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -380,6 +384,14 @@ pub struct HostStatus {
     pub drill_step: Option<DrillStep>,
     /// The restore duration of the last passed drill, in seconds.
     pub drill_seconds: Option<i64>,
+    /// The windows lost in declared restores that the last passed drill
+    /// counted over both chains, `None` when none passed or it predates
+    /// the count (ADR-012 record of lane m10/drill-chain, row "Findings",
+    /// decided by Daniel on 2026-12-21).
+    pub drill_lost_windows: Option<i64>,
+    /// The possible deletions it counted, as
+    /// [`HostStatus::drill_lost_windows`].
+    pub drill_possible_deletions: Option<i64>,
     /// The state of the witness store's copy, in the words of
     /// [`WalArchive`] (ADR-012 record of lane m10/witness-copy).
     pub witness_copy: WalArchive,
@@ -422,12 +434,14 @@ impl fmt::Display for HostStatusError {
 
 impl std::error::Error for HostStatusError {}
 
-const MEMBERS: [&str; 28] = [
+const MEMBERS: [&str; 30] = [
     "app_snapshot_failed",
     "app_snapshot_step",
     "backups_configured",
     "certificate_days",
     "custodian",
+    "drill_lost_windows",
+    "drill_possible_deletions",
     "drill_seconds",
     "drill_step",
     "guard_copy_owed",
@@ -466,7 +480,7 @@ pub fn encode(s: &HostStatus) -> String {
     let p = &s.parts;
     format!(
         "{{\"app_snapshot_failed\":{},\"app_snapshot_step\":\"{}\",\"backups_configured\":{},\"certificate_days\":{},\
-         \"custodian\":\"{}\",\"drill_seconds\":{},\"drill_step\":\"{}\",\
+         \"custodian\":\"{}\",\"drill_lost_windows\":{},\"drill_possible_deletions\":{},\"drill_seconds\":{},\"drill_step\":\"{}\",\
          \"guard_copy_owed\":{},\"guard_owed\":{},\
          \"last_app_snapshot\":{},\"last_backup\":{},\"last_drill_passed\":{},\"last_key_copy\":{},\
          \"last_vault_erasure\":{},\"last_vault_snapshot\":{},\"last_wal_archived\":{},\"last_witness_copied\":{},\
@@ -480,6 +494,8 @@ pub fn encode(s: &HostStatus) -> String {
         s.backups_configured,
         opt(s.certificate_days),
         s.custodian.word(),
+        opt(s.drill_lost_windows),
+        opt(s.drill_possible_deletions),
         opt(s.drill_seconds),
         s.drill_step.map_or("none", DrillStep::word),
         s.guard_copy_owed,
@@ -668,6 +684,8 @@ pub fn decode(bytes: &[u8]) -> Result<HostStatus, HostStatusError> {
             1,
             i64::try_from(drill_status::MAX_SECONDS).unwrap_or(i64::MAX),
         )?,
+        drill_lost_windows: opt_int(o, "drill_lost_windows", 0, MAX_FINDINGS)?,
+        drill_possible_deletions: opt_int(o, "drill_possible_deletions", 0, MAX_FINDINGS)?,
         witness_copy: word(
             member(o, "witness_copy")?,
             &WalArchive::ALL,

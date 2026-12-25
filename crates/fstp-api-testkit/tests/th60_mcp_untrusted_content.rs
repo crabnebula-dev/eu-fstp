@@ -69,6 +69,7 @@ fn model(g: &mut Gen) -> (ReadModel, Vec<String>) {
                     role: "lead",
                     title: Some(t),
                     knock_out_reason: None,
+                    declaration: None,
                 }
             })
             .collect();

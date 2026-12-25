@@ -172,6 +172,7 @@ fn hex(bytes: &[u8]) -> String {
 fn config_bytes(mode: Mode, intermediary: bool) -> Vec<u8> {
     let mut members = vec![
         format!("\"cell\":\"{}\"", hex(&CELL)),
+        "\"restore_declarations\":\"witness_key\"".to_owned(),
         "\"version\":\"0.3.0\"".to_owned(),
     ];
     match mode {

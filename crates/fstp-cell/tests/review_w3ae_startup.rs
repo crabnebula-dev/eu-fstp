@@ -290,7 +290,7 @@ fn review_started_saas_cell_runs_the_timeline() {
         let loopback = SocketAddr::from(([127, 0, 0, 1], 0));
         let parts = StartParts {
             config: format!(
-                "{{\"cell\":\"{}\",\"version\":\"0.3.0\",\"mode\":\"saas\"}}",
+                "{{\"cell\":\"{}\",\"version\":\"0.3.0\",\"mode\":\"saas\",\"restore_declarations\":\"witness_key\"}}",
                 hex(&CELL)
             )
             .into_bytes(),

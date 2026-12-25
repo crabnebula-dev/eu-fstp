@@ -33,10 +33,14 @@ use crate::id::{
     TeamInvitationId, TextRef, VaultEpoch,
 };
 use crate::oracle::QueryKind;
-use crate::payment::{CheckPhase, CheckResult, PaymentKind, PaymentLine, PaymentReleased};
+use crate::payment::{
+    CheckPhase, CheckResult, DeliverableOutcome, PaymentKind, PaymentLine, PaymentReleased,
+};
 pub use crate::policy::activation::ProgrammeActivated;
 use crate::policy::{PolicyVersion, SpdxId};
-use crate::proposal::{EthicsDeclaration, NoticeVersion, PlanOrigin, ReentryStage, Task};
+use crate::proposal::{
+    ApplicantDeclaration, EthicsDeclaration, NoticeVersion, PlanOrigin, ReentryStage, Task,
+};
 use crate::refusal::RuleRef;
 use crate::roles::{BindingScope, CoolingOff, Role};
 use crate::rules::{Row, StateTag};
@@ -67,6 +71,17 @@ impl RulesVersion {
     /// closes its open round. One under an earlier version keeps its own
     /// fresh decision id.
     pub const M4: RulesVersion = RulesVersion(3);
+
+    /// The readings with the applicant declaration at submission
+    /// (R-SB-05, issue 103). A call published under it freezes it in its
+    /// `CallPublished`, and every `Submit` on that call records the
+    /// applicant declaration with its wording version. A call published
+    /// earlier names no rules version, so its submissions need none and
+    /// its ledger replays unchanged.
+    pub const APPLICANT_DECLARATION: RulesVersion = RulesVersion(4);
+
+    /// The readings a call published now freezes.
+    pub const CURRENT: RulesVersion = RulesVersion::APPLICANT_DECLARATION;
 }
 
 /// A role binding (design section 2.6).
@@ -457,6 +472,10 @@ pub enum Record {
         config: LlmConfigId,
         /// The publisher.
         by: AccountId,
+        /// The rules version frozen for the call, or `None` for a call
+        /// published before calls froze one (R-SB-05). Its submissions
+        /// then need no applicant declaration.
+        rules: Option<RulesVersion>,
     },
     /// The Guide for Applicants of a call, generated at its publication in
     /// the entry of its `CallPublished` (R-GA-01, I-52, I-53, M4 design
@@ -526,6 +545,11 @@ pub enum Record {
         ethics: EthicsDeclaration,
         /// The notice version shown (R-NG-06).
         notice: NoticeVersion,
+        /// The applicant declaration with its wording version (R-SB-05).
+        /// Required under a call whose frozen rules version is
+        /// [`RulesVersion::APPLICANT_DECLARATION`] or later. `None` in a
+        /// submission recorded before the declaration existed.
+        declaration: Option<ApplicantDeclaration>,
     },
     /// An assignment was made.
     Assigned(Assigned),
@@ -1018,5 +1042,26 @@ pub enum Record {
         invitation: TeamInvitationId,
         /// Whether the invitee joined.
         joined: bool,
+    },
+    /// An assigned reviewer recorded the committee outcome on the
+    /// deliverables of one milestone of a payment request (R-PR-13, I-98).
+    DeliverablesDecided {
+        /// The request.
+        request: RequestId,
+        /// The milestone.
+        milestone: MilestoneId,
+        /// The assigned reviewer.
+        by: AccountId,
+        /// The outcome, with its reason for changes or a rejection.
+        outcome: DeliverableOutcome,
+    },
+    /// An FSTP coordinator accepted the milestones of a payment request
+    /// against the contract's acceptance criteria (R-PR-14, I-99). It is
+    /// the milestone log of the request: who accepted and when.
+    MilestonesAccepted {
+        /// The request.
+        request: RequestId,
+        /// The FSTP coordinator.
+        by: AccountId,
     },
 }

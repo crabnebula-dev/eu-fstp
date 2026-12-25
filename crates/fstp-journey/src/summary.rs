@@ -43,11 +43,15 @@ pub enum SummaryKey {
     MilestoneClosed,
     DeliverableRecorded,
     GuardianAdded,
+    DeliverablesAccepted,
+    DeliverablesChangesRequested,
+    DeliverablesRejected,
+    MilestonesAccepted,
 }
 
 impl SummaryKey {
     /// Every key, in code order.
-    pub const ALL: [SummaryKey; 32] = [
+    pub const ALL: [SummaryKey; 36] = [
         SummaryKey::StateTransitioned,
         SummaryKey::DeadlineSet,
         SummaryKey::DeadlineMoved,
@@ -80,6 +84,10 @@ impl SummaryKey {
         SummaryKey::MilestoneClosed,
         SummaryKey::DeliverableRecorded,
         SummaryKey::GuardianAdded,
+        SummaryKey::DeliverablesAccepted,
+        SummaryKey::DeliverablesChangesRequested,
+        SummaryKey::DeliverablesRejected,
+        SummaryKey::MilestonesAccepted,
     ];
 
     /// The stored code, from 1.
@@ -117,6 +125,10 @@ impl SummaryKey {
             SummaryKey::MilestoneClosed => 30,
             SummaryKey::DeliverableRecorded => 31,
             SummaryKey::GuardianAdded => 32,
+            SummaryKey::DeliverablesAccepted => 33,
+            SummaryKey::DeliverablesChangesRequested => 34,
+            SummaryKey::DeliverablesRejected => 35,
+            SummaryKey::MilestonesAccepted => 36,
         }
     }
 
@@ -155,6 +167,12 @@ impl SummaryKey {
             SummaryKey::MilestoneClosed => "journey.milestone.closed",
             SummaryKey::DeliverableRecorded => "journey.milestone.deliverable",
             SummaryKey::GuardianAdded => "journey.guardian.added",
+            SummaryKey::DeliverablesAccepted => "journey.payment.deliverables_accepted",
+            SummaryKey::DeliverablesChangesRequested => {
+                "journey.payment.deliverables_changes_requested"
+            }
+            SummaryKey::DeliverablesRejected => "journey.payment.deliverables_rejected",
+            SummaryKey::MilestonesAccepted => "journey.payment.milestones_accepted",
         }
     }
 
@@ -179,7 +197,7 @@ mod tests {
             assert!(names.insert(k.name()), "{k:?}");
             assert_eq!(SummaryKey::from_code(k.code()), Some(k));
         }
-        let want: std::collections::BTreeSet<u16> = (1..=32).collect();
+        let want: std::collections::BTreeSet<u16> = (1..=36).collect();
         assert_eq!(codes, want);
         assert_eq!(SummaryKey::from_code(0), None);
     }

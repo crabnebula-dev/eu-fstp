@@ -90,6 +90,7 @@ use fstp_domain::refusal::{Refusal, RefusalDetail, RefusalReason, RuleRef};
 use fstp_domain::state::State;
 use fstp_domain::{Record as CoreRecord, Via};
 use fstp_ledger::Seq;
+use fstp_programme::OpenPeriodRefusal;
 
 use crate::{Command, EngineState, Record};
 
@@ -196,6 +197,14 @@ impl CreatorFailure {
     }
 }
 
+/// What a refusal says about P-81 (NOTE 11).
+pub(crate) const fn open_period_detail(r: OpenPeriodRefusal) -> RefusalDetail {
+    match r {
+        OpenPeriodRefusal::BelowProfile => RefusalDetail::MinimumOpenPeriodBelowProfile,
+        OpenPeriodRefusal::Unreadable => RefusalDetail::MinimumOpenPeriodUnreadable,
+    }
+}
+
 /// The engine refusal of a creator refusal.
 pub fn creator_refusal(c: CreatorRefusal) -> Refusal {
     use CreatorRefusal as C;
@@ -218,6 +227,10 @@ pub fn creator_refusal(c: CreatorRefusal) -> Refusal {
             (RuleRef::Input, Why::InvalidValue)
         }
         C::CapAboveCeiling { .. } => (RuleRef::I50, Why::InvalidValue),
+        C::OpenPeriod(_) => (
+            RuleRef::Param(fstp_domain::policy::ParamId::P81),
+            Why::InvalidValue,
+        ),
         C::ProvenanceNotManual => (RuleRef::I65, Why::InvalidValue),
         C::NotAWarning => (RuleRef::I66, Why::InvalidValue),
         C::Uncleared(_) => (RuleRef::I66, Why::GuardFailed),
@@ -238,6 +251,7 @@ pub fn creator_refusal(c: CreatorRefusal) -> Refusal {
         C::CapAboveCeiling { p05, p58 } => {
             refusal.naming(RefusalDetail::CapAboveCeiling { p05, p58 })
         }
+        C::OpenPeriod(r) => refusal.naming(open_period_detail(r)),
         _ => refusal,
     }
 }

@@ -82,7 +82,7 @@ The same reviewers may ask questions and suggest changes. You have {{P-07}} to a
 
 ### Ranking and independent review
 
-The committee ranks proposals and sets a cut-off based on quality and the remaining budget. An independent review committee then checks eligibility and frugality of each selected proposal.
+The committee ranks proposals and sets a cut-off based on quality and the remaining budget. An independent review committee then checks eligibility and frugality of each selected proposal. If it raises a concern, we tell you. If a later call of this programme is already published, your proposal returns to independent review when that call opens. Otherwise it is declined.
 
 ### About reviews
 
@@ -157,7 +157,20 @@ You choose whether your grant appears on our public pages, and at what level of 
 
 {{gdpr.notice_summary}}
 
-Proposals are confidential. They are shared only with assigned reviewers and, for selected proposals, the independent review committee. Identity data is requested only at contract negotiation.
+Proposals are confidential. Only these people and bodies read them, each for their part of the call:
+
+- the coordinator's team at {{coordinator.name}}, which runs the call, checks eligibility and handles complaints,
+- the reviewers assigned to your proposal,
+- the committee that ranks proposals: depending on the call's rules, its members read your full proposal or only a summary, the scores, the amount you request and the reviewers' reasons,
+- for selected proposals, the independent review committee,
+- an AI system that produces findings for the reviewers, and the company that provides it,
+- the granting authority and the EU bodies entitled to check or audit the action, such as OLAF and the European Court of Auditors.
+
+Before your proposal reaches the AI system, the platform replaces the names, contact details, bank details and addresses it recognises with placeholders. A name it does not recognise, such as that of a person outside your team, reaches the AI system as written.
+
+SYNTHETIC TEST WORDING. NOT LEGAL TEXT. This line of the synthetic e2e profile stands in for the approved list of readers.
+
+Identity data is requested only at contract negotiation.
 
 Personal data transferred to the granting authority is processed under the Funding & Tenders Portal Privacy Statement: {{funder.privacy_statement_url}}.
 

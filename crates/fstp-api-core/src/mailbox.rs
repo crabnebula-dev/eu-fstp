@@ -49,6 +49,9 @@ pub enum MailKind {
     ContractSign,
     /// A payment request under the caller's line review.
     PaymentReview,
+    /// An accepted payment request whose milestones the FSTP coordinator
+    /// accepts (R-PR-14).
+    PaymentAccept,
     /// An accepted payment request for the finance approver.
     PaymentApprove,
     /// An approved payment request for the releaser (SoD-04, I-05).
@@ -83,10 +86,11 @@ pub enum MailKind {
 
 impl MailKind {
     /// Every kind, in the order the mailbox lists them.
-    pub const ALL: [MailKind; 25] = [
+    pub const ALL: [MailKind; 26] = [
         MailKind::PendingConfirm,
         MailKind::ContractSign,
         MailKind::PaymentReview,
+        MailKind::PaymentAccept,
         MailKind::PaymentApprove,
         MailKind::PaymentRelease,
         MailKind::PaymentConfirm,
@@ -128,6 +132,7 @@ impl MailKind {
             MailKind::AdminOverrideActivation => "admin.override_activation",
             MailKind::ContractSign => "contract.sign",
             MailKind::PaymentReview => "payment.review",
+            MailKind::PaymentAccept => "payment.accept",
             MailKind::PaymentApprove => "payment.approve",
             MailKind::PaymentRelease => "payment.release",
             MailKind::PaymentConfirm => "payment.confirm",
@@ -177,6 +182,7 @@ impl MailKind {
             }
             MailKind::ContractSign => ReadKind::GetContract,
             MailKind::PaymentReview
+            | MailKind::PaymentAccept
             | MailKind::PaymentApprove
             | MailKind::PaymentRelease
             | MailKind::PaymentConfirm => ReadKind::ListMyPaymentQueue,
@@ -221,6 +227,7 @@ pub const MAILBOX_ROUTES: &[(MailKind, &str)] = &[
     (MailKind::AdminOverrideActivation, "/app/admin/approvals"),
     (MailKind::ContractSign, "/app/grants/{proposal}/contract"),
     (MailKind::PaymentReview, "/app/operations"),
+    (MailKind::PaymentAccept, "/app/operations"),
     (MailKind::PaymentApprove, "/app/operations"),
     (MailKind::PaymentRelease, "/app/operations"),
     (MailKind::PaymentConfirm, "/app/operations"),

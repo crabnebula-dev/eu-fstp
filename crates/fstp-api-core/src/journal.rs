@@ -45,10 +45,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use fstp_domain::command::{Command as Core, DeclarationSubject};
 use fstp_domain::decision::Vote;
 use fstp_domain::id::{
-    AccountId, AssignmentId, CallId, DecisionId, LineId, PlanVersionId, ProposalId, RequestId,
-    TextRef,
+    AccountId, AssignmentId, CallId, DecisionId, LineId, MilestoneId, PlanVersionId, ProposalId,
+    RequestId, TextRef,
 };
-use fstp_domain::payment::LineEvidence;
+use fstp_domain::payment::{DeliverableOutcome, LineEvidence};
 use fstp_domain::record::{Declared, Record as CoreRecord};
 use fstp_domain::scoring::ScoreKey;
 use fstp_domain::time::Timestamp;
@@ -57,6 +57,25 @@ use fstp_ledger::{Entry, Seq};
 
 /// The most proposals the projection tracks.
 const MAX_PROPOSALS: usize = 100_000;
+
+/// A committee outcome that does not accept the deliverables of a
+/// milestone, with its recorded reason (R-PR-13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeliverableReturn {
+    /// Changes requested: the request went back to the grantee.
+    ChangesRequested(TextRef),
+    /// Rejected: the request can no longer be paid.
+    Rejected(TextRef),
+}
+
+impl DeliverableReturn {
+    /// The reason the reviewer gave.
+    pub(crate) const fn reason(self) -> TextRef {
+        match self {
+            DeliverableReturn::ChangesRequested(r) | DeliverableReturn::Rejected(r) => r,
+        }
+    }
+}
 
 /// The most plan versions or revisions of one proposal it tracks.
 const MAX_PLANS: usize = 1_000;
@@ -203,6 +222,9 @@ pub(crate) struct Journal {
     /// Lane m5/polish-access: the evidence of each line of each payment
     /// request this core recorded, for the line review view (R-PR-08).
     evidence: BTreeMap<RequestId, Vec<(LineId, LineEvidence)>>,
+    /// The outcome that returned or rejected the deliverables of each
+    /// milestone of a payment request, with its reason (R-PR-13).
+    returns: BTreeMap<RequestId, BTreeMap<MilestoneId, DeliverableReturn>>,
     /// Lane m5/retention (P-41): when each payment request was confirmed
     /// as paid. Retention of a grant starts at its last confirmation.
     confirmed: BTreeMap<RequestId, Timestamp>,
@@ -387,6 +409,12 @@ impl Journal {
             CoreRecord::PaymentRequested { request, lines, .. } => {
                 self.keep_evidence(*request, lines.iter().map(|l| (l.line, &l.evidence)));
             }
+            CoreRecord::DeliverablesDecided {
+                request,
+                milestone,
+                outcome,
+                ..
+            } => self.keep_return(*request, *milestone, *outcome),
             CoreRecord::PaymentConfirmed { request, .. } => self.confirm(*request, now),
             _ => {}
         }
@@ -450,6 +478,31 @@ impl Journal {
         }
     }
 
+    /// Keeps the outcome that returned or rejected the deliverables of
+    /// `milestone` in payment request `request` (R-PR-13). Past the bounds
+    /// nothing is kept, and [`Journal::deliverable_return`] then says
+    /// [`Unknown`].
+    fn keep_return(
+        &mut self,
+        request: RequestId,
+        milestone: MilestoneId,
+        outcome: DeliverableOutcome,
+    ) {
+        let kept = match outcome {
+            DeliverableOutcome::Accepted => return,
+            DeliverableOutcome::ChangesRequested(reason) => {
+                DeliverableReturn::ChangesRequested(reason)
+            }
+            DeliverableOutcome::Rejected(reason) => DeliverableReturn::Rejected(reason),
+        };
+        if self.returns.len() < MAX_REQUESTS || self.returns.contains_key(&request) {
+            let of = self.returns.entry(request).or_default();
+            if of.len() < MAX_LINES || of.contains_key(&milestone) {
+                of.insert(milestone, kept);
+            }
+        }
+    }
+
     /// Keeps when payment request `request` was confirmed as paid (P-41,
     /// lane m5/retention). Past the bound nothing is kept, so a grant of
     /// that request derives no retention end rather than a wrong one.
@@ -474,6 +527,14 @@ impl Journal {
         }
         if let Command::Core(Core::RequestPayment { request, lines, .. }) = cmd {
             self.keep_evidence(*request, lines.iter().map(|l| (l.line, &l.evidence)));
+        }
+        if let Command::Core(Core::DecideDeliverables {
+            request,
+            milestone,
+            outcome,
+        }) = cmd
+        {
+            self.keep_return(*request, *milestone, *outcome);
         }
         if let Command::Core(Core::ConfirmPaid { request }) = cmd {
             self.confirm(*request, now);
@@ -809,6 +870,30 @@ impl Journal {
         self.evidence.get(&request).map(Vec::as_slice)
     }
 
+    /// The outcome that returned or rejected the deliverables of
+    /// `milestone` in payment request `request`, or `None` when none did
+    /// (R-PR-13). [`Unknown`] when a bound was reached, since the journal
+    /// may then have dropped it.
+    /// After a saturation every return it did not keep since is unknown.
+    pub(crate) fn deliverable_return(
+        &self,
+        request: RequestId,
+        milestone: MilestoneId,
+    ) -> Result<Option<DeliverableReturn>, Unknown> {
+        let Some(of) = self.returns.get(&request) else {
+            return if !self.saturated && self.returns.len() < MAX_REQUESTS {
+                Ok(None)
+            } else {
+                Err(Unknown)
+            };
+        };
+        match of.get(&milestone) {
+            Some(r) => Ok(Some(*r)),
+            None if !self.saturated && of.len() < MAX_LINES => Ok(None),
+            None => Err(Unknown),
+        }
+    }
+
     /// Whether a declaration raised a notifiable conflict on `proposal`.
     pub(crate) fn notifiable(&self, proposal: ProposalId) -> Result<bool, Unknown> {
         self.known(proposal)?;
@@ -832,6 +917,9 @@ mod tests {
                 ),
             },
             notice: fstp_domain::proposal::NoticeVersion(1),
+            declaration: Some(fstp_domain::proposal::ApplicantDeclaration {
+                wording: fstp_domain::proposal::DeclarationWording(1),
+            }),
         })
     }
 
@@ -849,6 +937,51 @@ mod tests {
         j.fold(&submit(7, 70), &state, now);
         assert_eq!(j.latest_plan(p), Ok(Some(PlanVersionId::from_raw(70))));
         assert_eq!(j.latest_plan(ProposalId::from_raw(8)), Err(Unknown));
+    }
+
+    /// R-PR-13: below the bound a request without a return has none. At
+    /// the bound the first dropped return is unknown, not absent, and the
+    /// kept ones still read.
+    #[test]
+    fn r_pr_13_a_return_dropped_at_the_bound_is_unknown() {
+        let mut j = Journal::default();
+        let m = MilestoneId::from_raw(1);
+        let back = DeliverableOutcome::ChangesRequested(text(1));
+        let last = MAX_REQUESTS.saturating_sub(1);
+        for raw in (1u128..).take(last) {
+            j.keep_return(RequestId::from_raw(raw), m, back);
+        }
+        let dropped = RequestId::from_raw(u128::MAX);
+        assert_eq!(j.deliverable_return(dropped, m), Ok(None));
+        j.keep_return(RequestId::from_raw(u128::MAX - 1), m, back);
+        j.keep_return(dropped, m, back);
+        assert_eq!(j.deliverable_return(dropped, m), Err(Unknown));
+        assert_eq!(
+            j.deliverable_return(RequestId::from_raw(1), m),
+            Ok(Some(DeliverableReturn::ChangesRequested(text(1))))
+        );
+    }
+
+    /// R-PR-13: a saturation drops the kept returns, so a return recorded
+    /// before it is unknown, never open. One recorded after it still reads.
+    #[test]
+    fn r_pr_13_a_return_before_a_saturation_is_unknown() {
+        let mut j = Journal::default();
+        let m = MilestoneId::from_raw(1);
+        let (before, after) = (RequestId::from_raw(1), RequestId::from_raw(2));
+        j.keep_return(before, m, DeliverableOutcome::ChangesRequested(text(1)));
+        j.saturate();
+        assert_eq!(j.deliverable_return(before, m), Err(Unknown));
+        assert_eq!(j.deliverable_return(after, m), Err(Unknown));
+        j.keep_return(after, m, DeliverableOutcome::Rejected(text(2)));
+        assert_eq!(
+            j.deliverable_return(after, m),
+            Ok(Some(DeliverableReturn::Rejected(text(2))))
+        );
+        assert_eq!(
+            j.deliverable_return(after, MilestoneId::from_raw(2)),
+            Err(Unknown)
+        );
     }
 
     /// R-SB-01: a fold past a bound makes its proposal unknown instead of
@@ -1100,6 +1233,7 @@ mod tests {
                         text: text(1),
                     },
                     notice: fstp_domain::proposal::NoticeVersion(1),
+                    declaration: None,
                 },
             ),
             entry(

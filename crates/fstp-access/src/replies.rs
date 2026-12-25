@@ -281,6 +281,7 @@ pub const MAILBOX_KINDS: &[&str] = &[
     "admin.override_activation",
     "contract.sign",
     "payment.review",
+    "payment.accept",
     "payment.approve",
     "payment.release",
     "payment.confirm",
@@ -635,6 +636,22 @@ const OWN_PROPOSAL: Shape = Shape::Object(&[
     opt("knock_out_reason", Shape::String),
 ]);
 
+/// One of the caller's proposals read on its own: [`OWN_PROPOSAL`] with,
+/// for a DRAFT, the applicant declaration its submission must name
+/// (R-SB-05, ADR-036 section 10).
+const OWN_PROPOSAL_VIEW: Shape = Shape::Object(&[
+    m("proposal", Shape::Id),
+    m("call", Shape::Id),
+    m("state", Shape::Enum(OWN_STATE_NAMES)),
+    m("role", Shape::Enum(&["lead", "member", "guardian"])),
+    opt("title", Shape::String),
+    opt("knock_out_reason", Shape::String),
+    opt(
+        "declaration",
+        Shape::Object(&[m("version", Shape::Int), m("text", Shape::String)]),
+    ),
+]);
+
 /// One of the caller's assignments, with no applicant identity (I-17).
 const OWN_ASSIGNMENTS: Shape = Shape::Array(&Shape::Object(&[
     m("assignment", Shape::Id),
@@ -649,11 +666,20 @@ const OWN_ASSIGNMENTS: Shape = Shape::Array(&Shape::Object(&[
 ]));
 
 /// One proposal of a call for its staff: "Proposal" plus its id, its
-/// state and its submitted title (`intake.queue`, `call.board`).
+/// state and its submitted title (`intake.queue`).
 const PROPOSAL_ROW: Shape = Shape::Object(&[
     m("proposal", Shape::Id),
     m("state", Shape::Enum(STATE_NAMES)),
     m("title", Shape::String),
+]);
+
+/// One proposal of the call board: the proposal row and whether its
+/// recorded stage 1 close passed (`call.board`; R-EV-01, NOTE 3).
+const BOARD_ROW: Shape = Shape::Object(&[
+    m("proposal", Shape::Id),
+    m("state", Shape::Enum(STATE_NAMES)),
+    m("title", Shape::String),
+    m("stage1_passed", Shape::Bool),
 ]);
 
 /// One logo slot of `tenant.branding.logos` (ADR-030): `null`, or the
@@ -816,6 +842,31 @@ const REQUEST_STATES: &[&str] = &[
     "CLOSED",
 ];
 
+/// The committee outcome on each milestone's deliverables of a payment
+/// request (R-PR-13). It names no reviewer.
+const DELIVERABLES: Shape = Shape::Array(&Shape::Object(&[
+    m("milestone", Shape::Id),
+    m(
+        "status",
+        Shape::Enum(&[
+            "open",
+            "accepted",
+            "not_required",
+            "changes_requested",
+            "rejected",
+            "unknown",
+        ]),
+    ),
+    m("acceptances", Shape::Int),
+    m("needed", Shape::Int),
+    m("accepted_by_me", Shape::Bool),
+    // The reason of a return or a rejection, for the grantee's team on
+    // the web only (I-86).
+    m("reason", Shape::Nullable(&Shape::String)),
+    // Whether the text store could not give that reason now.
+    m("reason_failed", Shape::Bool),
+]));
+
 /// One payment request with its lines (M5 lane L-API).
 const PAYMENT_REQUEST: Shape = Shape::Object(&[
     m("request", Shape::Id),
@@ -824,6 +875,8 @@ const PAYMENT_REQUEST: Shape = Shape::Object(&[
     m("kind", Shape::Enum(&["milestone", "hardship"])),
     m("submission_checks", Shape::Bool),
     m("acceptance_checks", Shape::Bool),
+    m("deliverables", DELIVERABLES),
+    m("milestones_accepted", Shape::Bool),
     m(
         "lines",
         Shape::Array(&Shape::Object(&[
@@ -872,6 +925,12 @@ const CONTRACT_VIEW: Shape = Shape::Object(&[
             m("digest", Shape::Nullable(&Shape::String)),
             m("open_changes", Shape::Array(&Shape::Int)),
         ])),
+    ),
+    // The applicant declaration a lead who still has to sign must make
+    // (R-SB-05, ADR-036 section 10).
+    opt(
+        "declaration",
+        Shape::Object(&[m("version", Shape::Int), m("text", Shape::String)]),
     ),
 ]);
 
@@ -1013,6 +1072,8 @@ pub const REPLIES: &[(&str, Shape)] = &[
     // Lane m5/polish-access (2026-11-12): what a line review needs, for
     // the assigned reviewer (R-PR-08, R-PR-01, I-32). The evidence the
     // lead gave per line, and no bank detail, account or paid sum (I-86).
+    // The FSTP coordinator reads it too (R-PR-14). `can_decide` says
+    // whether the caller has a review to give on it.
     (
         "payment.line_review_view",
         Shape::Object(&[
@@ -1022,6 +1083,8 @@ pub const REPLIES: &[(&str, Shape)] = &[
             m("kind", Shape::Enum(&["milestone", "hardship"])),
             m("submission_checks", Shape::Bool),
             m("acceptance_checks", Shape::Bool),
+            m("can_decide", Shape::Bool),
+            m("deliverables", DELIVERABLES),
             m(
                 "lines",
                 Shape::Array(&Shape::Object(&[
@@ -1042,7 +1105,7 @@ pub const REPLIES: &[(&str, Shape)] = &[
         Shape::Array(&Shape::Object(&[
             m(
                 "task",
-                Shape::Enum(&["review", "approve", "release", "confirm"]),
+                Shape::Enum(&["review", "accept", "approve", "release", "confirm"]),
             ),
             m("request", PAYMENT_REQUEST),
         ])),
@@ -1300,7 +1363,7 @@ pub const REPLIES: &[(&str, Shape)] = &[
     ),
     // I-17: "Proposal" plus its id, never a name.
     ("proposal.list_own", Shape::Array(&OWN_PROPOSAL)),
-    ("proposal.view", OWN_PROPOSAL),
+    ("proposal.view", OWN_PROPOSAL_VIEW),
     // I-17: no applicant identity.
     ("me.assignments", OWN_ASSIGNMENTS),
     // R-IR-01: the caller's IRC assignments, the same rows.
@@ -1412,7 +1475,7 @@ pub const REPLIES: &[(&str, Shape)] = &[
             m("proposals", Shape::Array(&PROPOSAL_ROW)),
         ]),
     ),
-    ("call.board", Shape::Array(&PROPOSAL_ROW)),
+    ("call.board", Shape::Array(&BOARD_ROW)),
     // Q9, R-CF-02: the title and the neutral summary, and nothing else.
     (
         "review.declaration_view",
@@ -2082,6 +2145,10 @@ pub const REPLIES: &[(&str, Shape)] = &[
                         ]),
                     ),
                     m("drill_seconds", Shape::Nullable(&Shape::Int)),
+                    // ADR-012, decided by Daniel on 2026-12-21: the counts of
+                    // the last passed drill.
+                    m("drill_lost_windows", Shape::Nullable(&Shape::Int)),
+                    m("drill_possible_deletions", Shape::Nullable(&Shape::Int)),
                     // ADR-028 record of lane `m10/witness-copy`: the witness copy.
                     m(
                         "witness_copy",

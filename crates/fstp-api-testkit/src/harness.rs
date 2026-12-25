@@ -313,16 +313,17 @@ const OPENS: i64 = 11 * DAY;
 const T_DRAFT: i64 = 12 * DAY;
 /// The cell clock of a world whose call is still open.
 const NOW_OPEN: i64 = 13 * DAY;
-/// The call deadline.
-const DEADLINE: i64 = 14 * DAY;
+/// The call deadline: over two months after the opening, the minimum of the
+/// Horizon Europe profile (P-81).
+const DEADLINE: i64 = 74 * DAY;
 /// The evaluation, after the deadline.
-const T_EVAL: i64 = 15 * DAY;
+const T_EVAL: i64 = 75 * DAY;
 /// The cell clock of a world whose call is closed.
-const NOW_CLOSED: i64 = 18 * DAY;
+const NOW_CLOSED: i64 = 78 * DAY;
 /// The first milestone start of every plan.
-const MILESTONE_START: i64 = 20 * DAY;
+const MILESTONE_START: i64 = 80 * DAY;
 /// The cell clock once execution started.
-const NOW_EXECUTING: i64 = 21 * DAY;
+const NOW_EXECUTING: i64 = 81 * DAY;
 /// The deadline of the future call of NOTE 7.
 const FUTURE_DEADLINE: i64 = 400 * DAY;
 
@@ -439,6 +440,7 @@ pub struct Targets {
     self_grants: BTreeMap<AccountId, u128>,
     /// M5 lane L-API: see `Reached`.
     contract: Option<u128>,
+    awaiting: Option<u128>,
     accepted: Option<u128>,
     approved: Option<u128>,
     amendment: Option<u128>,
@@ -1005,7 +1007,11 @@ pub fn request_body(op: &str, state: StateProfile, ids: &BodyIds) -> Result<Obje
         "me.mailbox.mark_read" => obj(vec![("message", s("notice.outcome:1"))]),
         "proposal.declare_affiliations" => obj(vec![("affiliations", s("SYNTHETIC AFFILIATIONS"))]),
         "proposal.state_birth_date" => obj(vec![("date_of_birth", s("1990-01-01"))]),
-        "proposal.submit" => obj(vec![("ethics", s("none")), ("notice_version", s("1"))]),
+        "proposal.submit" => obj(vec![
+            ("ethics", s("none")),
+            ("notice_version", s("1")),
+            ("declaration_version", s("1")),
+        ]),
         "stage2.answer" => obj(vec![("text", s("SYNTHETIC ANSWERS"))]),
         "stage2.revise" => obj(vec![("plan", dec(ids.plan.unwrap_or(1)))]),
         "negotiation.acknowledge_notice" => obj(vec![("notice_version", s("1"))]),
@@ -1108,6 +1114,7 @@ pub fn request_body(op: &str, state: StateProfile, ids: &BodyIds) -> Result<Obje
             obj(vec![("reason", s("SYNTHETIC REASON"))])
         }
         "payment.review_line" => obj(vec![("approved", s("100.00")), ("currency", s("EUR"))]),
+        "payment.decide_deliverables" => obj(vec![("outcome", obj(vec![("type", s("Accepted"))]))]),
         "payment.resubmit" => obj(vec![
             ("kind", obj(vec![("type", s("Milestone"))])),
             ("currency", s("EUR")),
@@ -1176,7 +1183,11 @@ fn request_of(cell: &Cell, w: &Built, session: Option<u128>) -> Result<Request, 
             Some(name) => {
                 let v = match (name, cell.op) {
                     // M5 lane L-API: the approval names the ACCEPTED request,
+                    // the milestone acceptance (R-PR-14) the one that waits for it,
                     // the release the PAYMENT_APPROVED one.
+                    ("request", "payment.accept_milestones") => {
+                        w.targets.awaiting.unwrap_or(1).to_string()
+                    }
                     ("request", "payment.approve") => w.targets.accepted.unwrap_or(1).to_string(),
                     ("request", "payment.release") => w.targets.approved.unwrap_or(1).to_string(),
                     ("binding", "roles.reinstate") => w
@@ -2023,7 +2034,7 @@ fn pending_narratives(seed: &Seeder, p: ProgrammeId) -> Result<Vec<String>, Stri
     let template = fstp_programme::shipped_templates()
         .map_err(|e| format!("templates: {e:?}"))?
         .into_iter()
-        .find(|t| t.id == fstp_programme::SUPERSAFE_TEMPLATE && t.version.get() == 1)
+        .find(|t| t.id == fstp_programme::SUPERSAFE_TEMPLATE)
         .ok_or("no SuperSAFE template")?;
     let state = seed.ports.engine.state();
     let d = state
@@ -2491,7 +2502,10 @@ struct Reached {
     report: Option<u128>,
     request: Option<u128>,
     line: Option<u128>,
-    /// A request whose lines were accepted, and one approved for payment.
+    /// A request whose deliverables are accepted and whose milestones wait
+    /// for the coordinator (R-PR-14), one whose milestones are accepted,
+    /// and one approved for payment.
+    awaiting: Option<u128>,
     accepted: Option<u128>,
     approved: Option<u128>,
 }
@@ -2867,6 +2881,7 @@ pub fn build(key: WorldKey) -> Result<Built, String> {
         report: reached.report,
         request: reached.request,
         line: reached.line,
+        awaiting: reached.awaiting,
         accepted: reached.accepted,
         approved: reached.approved,
         document: erasable_document(&seed.ports.engine.state()),
@@ -3284,7 +3299,11 @@ fn submit(seed: &mut Seeder, lead: AccountId, x: ProposalId) -> Result<(), Strin
         lead,
         ApiMethod::Post,
         &format!("/proposals/{}/submission", x.raw()),
-        &obj(vec![("ethics", s("none")), ("notice_version", s("1"))]),
+        &obj(vec![
+            ("ethics", s("none")),
+            ("notice_version", s("1")),
+            ("declaration_version", s("1")),
+        ]),
     )?;
     Ok(())
 }
@@ -3881,9 +3900,11 @@ fn m5_granted(
     Ok(())
 }
 
-/// M5 lane L-API: an IN_EXECUTION world holds three payment requests of
-/// the lead: one under review, one whose line the assigned reviewer
-/// accepted, and one the finance approver approved for payment.
+/// M5 lane L-API: an IN_EXECUTION world holds four payment requests of
+/// the lead: one under review, one whose line and deliverables the
+/// assigned reviewer accepted and whose milestones wait for the
+/// coordinator (R-PR-14), one whose milestones the coordinator accepted,
+/// and one the finance approver approved for payment.
 fn m5_executing(
     seed: &mut Seeder,
     x: ProposalId,
@@ -3898,7 +3919,7 @@ fn m5_executing(
     let (r, line) = m5_request(seed, x, milestone)?;
     reached.request = Some(r.raw());
     reached.line = Some(line.raw());
-    for stage in 1..=2u8 {
+    for stage in 0..=2u8 {
         let (r, line) = m5_request(seed, x, milestone)?;
         m5_checks(seed, r, line, fstp_domain::payment::CheckPhase::Acceptance)?;
         seed.by(
@@ -3914,6 +3935,25 @@ fn m5_executing(
                 reason: None,
             },
         )?;
+        // R-PR-13, I-98: the assigned reviewer accepts the deliverables, so
+        // finance may approve. The reviewer is neither approver nor
+        // releaser (SoD-19).
+        seed.by(
+            REVIEWER,
+            Core::DecideDeliverables {
+                request: r,
+                milestone,
+                outcome: fstp_domain::payment::DeliverableOutcome::Accepted,
+            },
+        )?;
+        if stage == 0 {
+            reached.awaiting = Some(r.raw());
+            continue;
+        }
+        // R-PR-14, I-99: the FSTP coordinator accepts the milestones, so
+        // finance may approve. The coordinator neither approves nor
+        // releases (SoD-20).
+        seed.by(COORD, Core::AcceptMilestones { request: r })?;
         if stage == 1 {
             reached.accepted = Some(r.raw());
         } else {
@@ -4991,7 +5031,7 @@ mod tests {
     fn t_authz_matrix_harness_days_are_calendar_days() {
         assert_eq!(day_of(0), "1970-01-01");
         assert_eq!(day_of(31 * DAY), "1970-02-01");
-        assert_eq!(day_of(MILESTONE_START), "1970-01-21");
+        assert_eq!(day_of(MILESTONE_START), "1970-03-22");
     }
 
     /// I-87, R-PB-04, M4 design section 3.10 "Routes": the web channels
@@ -5230,9 +5270,10 @@ mod m5_api_tests {
         seed.ports.engine.state().core.payments().status(r)
     }
 
-    /// R-PR-01, I-05, I-31, I-33, I-86, M5 exit "a call cycle runs through
-    /// to PAID": a milestone claim of the lead runs through the checks,
-    /// line review by the assigned reviewer, approval, release after the
+    /// R-PR-01, R-PR-14, I-05, I-31, I-33, I-86, I-99, M5 exit "a call cycle
+    /// runs through to PAID": a milestone claim of the lead runs through the
+    /// checks, line review by the assigned reviewer, the coordinator's
+    /// milestone acceptance, approval, release after the
     /// bank hold and the paid confirmation, each through the API. Every
     /// new read is scanned for identity and bank values on the way.
     #[test]
@@ -5301,6 +5342,59 @@ mod m5_api_tests {
         )
         .unwrap();
         assert_eq!(status(&seed, r), Some(RequestStatus::Accepted));
+        // R-PR-13, I-98: finance approval waits for the deliverables, which
+        // the reviewer still has in the queue; the lead cannot decide them.
+        let approval = format!("/payment-requests/{}/approval", r.raw());
+        let refused = seed
+            .api(FINANCE, POST, &approval, &obj(vec![]))
+            .expect_err("I-98: approval before accepted deliverables");
+        assert!(refused.contains("I-98"), "{refused}");
+        let q = read(&mut seed, REVIEWER, "/me/payment-queue");
+        assert!(q.to_compact().contains(r#""review""#), "{}", q.to_compact());
+        let deliverables = format!(
+            "/payment-requests/{}/milestones/{}/deliverables",
+            r.raw(),
+            milestone.raw()
+        );
+        let accepted = obj(vec![("outcome", obj(vec![("type", s("Accepted"))]))]);
+        assert!(seed.api(LEAD, POST, &deliverables, &accepted).is_err());
+        seed.api(REVIEWER, POST, &deliverables, &accepted).unwrap();
+        let rows = read(
+            &mut seed,
+            LEAD,
+            &format!("/grants/{}/payment-requests", x.raw()),
+        );
+        assert!(
+            rows.to_compact().contains(r#""status":"accepted""#),
+            "R-PR-13: the grantee sees the outcome: {}",
+            rows.to_compact()
+        );
+        // R-PR-14, I-99: then finance waits for the FSTP coordinator, who
+        // has the request in the queue and alone accepts the milestones.
+        let refused = seed
+            .api(FINANCE, POST, &approval, &obj(vec![]))
+            .expect_err("I-99: approval before the milestone acceptance");
+        assert!(refused.contains("I-99"), "{refused}");
+        let q = read(&mut seed, COORD, "/me/payment-queue");
+        assert!(q.to_compact().contains(r#""accept""#), "{}", q.to_compact());
+        let acceptance = format!("/payment-requests/{}/milestone-acceptance", r.raw());
+        for who in [LEAD, FINANCE, REVIEWER] {
+            assert!(
+                seed.api(who, POST, &acceptance, &obj(vec![])).is_err(),
+                "R-PR-14: {who:?} is no coordinator"
+            );
+        }
+        seed.api(COORD, POST, &acceptance, &obj(vec![])).unwrap();
+        let rows = read(
+            &mut seed,
+            LEAD,
+            &format!("/grants/{}/payment-requests", x.raw()),
+        );
+        assert!(
+            rows.to_compact().contains(r#""milestones_accepted":true"#),
+            "R-PR-14: the grantee sees the acceptance: {}",
+            rows.to_compact()
+        );
         seed.api(
             FINANCE,
             POST,
@@ -5376,6 +5470,35 @@ mod m5_api_tests {
         );
     }
 
+    /// The fake wallet and QTSP, with the name of each call in order.
+    struct CountingPort {
+        inner: fstp_contract::fake::FakeTrustServices,
+        calls: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    }
+
+    impl fstp_contract::SignaturePort for CountingPort {
+        fn certificate_chain(
+            &self,
+            route: fstp_contract::Route,
+            signer: &fstp_contract::SignerRef,
+            at: i64,
+        ) -> Result<Vec<Vec<u8>>, fstp_contract::SignatureError> {
+            self.calls.lock().unwrap().push("certificate_chain");
+            self.inner.certificate_chain(route, signer, at)
+        }
+
+        fn sign(
+            &self,
+            route: fstp_contract::Route,
+            signer: &fstp_contract::SignerRef,
+            signed_attributes: &[u8],
+            at: i64,
+        ) -> Result<Vec<u8>, fstp_contract::SignatureError> {
+            self.calls.lock().unwrap().push("sign");
+            self.inner.sign(route, signer, signed_attributes, at)
+        }
+    }
+
     /// I-30, R-CT-01, R-CT-04, R-NG-03, R-RP-03, R-RP-04, I-44: from
     /// NEGOTIATION, the amount is determined, accepted and approved; the
     /// contract is drafted, a clause change agreed, sent and signed by
@@ -5393,10 +5516,14 @@ mod m5_api_tests {
         // X.509 validity needs a calendar instant: 2027-01-01T00:00:00Z.
         seed.at(1_798_761_600 * SECOND);
         let fake = fstp_contract::fake::FakeTrustServices::new(seed.now / SECOND).unwrap();
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
         let trust = fake.trusted_list();
         seed.core = Arc::new(fstp_api_core::port::api_core_with_signing(
             seed.ports.clone(),
-            Box::new(fake),
+            Box::new(CountingPort {
+                inner: fake,
+                calls: calls.clone(),
+            }),
             Box::new(trust),
         ));
         seed.api(
@@ -5475,14 +5602,60 @@ mod m5_api_tests {
             )
             .is_err()
         );
-        seed.api(
-            LEAD,
-            POST,
-            &format!("/contracts/{k}/signature"),
-            &obj(vec![("route", s("wallet_qes"))]),
-        )
-        .unwrap();
-        let pending = read(&mut seed, LEAD, &format!("/grants/{}/contract", x.raw()));
+        // `contracts.md` Declaration at signature (R-CT-02): the lead is
+        // refused without the declaration, and with one confirmed for
+        // another version, and nothing is signed.
+        let sign_lead = |seed: &mut Seeder, declaration: Option<u32>| {
+            let mut body = vec![("route", s("wallet_qes"))];
+            if let Some(n) = declaration {
+                body.push((
+                    "declaration",
+                    obj(vec![("version", int(n)), ("wording", int(1))]),
+                ));
+            }
+            seed.api(LEAD, POST, &format!("/contracts/{k}/signature"), &obj(body))
+        };
+        for declaration in [None, Some(2)] {
+            let e = sign_lead(&mut seed, declaration).expect_err("refused");
+            assert!(e.contains("\"declaration\""), "{declaration:?}: {e}");
+        }
+        // R-SB-05: the declaration names the wording version that
+        // `contract.view` sends. None, 0 and an unknown one are refused.
+        for wording in [
+            vec![],
+            vec![("wording", int(0))],
+            vec![("wording", int(2))],
+            vec![("wording", int(u32::MAX))],
+        ] {
+            let mut d = vec![("version", int(1))];
+            d.extend(wording);
+            let body = obj(vec![("route", s("wallet_qes")), ("declaration", obj(d))]);
+            let r = seed.api(LEAD, POST, &format!("/contracts/{k}/signature"), &body);
+            assert!(r.is_err(), "a declaration without a known wording: {r:?}");
+        }
+        // Each refusal came before the signature port was asked.
+        let port = || calls.lock().unwrap().clone();
+        assert_eq!(port(), Vec::<&str>::new());
+        let view = read(&mut seed, LEAD, &format!("/grants/{}/contract", x.raw()));
+        assert!(
+            !view.to_compact().contains("\"signed\":true"),
+            "nothing is signed: {}",
+            view.to_compact()
+        );
+        // The lead who has to sign reads the text and version of the
+        // submission, and nobody else does.
+        let declaration = |v: &Value| v.as_object().and_then(|o| o.get("declaration")).cloned();
+        let shown = declaration(&view).unwrap();
+        let shown = shown.as_object().unwrap();
+        assert_eq!(shown.get("version"), Some(&int(1)));
+        let text = shown.get("text").and_then(Value::as_str).unwrap();
+        assert!(text.starts_with("Wording pending legal review."), "{text}");
+        let path = format!("/grants/{}/contract", x.raw());
+        assert_eq!(declaration(&read(&mut seed, PM, &path)), None);
+        sign_lead(&mut seed, Some(1)).unwrap();
+        assert_eq!(port(), ["certificate_chain", "sign"]);
+        let pending = read(&mut seed, LEAD, &path);
+        assert_eq!(declaration(&pending), None, "signed, so nothing to declare");
         if pending.to_compact().contains("\"guardian\"") {
             seed.api(
                 GUARDIAN,
@@ -5542,6 +5715,10 @@ mod m5_api_tests {
     }
 }
 
+/// R-PR-13, I-98: the committee outcome on deliverables on the matrix
+/// worlds (`payment-requests.md` Deliverable acceptance).
+#[cfg(test)]
+mod deliverables_tests;
 /// The M5 reads follow-up through the API (`docs/handoff/m5-ui.md`).
 #[cfg(test)]
 #[path = "harness_m5_reads.rs"]

@@ -171,7 +171,7 @@ use fstp_domain::id::{
 };
 use fstp_domain::oracle::Query;
 use fstp_domain::policy::{ReadAccess, ReviewerAnonymity};
-use fstp_domain::proposal::{EthicsDeclaration, NoticeVersion, PlanOrigin};
+use fstp_domain::proposal::{ApplicantDeclaration, EthicsDeclaration, NoticeVersion, PlanOrigin};
 use fstp_domain::record::{
     AssignmentReleased, BindingEnded, ConflictDeclared, ConflictDetected, ContentRead, Declared,
     Record, Transitioned,
@@ -242,6 +242,10 @@ pub struct RefPolicy {
     pub p38: BTreeMap<OrganisationId, ProximityListId>,
 }
 
+/// The wording version of the applicant declaration shown at submission
+/// (R-SB-05, ADR-036 section 10), stated here apart from production.
+const SHOWN_DECLARATION: u32 = 1;
+
 /// A call's dates and publication, as the review reference sees them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RefCallDates {
@@ -255,6 +259,9 @@ pub struct RefCallDates {
     pub seq: Option<u32>,
     /// The policy version frozen at publication.
     pub policy: Option<PolicyVersionId>,
+    /// Whether its publication froze rules that ask each submission for
+    /// the applicant declaration (R-SB-05).
+    pub declares: bool,
 }
 
 /// One proposal's life as the review reference sees it.
@@ -294,6 +301,8 @@ pub struct RefSubmission {
     pub ethics: EthicsDeclaration,
     /// The notice version (R-NG-06).
     pub notice: NoticeVersion,
+    /// The applicant declaration (R-SB-05).
+    pub declaration: Option<ApplicantDeclaration>,
 }
 
 /// Where an assignment stands.
@@ -697,6 +706,7 @@ impl RevView {
                         deadline: *deadline,
                         seq: None,
                         policy: None,
+                        declares: false,
                     },
                 );
             }
@@ -714,7 +724,11 @@ impl RevView {
                 c.deadline = *deadline;
             }
             Record::CallPublished {
-                call, policy, seq, ..
+                call,
+                policy,
+                seq,
+                rules,
+                ..
             } => {
                 let c = self
                     .calls
@@ -722,6 +736,8 @@ impl RevView {
                     .ok_or_else(|| format!("unknown call {call:?} published"))?;
                 c.seq = Some(seq.get());
                 c.policy = Some(*policy);
+                // Version 4 of the rules brought the applicant declaration.
+                c.declares = rules.is_some_and(|r| r.0 >= 4);
             }
             Record::BindingGranted(g) => {
                 if let Some(o) = g.organisation {
@@ -787,6 +803,7 @@ impl RevView {
                 plan,
                 ethics,
                 notice,
+                declaration,
             } => {
                 if !self.proposals.contains_key(proposal) {
                     return Err(format!("unknown proposal {proposal:?} submitted"));
@@ -797,6 +814,7 @@ impl RevView {
                         plan: *plan,
                         ethics: *ethics,
                         notice: *notice,
+                        declaration: *declaration,
                     },
                 );
             }
@@ -1175,7 +1193,12 @@ pub fn verdict(
                 Verdict::Unjudged
             }
         }
-        Command::Submit { proposal, plan, .. } => {
+        Command::Submit {
+            proposal,
+            plan,
+            declaration,
+            ..
+        } => {
             let Some(life) = rev.proposals.get(proposal) else {
                 return refuse("unknown proposal");
             };
@@ -1190,6 +1213,13 @@ pub fn verdict(
             };
             if c.seq.is_none() || now < c.opens || now >= c.deadline {
                 return refuse("call not open");
+            }
+            match declaration {
+                None if c.declares => return refuse("applicant declaration missing (R-SB-05)"),
+                Some(d) if d.wording.0 != SHOWN_DECLARATION => {
+                    return refuse("declaration version not shown (R-SB-05)");
+                }
+                _ => {}
             }
             let Some(p) = rev.plans.get(plan) else {
                 return refuse("unknown plan");
@@ -1881,12 +1911,14 @@ pub fn expected(
             plan,
             ethics,
             notice,
+            declaration,
         } => audit(vec![
             Record::Submitted {
                 proposal: *proposal,
                 plan: *plan,
                 ethics: *ethics,
                 notice: *notice,
+                declaration: *declaration,
             },
             Record::Transitioned(Transitioned {
                 proposal: *proposal,

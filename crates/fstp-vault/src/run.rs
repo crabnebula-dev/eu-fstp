@@ -42,6 +42,7 @@ use crate::service::{self, VaultHandle, VaultParts};
 use fstp_backup::keyfile;
 use fstp_backup::snapshot::{SnapshotKey, SnapshotOwner, Snapshots};
 use fstp_keys::erasure::Phase;
+use fstp_witness::config::RestoreDeclarations;
 
 /// The environment variable that names the configuration file.
 pub const CONFIG_ENV: &str = "FSTP_VAULT_CONFIG";
@@ -296,8 +297,9 @@ pub const DECLARATION_KEYS_FILE: &str = "restore-declaration-keys";
 ///
 /// [`VaultError::Config`] naming the file.
 pub fn read_declaration_keys(cfg: &VaultConfig) -> Result<Vec<Vec<u8>>, VaultError> {
-    if !cfg.control_plane_declarations {
-        return Ok(Vec::new());
+    match cfg.restore_declarations {
+        RestoreDeclarations::WitnessKey => return Ok(Vec::new()),
+        RestoreDeclarations::ControlPlane => {}
     }
     let bytes = std::fs::read(cfg.credentials_dir.join(DECLARATION_KEYS_FILE))
         .map_err(|_| cfg_err(DECLARATION_KEYS_FILE))?;
@@ -1355,7 +1357,7 @@ mod tests {
             crate::config::decode_config(crate::config::tests::text(|s| s).as_bytes()).unwrap();
         cfg.credentials_dir = dir.clone();
         assert_eq!(read_declaration_keys(&cfg), Ok(Vec::new()), "witness_key");
-        cfg.control_plane_declarations = true;
+        cfg.restore_declarations = RestoreDeclarations::ControlPlane;
         let refused = Err(VaultError::Config(DECLARATION_KEYS_FILE));
         assert_eq!(read_declaration_keys(&cfg), refused, "no file");
         let file = dir.join(DECLARATION_KEYS_FILE);

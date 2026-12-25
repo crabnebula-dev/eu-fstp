@@ -127,6 +127,13 @@ fn review_i85_confirmed_submission_binds_the_plan_shown() {
         ("proposal", Value::from(p.raw().to_string())),
         ("ethics", ethics),
         ("notice", Value::Number(fstp_json::Number::from(1u32))),
+        (
+            "declaration",
+            object(vec![(
+                "wording",
+                Value::Number(fstp_json::Number::from(1u32)),
+            )]),
+        ),
     ]);
     let r = c.mcp(
         &token,
@@ -187,6 +194,7 @@ fn review_r_sb_01_page_submission_takes_the_ledger_plan() {
     let body = object(vec![
         ("ethics", Value::from("none")),
         ("notice_version", Value::from("1")),
+        ("declaration_version", Value::from("1")),
     ]);
     let r = c.web(
         &lead,
@@ -273,6 +281,7 @@ fn i21_r_cf_02_submitted_content_survives_a_restart() {
     let submission = object(vec![
         ("ethics", Value::from("none")),
         ("notice_version", Value::from("1")),
+        ("declaration_version", Value::from("1")),
     ]);
     let r = c.web(
         &lead,

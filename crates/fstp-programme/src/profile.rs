@@ -14,15 +14,26 @@
 use std::num::NonZeroU16;
 
 use fstp_domain::policy::{FunderProfileRef, OpaqueValue};
+use fstp_domain::time::Months;
 use fstp_money::Currency;
 
 use crate::kinds::{FlowDownObligation, ProfileRef};
 use crate::spec::{FieldId, FieldValue, ProgrammeSpec};
 use crate::value::{Codec, Token};
 
+/// The prefix of every tenant-owned funder profile id, as
+/// `fstp_tenant::TENANT_PROFILE_PREFIX` writes it.
+pub(crate) const TENANT_PREFIX: &str = "tenant-";
+
 /// The obligations every contract passes on under the Horizon Europe
 /// profile (`02-domain/contracts.md`, I-49).
 const HORIZON_EUROPE_FLOW_DOWN: &[FlowDownObligation] = FlowDownObligation::ALL;
+
+/// The minimum call open period under the Horizon Europe profile (P-81):
+/// the SuperSAFE FSTP process keeps each call open for at least two
+/// months (issue #102).
+/// TODO(legal): cite the source rule and confirm the value and its unit.
+const HORIZON_EUROPE_MIN_OPEN_PERIOD: Months = Months::new(2);
 
 /// Version 1, which version 2 replaces (ADR-036 section 8).
 const VERSION_1: NonZeroU16 = NonZeroU16::MIN;
@@ -41,6 +52,7 @@ pub struct FunderProfile {
     version: NonZeroU16,
     currency: Currency,
     flow_down: &'static [FlowDownObligation],
+    min_open_period: Months,
 }
 
 impl FunderProfile {
@@ -52,6 +64,7 @@ impl FunderProfile {
             version: VERSION_2,
             currency: Currency::Eur,
             flow_down: HORIZON_EUROPE_FLOW_DOWN,
+            min_open_period: HORIZON_EUROPE_MIN_OPEN_PERIOD,
         }
     }
 
@@ -63,6 +76,7 @@ impl FunderProfile {
             version: VERSION_1,
             currency: Currency::Eur,
             flow_down: HORIZON_EUROPE_FLOW_DOWN,
+            min_open_period: HORIZON_EUROPE_MIN_OPEN_PERIOD,
         }
     }
 
@@ -93,6 +107,20 @@ impl FunderProfile {
             .then_some(current)
     }
 
+    /// The shipped profile whose limits bind a policy with the P-53 value
+    /// `r`: [`FunderProfile::for_policy_ref`], and the shipped profile for
+    /// a tenant-owned copy, which compiles under it ([`crate::compile`]).
+    /// `None` for a value that names no such profile.
+    pub(crate) fn governing(r: &FunderProfileRef) -> Option<FunderProfile> {
+        FunderProfile::for_policy_ref(r).or_else(|| {
+            let v = fstp_json::parse_str(r.0.as_str()).ok()?;
+            ProfileRef::decode(&v, Currency::Eur)
+                .ok()
+                .filter(|p| p.profile.as_str().starts_with(TENANT_PREFIX))
+                .map(|_| FunderProfile::horizon_europe())
+        })
+    }
+
     /// Whether this profile replaces the pin `r`: Horizon Europe version 2
     /// replaces version 1 (ADR-036 section 8). A spec that pins a replaced
     /// version compiles under this profile and moves to
@@ -115,12 +143,21 @@ impl FunderProfile {
         self.flow_down
     }
 
+    /// The minimum call open period (P-81): the value a new programme starts
+    /// with and the shortest one it may set (David, 2026-12-17).
+    pub const fn min_open_period(&self) -> Months {
+        self.min_open_period
+    }
+
     /// The policy value a gap in `field` compiles to. P-53 compiles to this
-    /// profile's reference. Every other gap gets a neutral placeholder that
-    /// nobody chose, and the gap stays a validation failure (`FieldUnset`).
+    /// profile's reference, and P-81 to its minimum call open period, so a
+    /// gap never lowers the minimum (issue #102). Every other gap gets a
+    /// neutral placeholder that nobody chose. Every gap stays a validation
+    /// failure (`FieldUnset`).
     pub fn placeholder(&self, field: FieldId, currency: Currency) -> Option<FieldValue> {
         match field {
             FieldId::P53 => Some(FieldValue::P53(self.reference())),
+            FieldId::P81 => Some(FieldValue::P81(self.min_open_period)),
             other => FieldValue::placeholder(other, currency),
         }
     }

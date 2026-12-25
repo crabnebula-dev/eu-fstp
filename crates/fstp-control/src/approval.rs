@@ -15,8 +15,11 @@
 //!
 //! Every approval, refused request, custody call, erasure step and run is
 //! logged in the book, with the job digest and staff references only.
-//! Interim, pending Daniel: the log stays in memory until `cp.job` rows
-//! are written (ADR-011 record of lane m3/erase-cell).
+//! The book reports each change as a [`BookChange`], and
+//! [`crate::jobstore`] writes the changes to the `cp` database, so a
+//! restart keeps the log, the admitted jobs and the open approvals
+//! (ADR-012 "Decisions of 2026-12-21" item 8; ADR-011 record of
+//! 2026-12-21).
 //!
 //! # Batch approvals (ADR-004 "Decided by Daniel, 2026-11-15 (late)")
 //!
@@ -121,6 +124,33 @@ pub enum DestructiveJob {
 }
 
 impl DestructiveJob {
+    /// The job kind.
+    pub fn kind(&self) -> JobKind {
+        match self {
+            DestructiveJob::EraseCell { .. } => JobKind::EraseCell,
+            DestructiveJob::Pgagent(_) => JobKind::Pgagent,
+            DestructiveJob::DeclareRestore { .. } => JobKind::DeclareRestore,
+        }
+    }
+
+    /// The cluster of an agent job.
+    pub fn cluster(&self) -> Option<ClusterId> {
+        match self {
+            DestructiveJob::Pgagent(a) => Some(a.cluster),
+            DestructiveJob::EraseCell { .. } | DestructiveJob::DeclareRestore { .. } => None,
+        }
+    }
+
+    /// The cell of a cell erasure or a restore declaration.
+    pub fn cell(&self) -> Option<CellId> {
+        match self {
+            DestructiveJob::EraseCell { cell } | DestructiveJob::DeclareRestore { cell, .. } => {
+                Some(*cell)
+            }
+            DestructiveJob::Pgagent(_) => None,
+        }
+    }
+
     /// The destructive agent job `job` on `cluster`.
     ///
     /// # Errors
@@ -414,21 +444,112 @@ impl ApprovedJob {
     }
 }
 
-#[derive(Clone, Debug)]
-struct Approval {
-    /// The jobs this approval still admits: one job, or the jobs of a
-    /// batch that have not run yet.
-    open: Vec<JobDigest>,
-    staff: StaffRef,
-    at: i64,
-    evidence: Option<ApprovalEvidence>,
+/// The kind of a destructive job: the kind octet of its digest, and the
+/// `kind` of its `cp.job` row (ADR-011).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum JobKind {
+    /// `erase-cell`.
+    EraseCell,
+    /// A destructive `fstp-pgagent` job.
+    Pgagent,
+    /// `declare-restore`.
+    DeclareRestore,
 }
 
-/// The approvals that wait for their job, and the log.
+impl JobKind {
+    /// The kind octet, 1 to 3.
+    pub const fn code(self) -> u8 {
+        match self {
+            JobKind::EraseCell => KIND_ERASE_CELL,
+            JobKind::Pgagent => KIND_PGAGENT,
+            JobKind::DeclareRestore => KIND_DECLARE_RESTORE,
+        }
+    }
+
+    /// The kind of the octet `code`, if any.
+    pub const fn from_code(code: u8) -> Option<JobKind> {
+        match code {
+            KIND_ERASE_CELL => Some(JobKind::EraseCell),
+            KIND_PGAGENT => Some(JobKind::Pgagent),
+            KIND_DECLARE_RESTORE => Some(JobKind::DeclareRestore),
+            _ => None,
+        }
+    }
+}
+
+/// An admitted job, as its `cp.job` row records it (ADR-011, ADR-012
+/// "Decisions of 2026-12-21" item 8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JobRecord {
+    /// A random id of the admission.
+    pub id: [u8; 16],
+    /// The job digest.
+    pub digest: JobDigest,
+    /// The job kind.
+    pub kind: JobKind,
+    /// The cluster of an agent job.
+    pub cluster: Option<ClusterId>,
+    /// The cell of a cell erasure or a restore declaration.
+    pub cell: Option<CellId>,
+    /// The requester, then the second approver.
+    pub approvers: [StaffRef; 2],
+    /// When the job was admitted, in seconds.
+    pub at: i64,
+}
+
+/// An approval that still admits a job: one job, or the jobs of a batch
+/// that have not run yet. A restart keeps it through
+/// [`ApprovalBook::restored`] (ADR-012 "Decisions of 2026-12-21" item 8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenApproval {
+    /// A random id of the approval.
+    pub id: [u8; 16],
+    /// The digests of the jobs it still admits.
+    pub open: Vec<JobDigest>,
+    /// The approver.
+    pub staff: StaffRef,
+    /// When the approval was given, in seconds.
+    pub at: i64,
+    /// What the approver signed, when the approval came through a passkey
+    /// ceremony.
+    pub evidence: Option<ApprovalEvidence>,
+}
+
+/// One change of the book, in the order it happened. A store writes the
+/// changes before the caller acts on the result, so a restart keeps the
+/// open approvals and the record of every job (ADR-012 "Decisions of
+/// 2026-12-21" item 8, decided by Daniel on 2026-12-21, option c).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BookChange {
+    /// A new open approval.
+    Approved(OpenApproval),
+    /// An approval admitted the job `digest` and no longer admits it.
+    Spent {
+        /// The approval.
+        approval: [u8; 16],
+        /// The job.
+        digest: JobDigest,
+    },
+    /// The book dropped its oldest approval to stay within
+    /// [`MAX_APPROVALS`].
+    Dropped([u8; 16]),
+    /// A job was admitted.
+    Admitted(JobRecord),
+    /// An event of the log.
+    Logged(ApprovalEvent),
+}
+
+/// The approvals that wait for their job, the log since the start, and
+/// the changes not yet taken by a store.
 #[derive(Debug, Default)]
 pub struct ApprovalBook {
-    open: Vec<Approval>,
+    open: Vec<OpenApproval>,
     log: Vec<ApprovalEvent>,
+    changes: Vec<BookChange>,
+}
+
+fn random_id() -> Result<[u8; 16], ControlError> {
+    fstp_crypto::random_array().map_err(|_| ControlError::Job("no random id"))
 }
 
 fn fresh(at: i64, now: i64) -> bool {
@@ -441,7 +562,8 @@ impl ApprovalBook {
     ///
     /// # Errors
     ///
-    /// None yet. The result keeps room for a persisted book.
+    /// [`ControlError::Job`] when no random id for the approval can be
+    /// drawn.
     pub fn approve(
         &mut self,
         staff: StaffRef,
@@ -456,7 +578,8 @@ impl ApprovalBook {
     ///
     /// # Errors
     ///
-    /// None yet. The result keeps room for a persisted book.
+    /// [`ControlError::Job`] when no random id for the approval can be
+    /// drawn.
     pub fn approve_with_evidence(
         &mut self,
         staff: StaffRef,
@@ -475,16 +598,14 @@ impl ApprovalBook {
         evidence: Option<ApprovalEvidence>,
     ) -> Result<(), ControlError> {
         let digest = job_digest(job);
-        if self.open.len() >= MAX_APPROVALS {
-            self.open.remove(0);
-        }
-        self.open.push(Approval {
+        self.open_approval(OpenApproval {
+            id: random_id()?,
             open: vec![digest],
             staff,
             at,
             evidence,
         });
-        self.log.push(ApprovalEvent::Approved { digest, staff, at });
+        self.logged(ApprovalEvent::Approved { digest, staff, at });
         Ok(())
     }
 
@@ -505,16 +626,14 @@ impl ApprovalBook {
         if evidence.batch.as_ref() != Some(batch) {
             return Err(ControlError::Job("evidence of another batch"));
         }
-        if self.open.len() >= MAX_APPROVALS {
-            self.open.remove(0);
-        }
-        self.open.push(Approval {
+        self.open_approval(OpenApproval {
+            id: random_id()?,
             open: batch.digests().to_vec(),
             staff,
             at,
             evidence: Some(evidence),
         });
-        self.log.push(ApprovalEvent::ApprovedBatch {
+        self.logged(ApprovalEvent::ApprovedBatch {
             batch: batch.digest(),
             jobs: u8::try_from(batch.digests().len()).unwrap_or(u8::MAX),
             staff,
@@ -531,6 +650,8 @@ impl ApprovalBook {
     /// [`ControlError::ApprovalRequired`] unless the requester and a
     /// second, distinct staff member each hold a fresh approval of the
     /// digest. A refusal consumes nothing.
+    /// [`ControlError::Job`] when no random id for the job record can be
+    /// drawn; that consumes nothing either.
     pub fn take(
         &mut self,
         requester: StaffRef,
@@ -538,7 +659,7 @@ impl ApprovalBook {
         now: i64,
     ) -> Result<ApprovedJob, ControlError> {
         let digest = job_digest(job);
-        let counted: Vec<&Approval> = self
+        let counted: Vec<&OpenApproval> = self
             .open
             .iter()
             .filter(|a| a.open.contains(&digest) && fresh(a.at, now))
@@ -562,14 +683,30 @@ impl ApprovalBook {
                     (Some(a), Some(b)) => Some(Box::new([a, b])),
                     _ => None,
                 };
+                let id = random_id()?;
                 // Each approval admits this job once. A batch approval
                 // stays for the batch's other jobs.
                 for a in &mut self.open {
-                    a.open.retain(|d| *d != digest);
+                    if a.open.contains(&digest) {
+                        a.open.retain(|d| *d != digest);
+                        self.changes.push(BookChange::Spent {
+                            approval: a.id,
+                            digest,
+                        });
+                    }
                 }
                 self.open.retain(|a| !a.open.is_empty());
                 let approvers = [requester, other];
-                self.log.push(ApprovalEvent::Ran {
+                self.changes.push(BookChange::Admitted(JobRecord {
+                    id,
+                    digest,
+                    kind: job.kind(),
+                    cluster: job.cluster(),
+                    cell: job.cell(),
+                    approvers,
+                    at: now,
+                }));
+                self.logged(ApprovalEvent::Ran {
                     digest,
                     approvers,
                     at: now,
@@ -583,7 +720,7 @@ impl ApprovalBook {
                 })
             }
             _ => {
-                self.log.push(ApprovalEvent::Refused {
+                self.logged(ApprovalEvent::Refused {
                     digest,
                     requester,
                     at: now,
@@ -595,7 +732,7 @@ impl ApprovalBook {
 
     /// Logs a custody call of an admitted job, before the call.
     pub fn log_custody_call(&mut self, job: &ApprovedJob, request: [u8; 16], at: i64) {
-        self.log.push(ApprovalEvent::CustodyCall {
+        self.logged(ApprovalEvent::CustodyCall {
             digest: job.digest,
             request,
             at,
@@ -604,16 +741,65 @@ impl ApprovalBook {
 
     /// Logs a finished step of an admitted cell erasure.
     pub fn log_step(&mut self, job: &ApprovedJob, step: ErasureStep, at: i64) {
-        self.log.push(ApprovalEvent::Step {
+        self.logged(ApprovalEvent::Step {
             digest: job.digest,
             step,
             at,
         });
     }
 
-    /// The log, oldest first.
+    /// The log since this book was made, oldest first. A store keeps the
+    /// log of earlier runs ([`BookChange::Logged`]).
     pub fn log(&self) -> &[ApprovalEvent] {
         &self.log
+    }
+
+    /// The approvals that still admit a job, oldest first.
+    pub fn open_approvals(&self) -> &[OpenApproval] {
+        &self.open
+    }
+
+    /// Takes the changes made since the last call, oldest first. The
+    /// caller writes them before it acts on the results that made them.
+    pub fn take_changes(&mut self) -> Vec<BookChange> {
+        std::mem::take(&mut self.changes)
+    }
+
+    /// The book after a restart: the approvals of `open` that are fresh at
+    /// `now` and still admit a job, the newest [`MAX_APPROVALS`] of them,
+    /// oldest first (ADR-012 "Decisions of 2026-12-21" item 8). An
+    /// approval whose batch evidence does not cover each digest it admits
+    /// is left out. The log and the changes start empty.
+    pub fn restored(mut open: Vec<OpenApproval>, now: i64) -> ApprovalBook {
+        open.retain(|a| {
+            fresh(a.at, now)
+                && !a.open.is_empty()
+                && a.evidence
+                    .as_ref()
+                    .is_none_or(|e| a.open.iter().all(|d| e.challenge_for(*d).is_some()))
+        });
+        open.sort_by_key(|a| a.at);
+        let extra = open.len().saturating_sub(MAX_APPROVALS);
+        open.drain(..extra);
+        ApprovalBook {
+            open,
+            log: Vec::new(),
+            changes: Vec::new(),
+        }
+    }
+
+    fn open_approval(&mut self, a: OpenApproval) {
+        if self.open.len() >= MAX_APPROVALS {
+            let dropped = self.open.remove(0);
+            self.changes.push(BookChange::Dropped(dropped.id));
+        }
+        self.changes.push(BookChange::Approved(a.clone()));
+        self.open.push(a);
+    }
+
+    fn logged(&mut self, e: ApprovalEvent) {
+        self.changes.push(BookChange::Logged(e.clone()));
+        self.log.push(e);
     }
 }
 

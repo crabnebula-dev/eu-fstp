@@ -17,7 +17,39 @@ pub enum TermsBlock {
     Heading(String),
     /// A clause.
     Clause(String),
+    /// A clause the agreement must carry, whose wording comes from legal
+    /// review (`contracts.md` Recovery after a false declaration).
+    Slot(ClauseSlot),
 }
+
+/// A clause every sub-grant agreement carries, the way I-49 requires
+/// its flow-down clauses. Rendering refuses terms that lack one
+/// ([`ContractTerms::missing_slots`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ClauseSlot {
+    /// The operator may recover the grant when the applicant declaration
+    /// proves false (`contracts.md` Recovery after a false declaration).
+    Recovery,
+}
+
+impl ClauseSlot {
+    /// Every slot, in agreement order.
+    pub const ALL: &[ClauseSlot] = &[ClauseSlot::Recovery];
+
+    /// The text the agreement shows for the slot.
+    #[must_use]
+    pub const fn text(self) -> &'static str {
+        match self {
+            ClauseSlot::Recovery => RECOVERY_PENDING,
+        }
+    }
+}
+
+/// The text of [`ClauseSlot::Recovery`] until legal review.
+/// `TODO(legal)`: the clause that lets the operator recover the grant
+/// after a false declaration comes from legal review (`contracts.md`).
+pub const RECOVERY_PENDING: &str =
+    "Recovery of the grant after a false declaration: clause text pending legal review.";
 
 /// The terms of one contract version, ready to render.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -69,22 +101,46 @@ pub fn agreement_blocks(v: &AgreementValues<'_>) -> Vec<TermsBlock> {
         TermsBlock::Clause(format!("Granted amount: {} {}.", v.currency, v.amount)),
         TermsBlock::Clause(format!("Agreed plan version: {}.", v.plan)),
         TermsBlock::Clause(CLAUSES_PENDING.to_owned()),
+        TermsBlock::Slot(ClauseSlot::Recovery),
     ]
 }
 
 /// Why rendering failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RenderError(pub WriteError);
+pub enum RenderError {
+    /// `fstp-pdf` refused the document.
+    Pdf(WriteError),
+    /// The terms lack a clause every agreement carries.
+    MissingSlot(ClauseSlot),
+}
 
 impl std::fmt::Display for RenderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "contract rendering failed: {:?}", self.0)
+        match self {
+            RenderError::Pdf(e) => write!(f, "contract rendering failed: {e:?}"),
+            RenderError::MissingSlot(s) => {
+                write!(
+                    f,
+                    "contract rendering failed: the terms lack the {s:?} clause"
+                )
+            }
+        }
     }
 }
 
 impl std::error::Error for RenderError {}
 
 impl ContractTerms {
+    /// The clauses of [`ClauseSlot::ALL`] these terms lack, in order.
+    #[must_use]
+    pub fn missing_slots(&self) -> Vec<ClauseSlot> {
+        ClauseSlot::ALL
+            .iter()
+            .copied()
+            .filter(|s| !self.blocks.contains(&TermsBlock::Slot(*s)))
+            .collect()
+    }
+
     /// The `fstp-pdf` document of these terms.
     #[must_use]
     pub fn document(&self) -> Document {
@@ -102,6 +158,10 @@ impl ContractTerms {
                     TermsBlock::Clause(t) => Block {
                         kind: BlockKind::Paragraph,
                         text: t.clone(),
+                    },
+                    TermsBlock::Slot(s) => Block {
+                        kind: BlockKind::Paragraph,
+                        text: s.text().to_owned(),
                     },
                 })
                 .collect(),
@@ -121,9 +181,14 @@ impl ContractTerms {
 ///
 /// # Errors
 ///
-/// A [`RenderError`] when `fstp-pdf` refuses the document.
+/// [`RenderError::MissingSlot`] when the terms lack a clause of
+/// [`ClauseSlot::ALL`], and [`RenderError::Pdf`] when `fstp-pdf` refuses
+/// the document.
 pub fn render(terms: &ContractTerms) -> Result<Vec<u8>, RenderError> {
-    fstp_pdf::write_with_letterhead(&terms.document(), &terms.letterhead).map_err(RenderError)
+    if let Some(s) = terms.missing_slots().first() {
+        return Err(RenderError::MissingSlot(*s));
+    }
+    fstp_pdf::write_with_letterhead(&terms.document(), &terms.letterhead).map_err(RenderError::Pdf)
 }
 
 /// Renders revision 0 and returns it with its digest, the value

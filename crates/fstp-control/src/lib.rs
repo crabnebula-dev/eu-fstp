@@ -31,6 +31,8 @@
 //! - [`agent`], the `fstp-pgagent` executor, listener and run loop;
 //! - [`operator`], the staff passkey login and step-up;
 //! - [`approval`], the two-operator check of destructive jobs (ADR-011);
+//! - [`jobstore`], the `cp.job` record of those jobs and of the open
+//!   approvals (ADR-012 "Decisions of 2026-12-21" item 8);
 //! - [`erase`], the `erase-cell` job and its confirmation (R-SW-02);
 //! - [`declare`], the `declare-restore` job and the restore declaration
 //!   key (ADR-012 record of lane m10/saas-declare);
@@ -57,6 +59,7 @@ pub mod erase;
 pub mod exchange;
 pub mod install;
 pub mod isolation_audit;
+pub mod jobstore;
 pub mod operator;
 pub mod pg;
 pub mod pgagent;

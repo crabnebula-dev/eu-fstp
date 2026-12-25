@@ -1,16 +1,22 @@
 // The English labels of the operations pages (R-NF-04; lane L-UI2). Every
-// id starts with `ops.`. TODO(legal): the support channel description and
-// the wording of the report approval.
+// id starts with `ops.`. TODO(legal): the wording of the report approval.
 
 export const OPERATIONS_LABELS: Readonly<Record<string, string>> = {
   "ops.title": "Operations",
-  "ops.intro": "Your queues: payment requests to review, approve, release and confirm, contracts to countersign and funder reports.",
+  "ops.intro": "Your queues: payment requests to review, accept, approve, release and confirm, contracts to countersign and funder reports.",
   "ops.sod": "Approver and releaser are different people for any single payment (SoD-04). The contract signatory holds no Receiving role in the same programme (SoD-03).",
   "ops.roles_callout": "Org roles must be assigned before payments can start. The tenant admin assigns them during onboarding.",
   "ops.roles_link": "Open the tenant set-up",
   "ops.queue.heading": "Payment requests",
   "ops.queue.none": "No payment request is waiting for you.",
   "ops.queue.task.review": "To review",
+  "ops.queue.task.accept": "To accept the milestones",
+  "ops.accept.intro":
+    "These requests are ready for your acceptance. Open each one to read its evidence. Check each milestone against the acceptance criteria of the contract, then accept it. Finance approves the payment after you. You cannot approve or release a payment whose milestones you accepted.",
+  "ops.accept.conflict":
+    "You have a conflict of interest on this proposal, so you cannot accept its milestones. Another FSTP coordinator of the programme can.",
+  "ops.accept.submit": "Accept the milestones",
+  "ops.accept.done": "The milestones of payment request {request} of proposal {proposal} are accepted. It now waits for finance.",
   "ops.queue.task.approve": "To approve",
   "ops.queue.task.release": "To release",
   "ops.queue.task.confirm": "To confirm as paid",
@@ -62,7 +68,7 @@ export const OPERATIONS_LABELS: Readonly<Record<string, string>> = {
   "ops.reports.failure.body":
     "Generation fails when a figure does not match the recorded contracts, payments and payment requests (I-44). Correct the records and generate again.",
   "ops.reports.failure.support": "Contact support",
-  "ops.reports.failure.support_note": "TODO(legal): the support channel description.",
+  "ops.reports.failure.support_note": "Write to info@crabnebula.dev with the programme id and the time of the failure. Do not send personal data or proposal content.",
   "ops.profile.heading": "Funder profile",
   "ops.profile.pinned": "This programme reports under the funder profile {id}, version {version}.",
   "ops.profile.digest": "Profile file hash (SHA-256)",

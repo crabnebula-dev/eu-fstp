@@ -51,4 +51,5 @@ mod harness;
 mod i50_i51;
 mod i66;
 mod i67;
+mod p81_profile_minimum;
 mod starts;

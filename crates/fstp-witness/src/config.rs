@@ -363,6 +363,53 @@ pub fn open_receipt_key(
 // ---------------------------------------------------------------------------
 // SaaS restore declarations (ADR-012 record of lane m10/saas-declare).
 
+/// Who signs the restore declarations a cell or a vault accepts: the
+/// required member `restore_declarations` of both configurations (ADR-012
+/// record of lane m10/saas-declare, decided by Daniel on 2026-12-21).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestoreDeclarations {
+    /// `witness_key`: the witness receipt key alone, as the console of a
+    /// local witness signs them (the pilot, lane m10/declared-restore).
+    WitnessKey,
+    /// `control_plane`: `fstp-control` states each one under the restore
+    /// declaration key. The process fails closed without a pinned,
+    /// decodable [`DECLARATION_KEYS_FILE`].
+    ControlPlane,
+}
+
+impl RestoreDeclarations {
+    /// The configuration member that names it.
+    pub const MEMBER: &'static str = "restore_declarations";
+
+    /// Its one spelling in a configuration.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            RestoreDeclarations::WitnessKey => "witness_key",
+            RestoreDeclarations::ControlPlane => "control_plane",
+        }
+    }
+}
+
+impl std::fmt::Display for RestoreDeclarations {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for RestoreDeclarations {
+    type Err = WitnessError;
+
+    /// Reads one spelling, exactly.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "witness_key" => Ok(RestoreDeclarations::WitnessKey),
+            "control_plane" => Ok(RestoreDeclarations::ControlPlane),
+            _ => Err(WitnessError::Config(Self::MEMBER)),
+        }
+    }
+}
+
 /// The file of the restore declaration public keys in the credentials
 /// directory of a SaaS witness: the current and the next key, each one
 /// lowercase hex line of an encoded composite public key, as
@@ -508,5 +555,27 @@ mod tests {
         assert!(decode_declaration_keys(&encode_declaration_keys(&[vec![1; 3]])).is_err());
         assert!(decode_declaration_keys(b"\n").is_err());
         assert!(decode_declaration_keys(b"").is_err());
+    }
+
+    /// I-24, ADR-012 record of lane m10/saas-declare (decided by Daniel on
+    /// 2026-12-21, item 7c): one enum names who signs restore declarations
+    /// for the cell and the vault. Each value has one spelling, and any
+    /// other text is refused by the member's name.
+    #[test]
+    fn adr012_restore_declarations_have_one_spelling_each() {
+        for (text, want) in [
+            ("witness_key", RestoreDeclarations::WitnessKey),
+            ("control_plane", RestoreDeclarations::ControlPlane),
+        ] {
+            assert_eq!(text.parse::<RestoreDeclarations>(), Ok(want));
+            assert_eq!(want.to_string(), text);
+        }
+        for bad in ["", "Witness_key", "control_plane ", "receipt", "saas"] {
+            assert_eq!(
+                bad.parse::<RestoreDeclarations>(),
+                Err(WitnessError::Config("restore_declarations")),
+                "{bad}"
+            );
+        }
     }
 }

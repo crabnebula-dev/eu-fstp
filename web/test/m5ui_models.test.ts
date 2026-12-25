@@ -14,6 +14,8 @@ import {
   changeBody,
   closeBody,
   decideBody,
+  deliverablesBody,
+  deliverablesReady,
   determineBody,
   lineBody,
   paymentBody,
@@ -76,6 +78,12 @@ test("r_ct_04_contract_view_decodes_versions_parties_and_open_changes", () => {
   const none = decodeContract({ proposal: "3", contract: null, status: null, versions: [] });
   assert(none !== null && none.contract === null, "not drafted yet");
   eq(decodeContract({ proposal: "3", contract: null, status: null, versions: [{ version: 1 }] }), null, "a partial version");
+  eq(none.declaration, undefined, "no declaration to make");
+  const declaring = decodeContract({ proposal: "3", contract: "5", status: "sent", versions: [], declaration: { version: 1, text: "D" } });
+  eq(declaring?.declaration?.text, "D", "the declaration text");
+  for (const declaration of [null, "D", { version: 0, text: "D" }, { version: 1, text: "" }, { version: 1 }]) {
+    eq(decodeContract({ proposal: "3", contract: "5", status: "sent", versions: [], declaration }), null, "a malformed declaration");
+  }
 });
 
 /** I-30: the digest of a signed version is shown as lowercase hex or not at all. */
@@ -135,7 +143,8 @@ test("r_ct_04_clause_change_bodies", () => {
 
 /** P-30: the signature route is one of the three the cell knows, and the advanced route needs a reason. */
 test("i30_signature_route_and_advanced_reason", () => {
-  eq(JSON.stringify(signBody("wallet_qes")), '{"route":"wallet_qes"}', "wallet");
+  eq(JSON.stringify(signBody("wallet_qes", null)), '{"route":"wallet_qes"}', "wallet");
+  eq(JSON.stringify(signBody("advanced", { version: 3, wording: 1 })), '{"route":"advanced","declaration":{"version":3,"wording":1}}', "a lead names the contract version and the wording version");
   const adv = advancedBody("lead", "Synthetic reason");
   assert(adv.ok, "advanced");
   assert(!advancedBody("lead", "  ").ok, "advanced without reason");
@@ -159,4 +168,73 @@ test("i58_payment_body_lines", () => {
 test("i32_review_body", () => {
   eq(JSON.stringify(reviewBody("90.00", "Lower")), '{"approved":"90.00","currency":"EUR","reason":"Lower"}', "with reason");
   eq(JSON.stringify(reviewBody("100.00", "")), '{"approved":"100.00","currency":"EUR"}', "without");
+});
+
+/** R-PR-13: each milestone's committee outcome decodes; a row without them decodes with none. */
+test("r_pr_13_deliverable_rows_decode", () => {
+  const open = { milestone: "9", status: "open", acceptances: 1, needed: 2 };
+  const rows = decodePayments([{ ...REQUEST, deliverables: [open] }]);
+  assert(rows !== null, "rows");
+  eq(rows[0]?.deliverables[0]?.status, "open", "status");
+  eq(rows[0]?.deliverables[0]?.needed, 2, "needed");
+  eq(decodePayments([REQUEST])?.[0]?.deliverables.length, 0, "absent means none");
+  eq(decodePayments([{ ...REQUEST, deliverables: [{ ...open, status: "maybe" }] }]), null, "an unknown status");
+  eq(decodePayments([{ ...REQUEST, deliverables: [{ ...open, acceptances: -1 }] }]), null, "a negative count");
+  eq(decodePayments([{ ...REQUEST, deliverables: "all" }]), null, "not a list");
+});
+
+/** R-PR-14: the coordinator's milestone acceptance decodes, absent means not yet, and the queue carries the accept task. */
+test("r_pr_14_milestone_acceptance_decodes", () => {
+  eq(decodePayments([REQUEST])?.[0]?.milestones_accepted, false, "absent means not yet");
+  eq(decodePayments([{ ...REQUEST, milestones_accepted: true }])?.[0]?.milestones_accepted, true, "accepted");
+  eq(decodePayments([{ ...REQUEST, milestones_accepted: "yes" }]), null, "not a boolean");
+  const q = decodeQueue([{ task: "accept", request: REQUEST }]);
+  assert(q !== null, "queue");
+  eq(q[0]?.task, "accept", "task");
+});
+
+/** R-PR-13: an acceptance needs no reason; a return or a rejection needs one. */
+test("r_pr_13_deliverables_body", () => {
+  eq(JSON.stringify(deliverablesBody("accept", "")), '{"outcome":{"type":"Accepted"}}', "accept");
+  eq(
+    JSON.stringify(deliverablesBody("changes", " Add the tag ")),
+    '{"outcome":{"type":"ChangesRequested","reason":"Add the tag"}}',
+    "changes",
+  );
+  eq(JSON.stringify(deliverablesBody("reject", "Not public")), '{"outcome":{"type":"Rejected","reason":"Not public"}}', "reject");
+  eq(deliverablesBody("changes", "  "), null, "changes without a reason");
+  eq(deliverablesBody("reject", ""), null, "a rejection without a reason");
+});
+
+/** I-98: approval opens once every milestone with a line approved above zero has accepted deliverables. */
+test("i98_deliverables_ready_follows_approved_lines", () => {
+  const rows = decodePayments([
+    {
+      ...REQUEST,
+      status: "ACCEPTED",
+      lines: [
+        { line: "8", milestone: "9", requested: "100.00", approved: "90.00" },
+        { line: "10", milestone: "11", requested: "50.00", approved: "0.00" },
+      ],
+      deliverables: [
+        { milestone: "9", status: "open", acceptances: 0, needed: 1 },
+        { milestone: "11", status: "open", acceptances: 0, needed: 1 },
+      ],
+    },
+  ]);
+  assert(rows !== null && rows[0] !== undefined, "rows");
+  const r = rows[0];
+  eq(deliverablesReady(r), false, "milestone 9 is open");
+  const accepted = { ...r, deliverables: [{ milestone: "9", status: "accepted" as const, acceptances: 1, needed: 1, accepted_by_me: false, reason: null, reason_failed: false }] };
+  eq(deliverablesReady(accepted), true, "a line approved at zero needs no acceptance");
+  const rejected = { ...r, deliverables: [{ milestone: "9", status: "rejected" as const, acceptances: 0, needed: 1, accepted_by_me: false, reason: null, reason_failed: false }] };
+  eq(deliverablesReady(rejected), false, "rejected");
+  const zeroRejected = {
+    ...r,
+    deliverables: [
+      { milestone: "9", status: "accepted" as const, acceptances: 1, needed: 1, accepted_by_me: false, reason: null, reason_failed: false },
+      { milestone: "11", status: "rejected" as const, acceptances: 0, needed: 1, accepted_by_me: false, reason: null, reason_failed: false },
+    ],
+  };
+  eq(deliverablesReady(zeroRejected), false, "a rejection blocks even on a line approved at zero");
 });

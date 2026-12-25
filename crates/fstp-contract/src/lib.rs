@@ -42,10 +42,10 @@ pub use blob::{BlobError, BlobKind, BlobStore, MemBlobStore};
 pub use decide::{ContractCommand, ContractFoldError, ContractRefusal, apply};
 pub use digest::Digest;
 pub use model::{
-    ChangeStatus, Contract, ContractStatus, ContractStore, Party, PartyRole, Route, Side, Version,
-    VersionState,
+    ChangeStatus, Contract, ContractStatus, ContractStore, Party, PartyRole, Route, Side,
+    SignatureDeclaration, Version, VersionState,
 };
 pub use port::{ProductionSignaturePort, SignatureError, SignaturePort, SignerRef};
 pub use record::ContractRecord;
-pub use render::{AgreementValues, ContractTerms, RenderError, TermsBlock, render};
+pub use render::{AgreementValues, ClauseSlot, ContractTerms, RenderError, TermsBlock, render};
 pub use signing::{Signed, SigningError, required_level, sign_increment, verify_revision_chain};

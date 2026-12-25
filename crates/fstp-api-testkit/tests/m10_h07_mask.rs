@@ -103,6 +103,7 @@ fn m10_h07_i86_team_content_read_through_mcp_never_asks_the_vault_mask() {
     let submission = obj(vec![
         ("ethics", Value::from("none")),
         ("notice_version", Value::from("1")),
+        ("declaration_version", Value::from("1")),
     ]);
     let r = c.web(
         &lead,

@@ -124,6 +124,10 @@ Invariants hold in every reachable state. Each one has at least one property-bas
 - **I-62** The line that brings a milestone to fully claimed always carries public deliverables under a licence in P-26.
 - **I-63** A reallocation never changes a task's total, never moves money between tasks, and never leaves a source milestone below its paid plus pending amount.
 - **I-64** At grant closure, committed amounts for the grant drop to its paid total.
+- **I-98** A payment request is approved for payment only if, for every milestone with a line approved above zero, P-80 distinct assigned reviewers accepted its deliverables in that request, and no milestone of the request has rejected deliverables, whatever its line amounts (decided 2026-12-16). The quorum is judged when the FSTP coordinator accepts the milestones, under the P-80 in force at that instant. A later P-80 does not change that judgement, since the committee records no outcome after it. A programme that sets P-80 to 0 has no committee review, and its requests need no deliverable acceptance. A recorded rejection still blocks approval.
+  NOTE: Amended by Daniel on 2026-12-21 (issue #125, question 11): committee review is set per programme. Before that, P-80 was at least 1.
+- **I-99** A payment request is approved for payment only if an FSTP coordinator accepted its milestones, after its deliverables met I-98 (decided at the FSTP discussion of 2026-12-16).
+  NOTE: Amended with I-98 on 2026-12-21 (issue #125, question 11). Under a P-80 of 0 no deliverable acceptance comes first. The coordinator's acceptance is always needed.
 
 ## Programme creator and white-labelling
 

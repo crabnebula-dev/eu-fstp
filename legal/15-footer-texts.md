@@ -23,7 +23,7 @@ The same element appears in four catalogues, which must stay in step:
 | --- | --- | --- | --- |
 | Privacy notice | `public.footer.privacy`, `footer.privacy`, `footer.privacy_notice` | "Privacy notice" | `01-privacy-notice.md`, or the tenant's own notice |
 | Accessibility statement | `public.footer.accessibility`, `footer.accessibility`, `footer.accessibility_statement` | "Accessibility statement" | `07-accessibility-statement.md` |
-| Platform attribution | `public.footer.attribution`, `footer.attribution`, `footer.platform_attribution` | "Runs on the FSTP platform by CrabNebula Ltd" | CrabNebula Ltd's site, a plain link with no tracking parameters. TODO(legal): the address |
+| Platform attribution | `public.footer.attribution`, `footer.attribution`, `footer.platform_attribution` | "Runs on the FSTP platform by CrabNebula Ltd." | CrabNebula Ltd.'s site, a plain link with no tracking parameters. Address supplied 2026-12-08: https://crabnebula.dev. The code still renders the attribution as plain text with no link, and names no operator (ADR-037). |
 | Imprint | none yet | "Imprint" | `06-imprint.md` |
 | Terms of use | none yet | "Terms of use" | `04-terms-of-use.md` |
 | AI disclosure | `public.footer.ai`, `footer.ai_disclosure` | "AI findings on this page come from an AI system. A person takes every decision." | `03-ai-disclosure.md`, section A |
@@ -31,4 +31,4 @@ The same element appears in four catalogues, which must stay in step:
 | Funder visibility | `public.footer.funder`, `footer.funder_visibility` | See `funder-profiles/horizon-europe/visibility-elements.md` | none |
 | Funder visibility element | `public.footer.funder_element`, `footer.funder_element` | The approved wording of each element of the pinned profile | none |
 
-Note: P-68 fixes no attribution wording. The draft names CrabNebula Ltd so that users can see who operates the platform. TODO(legal): whether a white-labelled portal must name the operator in the footer.
+Note: P-68 fixes no attribution wording. The draft names CrabNebula Ltd. so that users can see who operates the platform. TODO(legal): whether a white-labelled portal must name the operator in the footer.

@@ -143,12 +143,34 @@ test.describe('payment path by clicking', () => {
     const n = await forms.count();
     expect(n, 'the line review offers a form per line').toBeGreaterThan(0);
     for (let i = n - 1; i >= 0; i -= 1) {
-      // The last decision closes the view, so the forms are decided from the last one up.
+      // Each decision reloads the view, so the forms are decided from the last one up.
       const id = await forms.nth(i).getAttribute('id');
-      await press(r1.page, `#${id ?? ''} button[type="submit"]`, i === 0 ? '#pay-review-complete' : '#page-status:not(:empty)');
+      await press(r1.page, `#${id ?? ''} button[type="submit"]`, '#page-status:not(:empty)');
     }
-    await expect(r1.page.locator('#pay-review-complete')).toBeVisible();
+    // R-PR-13, I-98: the accepted request stays with R1 until the deliverables of each
+    // milestone are accepted. The last acceptance closes the view.
+    const deliver = r1.page.locator('form[id^="pay-deliverables-form-"]');
+    await expect(deliver.first()).toBeVisible();
+    const m = await deliver.count();
+    for (let i = m - 1; i >= 0; i -= 1) {
+      const id = await deliver.nth(i).getAttribute('id');
+      await press(r1.page, `#${id ?? ''} button[type="submit"]`, i === 0 ? '#pay-review-next' : '#page-status:not(:empty)');
+    }
+    // The page names the next one to act: the FSTP coordinator, not finance (R-PR-14).
+    await expect(r1.page.locator('#pay-review-next')).toContainText('The FSTP coordinator accepts its milestones next.');
     await r1.close();
+
+    // R-PR-14, I-99: C1, the FSTP coordinator, reaches the request from the Home card and
+    // accepts its milestones in the Operations queue. Finance approves after that.
+    const c1 = await Seat.signIn(browser, cell, WHO.coordinator);
+    await click(c1.page, '#home-milestone-accept a[data-work="operations"]', /\/app\/operations$/);
+    await press(c1.page, 'ul[data-task="accept"] li button', '#page-status:not(:empty)');
+    await expect(c1.page.locator('ul[data-task="accept"] li button')).toHaveCount(0);
+    // Back on Home without a page load, the card no longer offers the accepted milestones.
+    await click(c1.page, 'aside nav a[data-nav="home"]', /\/app\/$/);
+    await expect(c1.page.locator('#home-work')).toBeVisible();
+    await expect(c1.page.locator('#home-milestone-accept')).toHaveCount(0);
+    await c1.close();
 
     // F1: Home, Operations, the approval queue, approve.
     const f1 = await Seat.signIn(browser, cell, WHO.finance);

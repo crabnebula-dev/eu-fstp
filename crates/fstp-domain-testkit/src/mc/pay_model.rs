@@ -9,8 +9,10 @@
 //!   only. After the grant, the vault records R3 as the mentor of lead c
 //!   (I-54), and the reaction runs in the same step.
 //! - [`PayMc`] is M-PAY: one request with two lines, each line accepted
-//!   once by one of the reviewers, one approval, one release by any of the
-//!   releasers, and the confirmation.
+//!   once by one of the reviewers, the deliverables of each milestone
+//!   accepted by one of the reviewers (R-PR-13, I-98, SoD-19), the
+//!   milestones accepted by the coordinator or by FINREL, who also holds
+//!   the coordinator role (R-PR-14, I-99, SoD-20), one approval, one release by any of the releasers, and the confirmation.
 //! - [`PayMachine`] is the fstp-prop machine of
 //!   `i05_sod04_releaser_is_never_acceptor_or_approver`: random requests,
 //!   line decisions, approvals, releases, confirmations, withdrawals,
@@ -28,14 +30,18 @@ use fstp_mc::{Model, Property};
 use fstp_prop::{Gen, StateMachine};
 
 use crate::r#gen::money::{
-    FINREL, LC, MoneyDraft, MoneySetup, MoneyWorld, PC, REL, accept_line, approve_payment,
-    confirm_paid, milestone_n, release_payment, request_changes, request_payment, withdraw_request,
+    FINREL, LC, MoneyDraft, MoneySetup, MoneyWorld, PC, REL, Verdict, accept_line,
+    accept_milestones, approve_payment, confirm_paid, decide_deliverables, milestone_n,
+    release_payment, request_changes, request_payment, withdraw_request,
 };
-use crate::r#gen::review::{R1, R2, R3, tag};
+use crate::r#gen::review::{COORDINATOR, R1, R2, R3, tag};
 use crate::r#gen::roster::{Backend, Step, T0};
 use crate::mc::money_model::{Fact, McAction, McState, run_action};
 use crate::reference::money::Ext;
-use crate::reference::payment::{RequestState, check_i05, check_sod12, forge_release};
+use crate::reference::payment::{
+    RequestState, check_i05, check_i98, check_i99, check_sod12, check_sod19, check_sod20,
+    forge_release,
+};
 use crate::vault::{GroundTruth, Relation};
 
 /// The request of M-PAY.
@@ -62,6 +68,7 @@ pub fn pay_setup() -> MoneySetup {
         (R2, Role::FinanceApprover),
         (FINREL, Role::FinanceApprover),
         (FINREL, Role::PaymentReleaser),
+        (FINREL, Role::FstpCoordinator),
         (REL, Role::PaymentReleaser),
     ];
     s
@@ -102,6 +109,11 @@ pub fn pay_world(backend: Backend) -> Result<MoneyWorld, String> {
 pub enum PayAction {
     /// A line accepted in full by the reviewer.
     Accept(LineId, AccountId),
+    /// The deliverables of the milestone of this index accepted by the
+    /// reviewer (R-PR-13).
+    Deliver(u8, AccountId),
+    /// The milestones of the request accepted by the account (R-PR-14).
+    Milestones(AccountId),
     /// The approval by the account.
     Approve(AccountId),
     /// The release by the account.
@@ -119,6 +131,18 @@ pub struct PayState {
     pub mentor_refused: bool,
     /// Ghost: a release by an acceptor or by the approver was refused by both sides (I-05).
     pub releaser_refused: bool,
+    /// Ghost: an approval before the deliverables were accepted was
+    /// refused by both sides (I-98).
+    pub undelivered_refused: bool,
+    /// Ghost: an approval by a deliverable acceptor was refused by both
+    /// sides (SoD-19).
+    pub deliverer_refused: bool,
+    /// Ghost: an approval with accepted deliverables but before the
+    /// coordinator accepted the milestones was refused by both sides (I-99).
+    pub unaccepted_refused: bool,
+    /// Ghost: an approval by the coordinator who accepted the milestones
+    /// was refused by both sides (SoD-20).
+    pub coordinator_refused: bool,
     /// Set when production and the references disagree.
     pub divergence: Option<String>,
 }
@@ -155,6 +179,10 @@ impl PayMc {
                 world: w,
                 mentor_refused: false,
                 releaser_refused: false,
+                undelivered_refused: false,
+                deliverer_refused: false,
+                unaccepted_refused: false,
+                coordinator_refused: false,
                 divergence: None,
             },
         })
@@ -164,6 +192,10 @@ impl PayMc {
 fn pay_step(action: &PayAction) -> Result<Step, String> {
     Ok(match action {
         PayAction::Accept(line, by) => accept_line(*by, REQ, *line, 200, false)?,
+        PayAction::Deliver(m, by) => {
+            decide_deliverables(*by, REQ, milestone_n(PC, u128::from(*m)), Verdict::Accept)
+        }
+        PayAction::Milestones(by) => accept_milestones(*by, REQ),
         PayAction::Approve(by) => approve_payment(*by, REQ),
         PayAction::Release(by) => release_payment(*by, REQ),
         PayAction::Confirm => confirm_paid(REQ),
@@ -186,6 +218,14 @@ impl Model for PayMc {
             for by in [R1, R2, R3] {
                 actions.push(PayAction::Accept(line, by));
             }
+        }
+        for m in [0u8, 1] {
+            for by in [R1, R2, R3] {
+                actions.push(PayAction::Deliver(m, by));
+            }
+        }
+        for by in [COORDINATOR, FINREL] {
+            actions.push(PayAction::Milestones(by));
         }
         for by in [R2, FINREL] {
             actions.push(PayAction::Approve(by));
@@ -221,6 +261,52 @@ impl Model for PayMc {
                         n.mentor_refused = true;
                         Some(n)
                     }
+                    PayAction::Approve(_)
+                        if s.request() == Some(RequestState::Accepted)
+                            && s.world.money.pay.requests.get(&REQ).is_some_and(|r| {
+                                r.ready_for_approval(1) && r.milestone_acceptor.is_none()
+                            })
+                            && !s.unaccepted_refused =>
+                    {
+                        n.unaccepted_refused = true;
+                        Some(n)
+                    }
+                    PayAction::Approve(by)
+                        if s.request() == Some(RequestState::Accepted)
+                            && s.world
+                                .money
+                                .pay
+                                .requests
+                                .get(&REQ)
+                                .is_some_and(|r| r.milestone_acceptor == Some(*by))
+                            && !s.coordinator_refused =>
+                    {
+                        n.coordinator_refused = true;
+                        Some(n)
+                    }
+                    PayAction::Approve(_)
+                        if s.request() == Some(RequestState::Accepted)
+                            && s.world
+                                .money
+                                .pay
+                                .requests
+                                .get(&REQ)
+                                .is_some_and(|r| !r.ready_for_approval(1))
+                            && !s.undelivered_refused =>
+                    {
+                        n.undelivered_refused = true;
+                        Some(n)
+                    }
+                    PayAction::Approve(by)
+                        if s.request() == Some(RequestState::Accepted)
+                            && s.world.money.pay.requests.get(&REQ).is_some_and(|r| {
+                                r.ready_for_approval(1) && r.deliverable_acceptors().contains(by)
+                            })
+                            && !s.deliverer_refused =>
+                    {
+                        n.deliverer_refused = true;
+                        Some(n)
+                    }
                     PayAction::Release(by)
                         if !s.releaser_refused
                             && s.request() == Some(RequestState::PaymentApproved)
@@ -247,9 +333,11 @@ impl Model for PayMc {
     }
 }
 
-/// The state count of M-PAY, measured on production in step W6. The
-/// references store the same count.
-pub const M_PAY_STATES: usize = 162;
+/// The state count of M-PAY, measured on production in step W6, again
+/// when the deliverable acceptances of R-PR-13 joined it (2026-12-16), and
+/// again with the coordinator's milestone acceptance of R-PR-14
+/// (2026-12-17). The references store the same count.
+pub const M_PAY_STATES: usize = 3130;
 
 /// I-05 and SoD-04 on the payment view.
 pub fn i05(s: &PayState) -> Result<(), String> {
@@ -259,6 +347,28 @@ pub fn i05(s: &PayState) -> Result<(), String> {
 /// SoD-12 on the payment view.
 pub fn sod12(s: &PayState) -> Result<(), String> {
     check_sod12(&s.world.money.breaches)
+}
+
+/// I-98 on the payment view: no approval before accepted deliverables.
+pub fn i98(s: &PayState) -> Result<(), String> {
+    check_i98(&s.world.money.breaches)
+}
+
+/// SoD-19 on the payment view: no deliverable acceptor approves or releases.
+pub fn sod19(s: &PayState) -> Result<(), String> {
+    check_sod19(&s.world.money.pay, &s.world.money.breaches)
+}
+
+/// I-99 on the payment view: no approval before the coordinator accepted
+/// the milestones.
+pub fn i99(s: &PayState) -> Result<(), String> {
+    check_i99(&s.world.money.breaches)
+}
+
+/// SoD-20 on the payment view: the coordinator who accepted the milestones
+/// decided no line or deliverable, and neither approves nor releases.
+pub fn sod20(s: &PayState) -> Result<(), String> {
+    check_sod20(&s.world.money.pay, &s.world.money.breaches)
 }
 
 /// The M-PAY properties (design 6.2).
@@ -271,6 +381,10 @@ pub fn pay_properties<'a, M: Model<State = PayState, Action = PayAction> + 'a>()
         }),
         Property::always_with("I-05", i05),
         Property::always_with("SoD-12", sod12),
+        Property::always_with("I-98", i98),
+        Property::always_with("SoD-19", sod19),
+        Property::always_with("I-99", i99),
+        Property::always_with("SoD-20", sod20),
         Property::transition_with("SoD-04", |_b: &PayState, a: &PayAction, t: &PayState| {
             let PayAction::Release(by) = a else {
                 return Ok(());
@@ -302,6 +416,22 @@ pub fn pay_properties<'a, M: Model<State = PayState, Action = PayAction> + 'a>()
             "SoD-12 witness: the mentor's acceptance is refused",
             |s: &PayState| s.mentor_refused,
         ),
+        Property::reachable(
+            "I-98 witness: an approval before the deliverables are accepted is refused",
+            |s: &PayState| s.undelivered_refused,
+        ),
+        Property::reachable(
+            "SoD-19 witness: a deliverable acceptor may not approve",
+            |s: &PayState| s.deliverer_refused,
+        ),
+        Property::reachable(
+            "I-99 witness: an approval before the milestone acceptance is refused",
+            |s: &PayState| s.unaccepted_refused,
+        ),
+        Property::reachable(
+            "SoD-20 witness: the accepting coordinator may not approve",
+            |s: &PayState| s.coordinator_refused,
+        ),
     ]
 }
 
@@ -328,6 +458,145 @@ pub fn fault_releaser_is_approver(s: &PayState) -> Option<PayState> {
     Some(n)
 }
 
+/// I-98 fault: an engine that approves an accepted request before the
+/// committee accepted the deliverables of its approved lines. FINREL, an
+/// active finance approver who accepts no deliverables, approves.
+pub fn fault_approved_without_deliverables(s: &PayState) -> Option<PayState> {
+    if s.divergence.is_some() || s.request() != Some(RequestState::Accepted) {
+        return None;
+    }
+    let r = s.world.money.pay.requests.get(&REQ)?;
+    if r.ready_for_approval(1) {
+        return None;
+    }
+    let w = s
+        .world
+        .inject(&[Record::PaymentApproved {
+            request: REQ,
+            by: FINREL,
+        }])
+        .ok()?;
+    let mut n = s.clone();
+    n.world = w;
+    Some(n)
+}
+
+/// SoD-19 fault: an engine that lets a reviewer who accepted deliverables
+/// of the request approve it once they are accepted.
+pub fn fault_deliverer_approves(s: &PayState) -> Option<PayState> {
+    if s.divergence.is_some() || s.request() != Some(RequestState::Accepted) {
+        return None;
+    }
+    let r = s.world.money.pay.requests.get(&REQ)?;
+    if !r.ready_for_approval(1) {
+        return None;
+    }
+    let by = r.deliverable_acceptors().into_iter().next()?;
+    let w = s
+        .world
+        .inject(&[Record::PaymentApproved { request: REQ, by }])
+        .ok()?;
+    let mut n = s.clone();
+    n.world = w;
+    Some(n)
+}
+
+/// SoD-19 fault: an engine that lets a reviewer who accepted deliverables
+/// of the request release it. The releaser approved no line and did not
+/// approve the payment, so only SoD-19 forbids it.
+pub fn fault_deliverer_releases(s: &PayState) -> Option<PayState> {
+    if s.divergence.is_some() || s.request() != Some(RequestState::PaymentApproved) {
+        return None;
+    }
+    let r = s.world.money.pay.requests.get(&REQ)?;
+    let approver = r.approver?;
+    let acceptors = r.acceptors();
+    let releaser = r
+        .deliverable_acceptors()
+        .into_iter()
+        .find(|a| !acceptors.contains(a) && *a != approver)?;
+    let rec = forge_release(
+        REQ,
+        r.grant,
+        &acceptors,
+        approver,
+        releaser,
+        crate::r#gen::money::record_file_of(REQ),
+    )
+    .ok()?;
+    let w = s.world.inject(&[rec]).ok()?;
+    let mut n = s.clone();
+    n.world = w;
+    Some(n)
+}
+
+/// I-99 fault: an engine that approves a request whose deliverables are
+/// accepted before the coordinator accepted its milestones. FINREL
+/// approves.
+pub fn fault_approved_without_milestones(s: &PayState) -> Option<PayState> {
+    if s.divergence.is_some() || s.request() != Some(RequestState::Accepted) {
+        return None;
+    }
+    let r = s.world.money.pay.requests.get(&REQ)?;
+    if !r.ready_for_approval(1) || r.milestone_acceptor.is_some() {
+        return None;
+    }
+    let w = s
+        .world
+        .inject(&[Record::PaymentApproved {
+            request: REQ,
+            by: FINREL,
+        }])
+        .ok()?;
+    let mut n = s.clone();
+    n.world = w;
+    Some(n)
+}
+
+/// SoD-20 fault: an engine that lets the coordinator who accepted the
+/// milestones approve the payment.
+pub fn fault_coordinator_approves(s: &PayState) -> Option<PayState> {
+    if s.divergence.is_some() || s.request() != Some(RequestState::Accepted) {
+        return None;
+    }
+    let by = s.world.money.pay.requests.get(&REQ)?.milestone_acceptor?;
+    let w = s
+        .world
+        .inject(&[Record::PaymentApproved { request: REQ, by }])
+        .ok()?;
+    let mut n = s.clone();
+    n.world = w;
+    Some(n)
+}
+
+/// SoD-20 fault: an engine that lets the coordinator who accepted the
+/// milestones release the payment. The coordinator approved no line and
+/// did not approve the payment, so only SoD-20 forbids it.
+pub fn fault_coordinator_releases(s: &PayState) -> Option<PayState> {
+    if s.divergence.is_some() || s.request() != Some(RequestState::PaymentApproved) {
+        return None;
+    }
+    let r = s.world.money.pay.requests.get(&REQ)?;
+    let approver = r.approver?;
+    let acceptors = r.acceptors();
+    let releaser = r
+        .milestone_acceptor
+        .filter(|c| !acceptors.contains(c) && *c != approver)?;
+    let rec = forge_release(
+        REQ,
+        r.grant,
+        &acceptors,
+        approver,
+        releaser,
+        crate::r#gen::money::record_file_of(REQ),
+    )
+    .ok()?;
+    let w = s.world.inject(&[rec]).ok()?;
+    let mut n = s.clone();
+    n.world = w;
+    Some(n)
+}
+
 // ---------------------------------------------------------------------------
 // The fstp-prop machine
 // ---------------------------------------------------------------------------
@@ -341,6 +610,11 @@ pub enum PayCmd {
     Accept(usize, usize, AccountId, bool),
     /// Requested changes on the `n`-th request.
     Changes(usize, AccountId),
+    /// The committee outcome on the deliverables of the milestone of the
+    /// `n`-th request's `k`-th line (R-PR-13).
+    Deliver(usize, usize, AccountId, Verdict),
+    /// The milestone acceptance of the `n`-th request by the account (R-PR-14).
+    Milestones(usize, AccountId),
     /// An approval of the `n`-th request.
     Approve(usize, AccountId),
     /// A release of the `n`-th request.
@@ -353,10 +627,13 @@ pub enum PayCmd {
     Close(usize),
     /// A complete chain on a new request of one line of 1.00 on the
     /// milestone of this index: the line accepted in full by the first
-    /// account, approved by the second and released by the third. It
-    /// gives the acceptor half of I-05 its teeth, since R1 both reviews
-    /// and releases.
-    Chain(u8, AccountId, AccountId, AccountId),
+    /// account, its deliverables accepted by the second, its milestones by
+    /// the third, approved by the fourth and released by the fifth. It
+    /// gives the acceptor half of I-05 its teeth, since R1 both reviews and
+    /// releases, SoD-19 its teeth, since R2 both reviews and approves, and
+    /// SoD-20 its teeth, since FINREL both coordinates and approves. R2 as
+    /// the third is no coordinator, so I-99 meets an approval that waits.
+    Chain(u8, AccountId, AccountId, AccountId, AccountId, AccountId),
 }
 
 /// The I-05 machine model.
@@ -443,6 +720,28 @@ fn machine_step(m: &PayModel, cmd: &PayCmd) -> Result<Option<Step>, String> {
             }
         }
         PayCmd::Changes(n, by) if !m.requests.is_empty() => request_changes(*by, nth(m, *n)),
+        PayCmd::Deliver(n, k, by, verdict) => {
+            if m.requests.is_empty() {
+                return Ok(None);
+            }
+            let r = nth(m, *n);
+            let milestones: Vec<fstp_domain::id::MilestoneId> = m
+                .world
+                .money
+                .pay
+                .requests
+                .get(&r)
+                .map(|x| x.lines.values().map(|l| l.milestone).collect())
+                .unwrap_or_default();
+            let Some(milestone) = milestones
+                .get(k.checked_rem(milestones.len().max(1)).unwrap_or(0))
+                .copied()
+            else {
+                return Ok(None);
+            };
+            decide_deliverables(*by, r, milestone, *verdict)
+        }
+        PayCmd::Milestones(n, by) if !m.requests.is_empty() => accept_milestones(*by, nth(m, *n)),
         PayCmd::Approve(n, by) if !m.requests.is_empty() => approve_payment(*by, nth(m, *n)),
         PayCmd::Release(n, by) if !m.requests.is_empty() => release_payment(*by, nth(m, *n)),
         PayCmd::Confirm(n) if !m.requests.is_empty() => confirm_paid(nth(m, *n)),
@@ -477,7 +776,7 @@ impl StateMachine for PayMachine {
     fn command(&self, g: &mut Gen, _m: &PayModel) -> PayCmd {
         let n = g.usize_in(0..=3);
         let by = *g.pick(&ACTORS);
-        match g.weighted(&[3, 6, 1, 3, 4, 2, 1, 1, 6]) {
+        match g.weighted(&[3, 6, 1, 3, 4, 2, 1, 1, 6, 5, 4]) {
             0 => {
                 let k = g.usize_in(1..=2);
                 let lines = (0..k)
@@ -497,11 +796,25 @@ impl StateMachine for PayMachine {
             5 => PayCmd::Confirm(n),
             6 => PayCmd::Withdraw(n),
             7 => PayCmd::Close(n),
-            _ => PayCmd::Chain(
+            8 => PayCmd::Chain(
                 *g.pick(&[0u8, 1]),
                 *g.pick(&[R1, R1, R2, FINREL]),
+                *g.pick(&[R1, R2, R2, R3]),
+                *g.pick(&[COORDINATOR, COORDINATOR, FINREL, R2]),
                 *g.pick(&[R2, FINREL]),
                 *g.pick(&[R1, R1, R2, FINREL, REL]),
+            ),
+            10 => PayCmd::Milestones(n, *g.pick(&[COORDINATOR, FINREL, R2])),
+            _ => PayCmd::Deliver(
+                n,
+                g.usize_in(0..=1),
+                *g.pick(&[R1, R2, R3, FINREL]),
+                *g.pick(&[
+                    Verdict::Accept,
+                    Verdict::Accept,
+                    Verdict::Changes,
+                    Verdict::Reject,
+                ]),
             ),
         }
     }
@@ -513,7 +826,7 @@ impl StateMachine for PayMachine {
     fn run(&self, _sut: &mut (), _cmd: &PayCmd) {}
 
     fn next_state(&self, m: &mut PayModel, cmd: &PayCmd) {
-        if let PayCmd::Chain(mi, acceptor, approver, releaser) = cmd {
+        if let PayCmd::Chain(mi, acceptor, deliverer, coordinator, approver, releaser) = cmd {
             let before = m.requests.len();
             self.next_state(m, &PayCmd::Request(vec![(*mi, 100)]));
             if m.requests.len() == before {
@@ -522,6 +835,8 @@ impl StateMachine for PayMachine {
             let n = before;
             for c in [
                 PayCmd::Accept(n, 0, *acceptor, true),
+                PayCmd::Deliver(n, 0, *deliverer, Verdict::Accept),
+                PayCmd::Milestones(n, *coordinator),
                 PayCmd::Approve(n, *approver),
                 PayCmd::Release(n, *releaser),
             ] {
@@ -580,6 +895,10 @@ impl StateMachine for PayMachine {
             return Err(format!("two-way: {d}"));
         }
         check_i05(&m.world.money.pay, &m.world.money.breaches)?;
+        check_i98(&m.world.money.breaches)?;
+        check_sod19(&m.world.money.pay, &m.world.money.breaches)?;
+        check_i99(&m.world.money.breaches)?;
+        check_sod20(&m.world.money.pay, &m.world.money.breaches)?;
         check_sod12(&m.world.money.breaches)
     }
 

@@ -14,16 +14,16 @@ TODO(legal): which provider information the law requires on this page, for the S
 
 This platform is operated by:
 
-- **CrabNebula Ltd**
-- Registered address: 27 Triq it-Tramuntana, Birgu BRG1160, Malta.
+- **CrabNebula Ltd.**
+- Registered address: 27, Triq it-Tramuntana, Birgu, BRG 1160, Malta.
 - Company Registration Number: C 103590.
 - VAT number: MT29710913.
 - EU Transparency Register number: 3419964101239-38.
-- Email: TODO(legal): general contact email.
-- Data Protection Officer (DPO): Daniel Thompson-Yvetot, privacy@crabnebula.dev, 27 Triq it-Tramuntana, Birgu BRG1160, Malta.
-- Point of contact for authorities: TODO(legal): DSA point of contact (G-14).
-- Point of contact for users: TODO(legal): DSA point of contact (G-14).
-- Security and vulnerability reports: TODO(legal): the published vulnerability handling contact (CRA, L-03).
+- Email: info@crabnebula.dev.
+- Data Protection Officer (DPO): Daniel Thompson-Yvetot, privacy@crabnebula.dev, 27, Triq it-Tramuntana, Birgu, BRG 1160, Malta.
+- Point of contact for authorities: info@crabnebula.dev.
+- Point of contact for users: info@crabnebula.dev.
+- Security and vulnerability reports: security@crabnebula.dev. PGP keys: https://crabnebula.dev/.well-known/pgp.txt. Reports are acknowledged within 5 working days, updated every 2 weeks, and resolved within 90 days where possible.
 
 Each funding programme on this platform is run by its own organisation. The programme's contact details are in its Guide for Applicants.
 

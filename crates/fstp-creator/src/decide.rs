@@ -86,6 +86,9 @@ pub enum CreatorRefusal {
         /// P-58 as the save would leave it.
         p58: NonNegAmount,
     },
+    /// P-81 NOTE 11: the save or the start would set a minimum open period
+    /// the draft's funder profile does not allow (David, 2026-12-17).
+    OpenPeriod(fstp_programme::OpenPeriodRefusal),
     /// A save from a client claims a provenance other than `Manual`.
     /// Import provenance arrives only through the engine bridge (I-65).
     ProvenanceNotManual,
@@ -254,6 +257,15 @@ pub(crate) fn decide_with<F: ReadFacts + ?Sized>(
             at_head(d, *base)?;
             if let StartingPoint::Clone { source } = start
                 && core.policy().programme(*source).is_none()
+            {
+                return Err(CreatorRefusal::UnknownSource);
+            }
+            // R-PG-02: a new start takes a shipped template at the version the
+            // catalogue offers. An older version only replays the starts the
+            // ledger recorded from it.
+            if let StartingPoint::Template { template, version } = start
+                && draft::is_shipped(*template)
+                && !draft::is_offered(*template, *version)
             {
                 return Err(CreatorRefusal::UnknownSource);
             }

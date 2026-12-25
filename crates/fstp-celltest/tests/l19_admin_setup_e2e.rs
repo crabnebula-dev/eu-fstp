@@ -24,10 +24,10 @@
     reason = "test code"
 )]
 
-use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use fstp_celltest::host_ports::HostPorts;
 use fstp_control::pg::{CellDatabase, render_hba, roles_of};
 
 /// ADR-028 "Database provisioning", I-82: the first `pg_hba.conf` of a
@@ -98,21 +98,6 @@ fn pg_bin() -> PathBuf {
     }
     let out = Command::new("pg_config").arg("--bindir").output().unwrap();
     PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
-}
-
-/// A base port with the ten ports above it free, and a public port.
-fn ports() -> (u16, u16) {
-    for _ in 0..200 {
-        let r = fstp_crypto::random_array::<2>().unwrap();
-        let base = 20_000 + u16::from_be_bytes(r) % 20_000;
-        let held: Vec<_> = (0..11u16)
-            .map(|i| TcpListener::bind((Ipv4Addr::LOCALHOST, base + i)))
-            .collect();
-        if held.iter().all(Result::is_ok) {
-            return (base, base + 10);
-        }
-    }
-    panic!("no free port range");
 }
 
 struct Host {
@@ -211,7 +196,7 @@ fn host() -> Host {
     let etc = root.join("etc");
     std::fs::create_dir_all(&etc).unwrap();
     std::fs::write(etc.join("mail.password"), "synthetic-relay-password\n").unwrap();
-    let (base, public) = ports();
+    let HostPorts { base, public } = HostPorts::free().unwrap();
     let config = etc.join("fstp.json");
     let text = format!(
         r#"{{

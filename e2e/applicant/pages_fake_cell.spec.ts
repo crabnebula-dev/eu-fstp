@@ -25,6 +25,8 @@ const TABLE = `export const OPERATIONS = [
   { name: "proposal.record_plan", method: "PUT", path: "/proposals/{proposal}/plan", base: "api" },
   { name: "stage2.view", method: "GET", path: "/proposals/{proposal}/stage2", base: "api" },
   { name: "negotiation.view", method: "GET", path: "/proposals/{proposal}/negotiation", base: "api" },
+  { name: "proposal.submit", method: "POST", path: "/proposals/{proposal}/submission", base: "api" },
+  { name: "proposal.state_birth_date", method: "PUT", path: "/proposals/{proposal}/vault/birth_date", base: "api" },
 ];`;
 
 const SHELL =
@@ -39,8 +41,11 @@ interface Sent {
 
 type Reply = (method: string, path: string) => unknown;
 
-/** Serves the shell, the compiled modules and a fake API on ORIGIN. */
-async function fakeCell(page: Page, reply: Reply): Promise<Sent[]> {
+/**
+ * Serves the shell, the compiled modules and a fake API on ORIGIN. Each
+ * POST is recorded at once and answered when `answerPosts` settles.
+ */
+async function fakeCell(page: Page, reply: Reply, answerPosts: Promise<void> = Promise.resolve()): Promise<Sent[]> {
   if (!existsSync(join(DIST, 'applicant', 'main.js'))) {
     throw new Error('web/dist is missing: run web/node_modules/.bin/tsc -p web first');
   }
@@ -63,6 +68,7 @@ async function fakeCell(page: Page, reply: Reply): Promise<Sent[]> {
     }
     if (path.startsWith('/api/v1/')) {
       sent.push({ method: r.method(), path, body: r.postData() ?? '' });
+      if (r.method() === 'POST') await answerPosts;
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(reply(r.method(), path)) });
       return;
     }
@@ -71,11 +77,15 @@ async function fakeCell(page: Page, reply: Reply): Promise<Sent[]> {
   return sent;
 }
 
+/** The declaration the fake cell sends for a draft. No page holds it. */
+const DECLARATION = { version: 7, text: 'SYNTHETIC DECLARATION TEXT' } as const;
+
 /** A fake cell whose proposal 1 is in `state` for a caller of `role`. */
 function proposalIn(state: string, role: string | null): Reply {
   return (method, path) => {
     if (method === 'GET' && path === '/api/v1/proposals/1') {
-      return role === null ? { proposal: '1', state, title: 'T' } : { proposal: '1', state, role, title: 'T' };
+      const view = { proposal: '1', state, title: 'T', ...(role === null ? {} : { role }) };
+      return state === 'DRAFT' ? { ...view, declaration: DECLARATION } : view;
     }
     if (method === 'GET' && path === '/api/v1/proposals/1/stage2') {
       return { questions: [], answers: [] };
@@ -295,4 +305,76 @@ test('r_wl_04_footer_holds_every_mandatory_element', async ({ page }) => {
       await expect(footer.locator(id), `${path} ${id}`).not.toBeEmpty();
     }
   }
+});
+
+/**
+ * R-SB-05 (issue 103): the submit page shows the applicant declaration
+ * with its wording version. The submit button stays disabled until the
+ * lead ticks the declaration, even with the notice read and the ethics
+ * question answered, and turns disabled again when it is unticked. The
+ * submission then names the wording version shown. The text and version
+ * are the ones the cell sent (ADR-036 section 10).
+ */
+test('r_sb_05_submit_stays_disabled_until_the_declaration_is_ticked', async ({ page }) => {
+  const sent = await fakeCell(page, proposalIn('DRAFT', 'lead'));
+  await page.goto(`${ORIGIN}/app/proposals/1/submit`);
+  const confirm = page.locator('#submit-confirm');
+  const declaration = page.locator('#submit-declaration');
+  await expect(declaration).not.toBeChecked();
+  await expect(confirm).toBeDisabled();
+  await page.locator('#submit-notice-read').check();
+  await page.locator('#ethics-none').check();
+  await expect(confirm).toBeDisabled();
+  await confirm.click({ force: true });
+  const posts = (): Sent[] => sent.filter((s) => s.method === 'POST');
+  expect(posts(), 'a disabled button sends nothing').toEqual([]);
+
+  await declaration.check();
+  await expect(confirm).toBeEnabled();
+  await declaration.uncheck();
+  await expect(confirm).toBeDisabled();
+  await declaration.check();
+  await expect(confirm).toBeEnabled();
+
+  const version = await page.locator('#submit-declaration-section').getAttribute('data-declaration-version');
+  expect(version, 'the version the cell sent').toBe(String(DECLARATION.version));
+  await expect(page.locator('#submit-declaration-text')).toHaveText(DECLARATION.text);
+  await confirm.click();
+  await expect.poll(() => posts().length).toBe(1);
+  const post = posts()[0];
+  expect(post?.path).toBe('/api/v1/proposals/1/submission');
+  expect(JSON.parse(post?.body ?? '{}')).toMatchObject({ declaration_version: version, notice_version: '1', ethics: 'none' });
+});
+
+/**
+ * R-SB-05: while a submission waits for its answer, unticking and ticking
+ * the declaration again does not enable a second one. The receipt names
+ * the ethics answer that was sent, not one changed meanwhile.
+ */
+test('r_sb_05_a_pending_submission_is_sent_once', async ({ page }) => {
+  let answer = (): void => undefined;
+  const held = new Promise<void>((done) => {
+    answer = done;
+  });
+  const sent = await fakeCell(page, proposalIn('DRAFT', 'lead'), held);
+  const posts = (): Sent[] => sent.filter((s) => s.method === 'POST');
+  await page.goto(`${ORIGIN}/app/proposals/1/submit`);
+  const confirm = page.locator('#submit-confirm');
+  const declaration = page.locator('#submit-declaration');
+  await page.locator('#submit-notice-read').check();
+  await page.locator('#ethics-none').check();
+  await declaration.check();
+  await confirm.click();
+  await expect.poll(() => posts().length).toBe(1);
+
+  await declaration.uncheck();
+  await declaration.check();
+  await expect(confirm).toBeDisabled();
+  await page.locator('form:has(#submit-confirm)').evaluate((f) => f.dispatchEvent(new Event('submit', { cancelable: true })));
+  await page.locator('#ethics-declared').check();
+  answer();
+  await expect(confirm).toHaveCount(0);
+  expect(JSON.parse(posts()[0]?.body ?? '{}')).toMatchObject({ ethics: 'none' });
+  await expect(page.locator('dl.facts')).toContainText('Recorded: no ethics issue.');
+  expect(posts(), 'one submission is sent').toHaveLength(1);
 });

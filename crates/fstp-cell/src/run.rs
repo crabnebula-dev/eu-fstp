@@ -1352,13 +1352,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// I-24, ADR-012 record of lane m10/saas-declare (lead answers of
-    /// 2026-11-25): a configuration shaped like the one `fstp-admin`
-    /// renders for the pilot cell, `"mode":"saas"` with no
-    /// `restore_declarations`, takes `witness_key` declarations. Its start
-    /// needs no `restore-declaration-keys` file, as the pilot's local
-    /// witness signs declarations with its receipt key. The member decodes
-    /// both values and refuses any other by name.
+    /// I-24, ADR-012 record of lane m10/saas-declare (decided by Daniel on
+    /// 2026-12-21): a configuration shaped like the one `fstp-admin`
+    /// renders for the pilot cell, `"mode":"saas"` with
+    /// `"restore_declarations":"witness_key"`, takes `witness_key`
+    /// declarations. Its start needs no `restore-declaration-keys` file, as
+    /// the pilot's local witness signs declarations with its receipt key.
+    /// The member decodes both values and refuses any other by name.
     #[test]
     fn i24_pilot_shaped_cell_starts_without_restore_declaration_keys() {
         let pilot = config::decode_file(config::file_tests::file("").as_bytes()).unwrap();
@@ -1384,8 +1384,8 @@ mod tests {
             config::decode_file(
                 config::file_tests::file("")
                     .replacen(
-                        "\"registered_servers\"",
-                        &format!("\"restore_declarations\":\"{v}\",\"registered_servers\""),
+                        "\"restore_declarations\":\"witness_key\"",
+                        &format!("\"restore_declarations\":\"{v}\""),
                         1,
                     )
                     .as_bytes(),
@@ -1403,6 +1403,24 @@ mod tests {
         assert_eq!(
             with("receipt"),
             Err(ConfigError::Invalid("restore_declarations"))
+        );
+    }
+
+    /// I-24, ADR-012 record of lane m10/saas-declare (decided by Daniel on
+    /// 2026-12-21, item 7b): the configuration file without
+    /// `restore_declarations` is refused by name, so no SaaS cell takes
+    /// receipt-key declarations by omission.
+    #[test]
+    fn i24_cell_config_file_requires_restore_declarations() {
+        let without = config::file_tests::file("").replacen(
+            "\"restore_declarations\":\"witness_key\",",
+            "",
+            1,
+        );
+        assert!(!without.contains("restore_declarations"));
+        assert_eq!(
+            config::decode_file(without.as_bytes()).map(|c| c.core.restore_declarations),
+            Err(ConfigError::MissingMember("restore_declarations"))
         );
     }
 }

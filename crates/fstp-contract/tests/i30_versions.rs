@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 
 use fstp_contract::{
     ContractCommand, ContractRecord, ContractRefusal, ContractStore, Digest, Party, PartyRole,
-    Route, Side, VersionState, apply, decide,
+    Route, Side, SignatureDeclaration, VersionState, apply, decide,
 };
 use fstp_domain::id::{AccountId, ContractId, DecisionId, PlanVersionId, ProposalId};
 use fstp_prop::{Config, Gen, check_with, prop_assert, prop_assert_eq};
@@ -45,6 +45,17 @@ fn parties(with_member: bool) -> Vec<Party> {
 
 fn digest(g: &mut Gen) -> Digest {
     Digest::from_bytes(fstp_crypto::sha256(&g.bytes(1..=8)))
+}
+
+/// The lead's declaration for `version` of `contract`, bound to
+/// `revision0` (`contracts.md` Declaration at signature).
+fn declared(contract: ContractId, version: u32, revision0: Digest) -> SignatureDeclaration {
+    SignatureDeclaration {
+        contract,
+        version,
+        revision0,
+        wording: fstp_domain::proposal::DeclarationWording(1),
+    }
 }
 
 /// One random command over at most two contracts.
@@ -70,6 +81,21 @@ fn command(g: &mut Gen, store: &ContractStore) -> (ContractCommand, AccountId) {
         .contract(contract)
         .and_then(|c| c.version(version))
         .and_then(|v| v.revisions().last().copied());
+    let revision0 = store
+        .contract(contract)
+        .and_then(|c| c.version(version))
+        .and_then(|v| v.revisions().first().copied());
+    let declaration = match (field.as_str(), g.usize_in(0..=7)) {
+        ("lead", 0) => None,
+        ("lead", 1) => Some(declared(contract, version, digest(g))),
+        ("lead", _) => Some(declared(
+            contract,
+            version,
+            revision0.unwrap_or_else(|| digest(g)),
+        )),
+        (_, 0) => Some(declared(contract, version, digest(g))),
+        _ => None,
+    };
     match g.usize_in(0..=7) {
         0 => (
             ContractCommand::Draft {
@@ -146,6 +172,7 @@ fn command(g: &mut Gen, store: &ContractStore) -> (ContractCommand, AccountId) {
                 revision: digest(g),
                 signer_certificate: digest(g),
                 report: digest(g),
+                declaration,
             },
             signer,
         ),
@@ -277,14 +304,10 @@ fn sign(
     actor: AccountId,
     rev: u8,
 ) {
-    let base = *store
-        .contract(c)
-        .unwrap()
-        .version(version)
-        .unwrap()
-        .revisions()
-        .last()
-        .unwrap();
+    let v = store.contract(c).unwrap().version(version).unwrap();
+    let base = *v.revisions().last().unwrap();
+    let declaration =
+        (party == "lead").then(|| declared(c, version, *v.revisions().first().unwrap()));
     run(
         store,
         ContractCommand::ApplySignature {
@@ -296,6 +319,7 @@ fn sign(
             revision: Digest::from_bytes([rev; 32]),
             signer_certificate: Digest::from_bytes([9; 32]),
             report: Digest::from_bytes([8; 32]),
+            declaration,
         },
         actor,
     );
@@ -379,6 +403,7 @@ fn i30_effective_needs_every_party_and_amendment_signed_by_all() {
         revision: Digest::from_bytes([20; 32]),
         signer_certificate: Digest::from_bytes([9; 32]),
         report: Digest::from_bytes([8; 32]),
+        declaration: None,
     };
     assert_eq!(
         decide(&store, &early, Some(SIGNATORY)),
@@ -438,6 +463,7 @@ fn i30_effective_needs_every_party_and_amendment_signed_by_all() {
                 revision: Digest::from_bytes([33; 32]),
                 signer_certificate: Digest::from_bytes([9; 32]),
                 report: Digest::from_bytes([8; 32]),
+                declaration: None,
             },
             SIGNATORY,
         )
@@ -504,6 +530,7 @@ fn i30_termination_and_party_checks() {
         revision: Digest::from_bytes([20; 32]),
         signer_certificate: Digest::from_bytes([9; 32]),
         report: Digest::from_bytes([8; 32]),
+        declaration: Some(declared(c, 1, Digest::from_bytes([2; 32]))),
     };
     assert_eq!(
         decide(&store, &forged, Some(PM)),

@@ -276,11 +276,13 @@ fn ops_cover_every_command_kind_once() {
     // M9 lane P1 routes the two public choice kinds: 55. ADR-023 routes
     // `UnmaskParty`: 56.
     // F-079, ADR-038: two kinds retired, four team invitation kinds routed: 58.
-    assert_eq!(routed.len(), 58, "routed command kinds");
+    // R-PR-13 routes `DecideDeliverables`: 59.
+    // R-PR-14 routes `AcceptMilestones`: 60.
+    assert_eq!(routed.len(), 60, "routed command kinds");
     assert_eq!(
         all.len(),
-        74,
-        "CommandKind::ALL in M4, with RecordChecks of M5, the three consent kinds of M12, RequestCopy of M6, the two public choice kinds of M9, UnmaskParty of ADR-023 and the four team invitation kinds of ADR-038"
+        76,
+        "CommandKind::ALL in M4, with RecordChecks of M5, the three consent kinds of M12, RequestCopy of M6, the two public choice kinds of M9, UnmaskParty of ADR-023 and the four team invitation kinds of ADR-038, DecideDeliverables of R-PR-13 and AcceptMilestones of R-PR-14"
     );
 }
 
@@ -604,7 +606,9 @@ fn ops_high_risk_and_binding_follow_the_domain() {
     // M9 lane P1 adds `SetPublicChoice` and `WithdrawPublicChoice`, so 51.
     // ADR-023 adds `UnmaskParty`, so 52. F-079 (ADR-038) moves
     // `AddTeamMember` and `AddGuardian` off command operations, so 50.
-    assert_eq!(kinds.len(), 50, "command kinds of command operations");
+    // R-PR-13 adds `DecideDeliverables`, so 51.
+    // R-PR-14 adds `AcceptMilestones`, so 52.
+    assert_eq!(kinds.len(), 52, "command kinds of command operations");
     assert!(checked >= 36, "only {checked} command operations");
 }
 

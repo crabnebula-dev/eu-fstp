@@ -892,7 +892,7 @@ async fn wording_texts<P: Seams>(call: &Call<'_, P>, refs: &[TextRef]) -> Previe
 }
 
 /// The marker of a value each grant sets and a draft cannot know.
-fn per_grant(what: &str) -> String {
+pub(super) fn per_grant(what: &str) -> String {
     format!("[{what}: set for each grant]")
 }
 
@@ -983,6 +983,7 @@ fn contract_preview(spec: &Value) -> Vec<fstp_guide::PreviewBlock> {
     let mut terms = terms.into_iter().map(|b| match b {
         TermsBlock::Heading(t) => block(PreviewKind::Heading, t),
         TermsBlock::Clause(t) => block(PreviewKind::Paragraph, t),
+        TermsBlock::Slot(s) => block(PreviewKind::Paragraph, s.text().to_owned()),
     });
     let mut out: Vec<PreviewBlock> = terms.next().into_iter().collect();
     out.push(block(
@@ -1359,6 +1360,7 @@ mod tests {
             "Granted amount: EUR [granted amount: set for each grant].",
             "Agreed plan version: [agreed plan version: set for each grant].",
             fstp_contract::render::CLAUSES_PENDING,
+            fstp_contract::render::RECOVERY_PENDING,
             "Grant range per proposal: EUR 5000.00 to EUR 100000.00.",
             "Record keeping",
             "Lead applicant: [party: set for each grant]",

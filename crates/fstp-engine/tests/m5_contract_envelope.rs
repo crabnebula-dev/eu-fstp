@@ -9,7 +9,7 @@
     clippy::arithmetic_side_effects
 )]
 
-use fstp_contract_core::{ContractCommand, ContractRecord, Digest, Party, PartyRole};
+use fstp_contract_core::{ContractCommand, ContractRecord, Digest, Party, PartyRole, Route};
 use fstp_domain::command::{Actor, ContractEvent, Ctx, SystemCause, Via};
 use fstp_domain::engine::FoldError;
 use fstp_domain::id::{
@@ -17,6 +17,7 @@ use fstp_domain::id::{
     VaultEpoch,
 };
 use fstp_domain::oracle::{Answer, OracleDown, Query};
+use fstp_domain::proposal::DeclarationWording;
 use fstp_domain::time::Timestamp;
 use fstp_engine::{
     Command, Engine, EngineState, EnvelopeKind, ExecError, IdentityOracle, Record, apply_in,
@@ -162,4 +163,80 @@ fn i30_effective_without_core_fact_is_refused_by_the_fold() {
         }
     );
     assert_eq!(system.actor, Actor::System(SystemCause::ContractPort));
+}
+
+/// R-CT-02, `contracts.md` Declaration at signature: a declaration folds
+/// only with the matching signature later in its entry. An entry that
+/// holds the declaration alone, or with another party's signature, is
+/// refused when it closes. A signature alone still replays.
+#[test]
+fn r_ct_02_declaration_needs_its_signature_in_the_same_entry() {
+    const GUARDIAN: AccountId = AccountId::from_raw(34);
+    let digest = |n| Digest::from_bytes([n; 32]);
+    let fold = |state: &mut EngineState, entry: u8, records: &[ContractRecord]| {
+        for r in records {
+            apply_in(
+                state,
+                Seq::from_raw(u64::from(entry)),
+                Timestamp::from_micros(i64::from(entry)),
+                Some([entry; 16]),
+                &Record::Contract(r.clone()),
+            )?;
+        }
+        Ok(())
+    };
+    let mut draft = draft();
+    if let ContractCommand::Draft { parties, .. } = &mut draft {
+        parties.insert(1, Party::new("guardian", PartyRole::Guardian, GUARDIAN));
+    }
+    let mut sent = EngineState::genesis();
+    let drafted = fstp_contract_core::decide(&sent.contracts, &draft, Some(PM)).unwrap();
+    fold(&mut sent, 1, &drafted).unwrap();
+    let send = ContractRecord::Sent {
+        contract: C,
+        version: 1,
+        revision0: digest(2),
+    };
+    fold(&mut sent, 2, &[send]).unwrap();
+    finish(&mut sent).unwrap();
+
+    let declared = ContractRecord::DeclarationConfirmed {
+        contract: C,
+        version: 1,
+        party: "lead".to_owned(),
+        revision0: digest(2),
+        wording: DeclarationWording::CURRENT,
+    };
+    let signed = |party: &str| ContractRecord::SignatureApplied {
+        contract: C,
+        version: 1,
+        party: party.to_owned(),
+        route: Route::WalletQes,
+        revision: 1,
+        revision_digest: digest(3),
+        signer_certificate: digest(4),
+        report: digest(5),
+    };
+    let entry = |records: &[ContractRecord]| {
+        let mut state = sent.clone();
+        fold(&mut state, 3, records)?;
+        finish(&mut state)
+    };
+    assert_eq!(entry(&[declared.clone(), signed("lead")]), Ok(()));
+    assert_eq!(entry(&[signed("lead")]), Ok(()));
+    assert_eq!(
+        entry(std::slice::from_ref(&declared)),
+        Err(FoldError::Inconsistent)
+    );
+    assert_eq!(
+        entry(&[declared.clone(), signed("guardian")]),
+        Err(FoldError::Inconsistent)
+    );
+    // The signature of the next entry comes too late.
+    let mut state = sent.clone();
+    fold(&mut state, 3, &[declared]).unwrap();
+    assert_eq!(
+        fold(&mut state, 4, &[signed("lead")]),
+        Err(FoldError::Inconsistent)
+    );
 }

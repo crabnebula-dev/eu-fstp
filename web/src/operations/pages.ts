@@ -4,8 +4,10 @@
 // and the funder reports of a programme.
 //
 // - The payment queue is the caller's own `payment.queue`: line review,
-//   approval, release and confirmation, each only for the role that holds
-//   it (SoD-04, SoD-12).
+//   the coordinator's milestone acceptance, approval, release and
+//   confirmation, each only for the role that holds it (SoD-04, SoD-12,
+//   SoD-20). The coordinator's request page is read only, so a milestone
+//   acceptance is made from its queue item (R-PR-14).
 // - R-RP-03: a report stays a draft until a Financial signatory who did
 //   not generate it approves it. The page shows the rule from the cell.
 // - I-44: a generation that does not reconcile fails. The page shows the
@@ -48,41 +50,109 @@ import {
   type ReportRow,
   type ToSignRow,
 } from "../grant/models.js";
-import { requestLabel, statusBadge } from "../payments/pages.js";
+import { lineAmounts, requestLabel, statusBadge } from "../payments/pages.js";
 import { contractStateBadge } from "../contract/pages.js";
 import { isStateTag } from "../reviewer/kit.js";
 
-const TASKS = ["review", "approve", "release", "confirm"] as const;
+const TASKS = ["review", "accept", "approve", "release", "confirm"] as const;
 
-function queueSection(t: I18n, rows: readonly QueueRow[]): HTMLElement {
+/**
+ * One queued milestone acceptance (R-PR-14). The item links to the request and its evidence,
+ * which the FSTP coordinator reads, and carries the action: the coordinator accepts the
+ * milestones against the contract's acceptance criteria.
+ */
+function acceptItem(env: PageEnv, t: I18n, f: Frame, r: QueueRow, left: () => void): HTMLElement {
+  const request = r.request.request;
+  const page = link(GRANT_PATHS.payment(r.request.proposal, request), requestLabel(t, r.request, null));
+  page.setAttribute("aria-describedby", referenceId(request));
+  const li = h("li", { "data-request": request }, [page, ...rowFacts(t, r)]);
+  const b = actionButton(`ops-accept-${request}`, t.label("ops.accept.submit"), f, async () => {
+    f.clearAlert();
+    const a = await act(env, "payment.accept_milestones", { request }, {}, anyObject);
+    if (!a.ok) {
+      // I-03: a conflict found while the page was open. The person reads why, not a rule number.
+      if (a.problem.kind === "refused" && a.problem.rule === "I-03") {
+        f.alert(t.label("ops.accept.conflict"));
+      } else {
+        f.problem(a.problem);
+      }
+      return;
+    }
+    const done = { request, proposal: r.request.proposal };
+    li.replaceChildren(t.label("ops.accept.done", done));
+    f.status(t.label("ops.accept.done", done));
+    left();
+  });
+  b.className = "fstp-primary";
+  b.setAttribute("aria-describedby", referenceId(request));
+  li.append(" ", b);
+  return li;
+}
+
+/** The id of the reference line of queued request `request`. */
+function referenceId(request: string): string {
+  return `ops-reference-${request}`;
+}
+
+/**
+ * What tells one queued request from another on the same milestone: its proposal, its state, its
+ * reference and the amount of each line.
+ */
+function rowFacts(t: I18n, r: QueueRow): Child[] {
+  return [
+    " ",
+    t.label("ops.queue.of_proposal", { proposal: r.request.proposal }),
+    " ",
+    statusBadge(t, r.request.status),
+    h("div", { class: "text-sm", id: referenceId(r.request.request) }, [t.label("pay.request.ref", { id: r.request.request })]),
+    ...lineAmounts(t, r.request).map((x) => h("div", { class: "text-sm" }, [x])),
+  ];
+}
+
+function queueSection(env: PageEnv, t: I18n, f: Frame, rows: readonly QueueRow[]): HTMLElement {
+  const none = (): HTMLElement => h("p", { id: "ops-queue-none" }, [t.label("ops.queue.none")]);
   if (rows.length === 0) {
-    return section("ops-queue", t.label("ops.queue.heading"), [h("p", { id: "ops-queue-none" }, [t.label("ops.queue.none")])]);
+    return section("ops-queue", t.label("ops.queue.heading"), [none()]);
   }
-  const groups: Child[] = [];
+  const root = h("div", {}, []);
+  // R-PR-14: a request leaves the queue when the coordinator accepts it on this page. Its group
+  // counts down, and the empty state shows once nothing is left.
+  let waiting = rows.length;
   for (const task of TASKS) {
     const mine = rows.filter((r) => r.task === task);
     if (mine.length === 0) {
       continue;
     }
-    groups.push(
-      h("h3", {}, [t.label(`ops.queue.task.${task}`), " ", h("span", { class: "text-sm" }, [t.label("ops.queue.count", { n: String(mine.length) })])]),
+    let n = mine.length;
+    const count = h("span", { class: "text-sm" }, [t.label("ops.queue.count", { n: String(n) })]);
+    const left = (): void => {
+      n -= 1;
+      waiting -= 1;
+      count.replaceChildren(t.label("ops.queue.count", { n: String(n) }));
+      if (waiting === 0) {
+        root.replaceChildren(none());
+      }
+    };
+    root.append(
+      h("h3", {}, [t.label(`ops.queue.task.${task}`), " ", count]),
+      ...(task === "accept" ? [h("p", { class: "text-sm" }, [t.label("ops.accept.intro")])] : []),
       h(
         "ul",
         { class: "fstp-list", "data-task": task },
         mine.map((r) =>
-          h("li", { "data-request": r.request.request }, [
-            h("a", { href: GRANT_PATHS.payment(r.request.proposal, r.request.request) }, [requestLabel(t, r.request, null)]),
-            " ",
-            t.label("ops.queue.of_proposal", { proposal: r.request.proposal }),
-            " ",
-            statusBadge(t, r.request.status),
-          ]),
+          task === "accept"
+            ? acceptItem(env, t, f, r, left)
+            : h("li", { "data-request": r.request.request }, [
+                h("a", { href: GRANT_PATHS.payment(r.request.proposal, r.request.request) }, [requestLabel(t, r.request, null)]),
+                ...rowFacts(t, r),
+              ]),
         ),
       ),
     );
   }
-  return section("ops-queue", t.label("ops.queue.heading"), groups);
+  return section("ops-queue", t.label("ops.queue.heading"), [root]);
 }
+
 
 function openByNumber(env: PageEnv, t: I18n, f: Frame): HTMLFormElement {
   const input = textField("ops-reports-number", t.label("ops.reports.open_label"), { inputmode: "numeric" });
@@ -112,7 +182,7 @@ async function mountOperations(env: PageEnv): Promise<void> {
     const body: Child[] = [h("p", {}, [t.label("ops.intro")]), h("p", { class: "text-sm" }, [t.label("ops.sod")])];
     const q = await readOp(env, "payment.queue", {}, (v): v is readonly QueueRow[] => decodeQueue(v) !== null);
     if (q.ok) {
-      body.push(queueSection(t, decodeQueue(q.data) ?? []));
+      body.push(queueSection(env, t, f, decodeQueue(q.data) ?? []));
     } else {
       f.problem(q.problem);
     }

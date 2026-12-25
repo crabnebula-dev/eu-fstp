@@ -474,12 +474,34 @@ async fn contract_sent(seed: &mut Seeder<'_>, x: ProposalId) -> Result<String, S
 }
 
 /// The lead and the signatory sign, through the fake wallet and QTSP.
-async fn contract_signed(seed: &mut Seeder<'_>, k: &str) -> Result<(), String> {
+async fn contract_signed(seed: &mut Seeder<'_>, x: ProposalId, k: &str) -> Result<(), String> {
+    let view = seed
+        .api(
+            PROPOSALS[0].lead,
+            ApiMethod::Get,
+            &format!("/grants/{}/contract", x.raw()),
+            &Value::Null,
+        )
+        .await?;
+    let wording = view
+        .get("declaration")
+        .and_then(|d| d.get("version"))
+        .cloned()
+        .ok_or("the contract view offers the lead no declaration")?;
     seed.api(
         PROPOSALS[0].lead,
         ApiMethod::Post,
         &format!("/contracts/{k}/signature"),
-        &obj(vec![("route", "wallet_qes".into())]),
+        // `contracts.md` Declaration at signature: the lead confirms it for
+        // version 1, the version `contract_sent` sent, in the wording the
+        // contract view offers.
+        &obj(vec![
+            ("route", "wallet_qes".into()),
+            (
+                "declaration",
+                obj(vec![("version", wire::int(1)), ("wording", wording)]),
+            ),
+        ]),
     )
     .await?;
     seed.api(
@@ -555,7 +577,7 @@ async fn seed_grant(seed: &mut Seeder<'_>, at: GrantAt) -> Result<Reached, Strin
     if at == GrantAt::Sent {
         return Ok(reached);
     }
-    contract_signed(seed, &k).await?;
+    contract_signed(seed, x, &k).await?;
     if at == GrantAt::Effective {
         return Ok(reached);
     }
@@ -606,7 +628,7 @@ async fn seed_grant(seed: &mut Seeder<'_>, at: GrantAt) -> Result<Reached, Strin
         return Ok(reached);
     }
     let r: u128 = request.parse().map_err(|_| "request id".to_owned())?;
-    let line = seed
+    let (line, milestone) = seed
         .inner
         .ports
         .engine
@@ -615,7 +637,7 @@ async fn seed_grant(seed: &mut Seeder<'_>, at: GrantAt) -> Result<Reached, Strin
         .payments()
         .summaries()
         .filter(|q| q.request.raw() == r)
-        .flat_map(|q| q.lines.into_iter().map(|l| l.line))
+        .flat_map(|q| q.lines.into_iter().map(|l| (l.line, l.milestone)))
         .next()
         .ok_or("the request has no line")?;
     seed.api(
@@ -626,6 +648,27 @@ async fn seed_grant(seed: &mut Seeder<'_>, at: GrantAt) -> Result<Reached, Strin
             ("approved", "60000.00".into()),
             ("currency", "EUR".into()),
         ]),
+    )
+    .await?;
+    // R-PR-13, I-98: the assigned reviewer accepts the deliverables of the
+    // milestone before finance approves.
+    seed.api(
+        DETERMINER,
+        ApiMethod::Post,
+        &format!(
+            "/payment-requests/{r}/milestones/{}/deliverables",
+            milestone.raw()
+        ),
+        &obj(vec![("outcome", obj(vec![("type", "Accepted".into())]))]),
+    )
+    .await?;
+    // R-PR-14, I-99: the FSTP coordinator accepts the milestones before
+    // finance approves.
+    seed.api(
+        COORDINATOR,
+        ApiMethod::Post,
+        &format!("/payment-requests/{r}/milestone-acceptance"),
+        &obj(vec![]),
     )
     .await?;
     seed.api(

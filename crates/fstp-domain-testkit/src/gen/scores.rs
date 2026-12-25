@@ -350,6 +350,7 @@ impl Script {
             seq,
             config,
             by: MANAGER,
+            rules: Some(fstp_domain::record::RulesVersion::CURRENT),
         })?;
         Ok(())
     }
@@ -437,6 +438,7 @@ impl Script {
                 text,
             },
             notice: NoticeVersion(1),
+            declaration: Some(crate::r#gen::review::DECLARATION),
         })?;
         self.transition(
             proposal,

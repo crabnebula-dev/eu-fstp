@@ -41,9 +41,11 @@ fn d7_rule_refs_name_i65_i66_i67() {
 /// M9 lane P1 adds the two public choice commands (I-43), so 69.
 /// ADR-023 adds the coordinator unmask `UnmaskParty` (I-17), so 70.
 /// F-079 (ADR-038) adds the four team invitation commands, so 74.
+/// R-PR-13 adds the committee outcome `DecideDeliverables` (I-98), so 75.
+/// R-PR-14 adds the coordinator's `AcceptMilestones` (I-99), so 76.
 #[test]
 fn d7_command_kinds_grow_by_the_m4_kinds() {
-    assert_eq!(CommandKind::ALL.len(), 74);
+    assert_eq!(CommandKind::ALL.len(), 76);
     assert!(CommandKind::ALL.contains(&CommandKind::RecordChecks));
     for k in [
         CommandKind::RequestCalibrationConsent,

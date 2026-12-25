@@ -105,6 +105,7 @@ test.describe('R-NF-03 applicant pages', () => {
     const d = await draftedProposal(person, control, origin, 'a11yerrors');
     const traffic = new Traffic(d.page);
     await d.page.goto(`${origin}${APP.submit(d.proposal)}`);
+    await d.page.locator(AUI.submit.declaration).check();
     await d.page.locator(AUI.submit.confirm).click();
 
     const summary = d.page.locator(AUI.submit.errors);
@@ -137,6 +138,9 @@ test.describe('R-NF-03 applicant pages', () => {
     await tabTo(d.page, AUI.submit.ethicsNone);
     await d.page.keyboard.press('Space');
     await expect(d.page.locator(AUI.submit.ethicsNone)).toBeChecked();
+    await tabTo(d.page, AUI.submit.declaration);
+    await d.page.keyboard.press('Space');
+    await expect(d.page.locator(AUI.submit.declaration)).toBeChecked();
     const sent = d.page.waitForResponse(
       (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === API.submission(d.proposal),
     );

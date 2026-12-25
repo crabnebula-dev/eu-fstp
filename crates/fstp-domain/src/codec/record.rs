@@ -376,12 +376,12 @@ tagged_enum! {
         ProgrammeCreated { programme, currency, by },
         PolicyVersionRecorded { version, author },
         CallApproved { call, decision, approver },
-        CallPublished { call, policy, seq, config, by },
+        CallPublished { call, policy, seq, config, by; rules },
         GuidePublished { call, version, digest, canonical, page },
         VaultEpochProcessed { epoch },
         BindingEndScheduled { binding, at },
         ProposalCreated { proposal, call, lead, minor },
-        Submitted { proposal, plan, ethics, notice },
+        Submitted { proposal, plan, ethics, notice; declaration },
         KnockOutRecorded { decision, proposal, coordinator, outcomes, reason, rules },
         RankingSummaryRecorded { proposal, assignment, title, neutral_summary, rationale },
         QuestionAsked { proposal, assignment, text },
@@ -419,6 +419,8 @@ tagged_enum! {
         PartyUnmasked { programme, party, subject, purpose, by, conflict },
         TeamInvited { proposal, invitation, contact, guardian, by, expires },
         TeamInvitationClosed { proposal, invitation, joined },
+        DeliverablesDecided { request, milestone, by, outcome },
+        MilestonesAccepted { request, by },
     }
     money {
         CallDrafted { call, programme, opens, deadline, deadline_zone, budget, text, author },

@@ -17,11 +17,12 @@
 //! re-runs actor checks.
 
 use fstp_domain::id::{AccountId, ContractId, DecisionId, PlanVersionId, ProposalId};
+use fstp_domain::proposal::DeclarationWording;
 
 use crate::digest::Digest;
 use crate::model::{
-    ChangeStatus, Contract, ContractStore, Party, PartyRole, Route, Side, Version, VersionState,
-    valid_field,
+    ChangeStatus, Contract, ContractStore, Party, PartyRole, Route, Side, SignatureDeclaration,
+    Version, VersionState, valid_field,
 };
 use crate::record::ContractRecord;
 
@@ -113,6 +114,10 @@ pub enum ContractCommand {
         signer_certificate: Digest,
         /// Digest of the validation report.
         report: Digest,
+        /// The applicant declaration the lead repeats with the signature
+        /// (`contracts.md` Declaration at signature). Required for the
+        /// lead, and refused for every other party.
+        declaration: Option<SignatureDeclaration>,
     },
     /// Terminate the contract (R-NG-04, `grant.terminate`).
     Terminate {
@@ -175,6 +180,17 @@ pub enum ContractRefusal {
     /// The sealed draft digest is required before any signature, and
     /// refused after one.
     SealedDraftRequired,
+    /// The lead signs without repeating the applicant declaration
+    /// (`contracts.md` Declaration at signature).
+    DeclarationMissing,
+    /// The declaration names another contract, version or revision 0 than
+    /// the version being signed, so it was confirmed for other terms.
+    DeclarationNotBound,
+    /// The declaration names a wording version a new one may not name, or
+    /// a recorded one names a version without a text (R-SB-05).
+    DeclarationWordingUnknown,
+    /// A party that does not declare sent a declaration.
+    DeclarationUnexpected,
 }
 
 /// Why the fold refused a record.
@@ -235,6 +251,39 @@ fn open_for_signature(c: &Contract, version: u32) -> Result<&Version, ContractRe
         return Err(ContractRefusal::NotOpenForSignature);
     }
     Ok(v)
+}
+
+/// The declaration record that must precede party `p`'s signature on
+/// version `v` (`contracts.md` Declaration at signature): one for the
+/// lead, bound to the version's revision 0 and naming the current wording
+/// version (R-SB-05), and none for anyone else.
+fn declaration_record(
+    contract: ContractId,
+    v: &Version,
+    p: &Party,
+    declaration: Option<SignatureDeclaration>,
+) -> Result<Option<ContractRecord>, ContractRefusal> {
+    if !p.role.declares() {
+        return match declaration {
+            None => Ok(None),
+            Some(_) => Err(ContractRefusal::DeclarationUnexpected),
+        };
+    }
+    let d = declaration.ok_or(ContractRefusal::DeclarationMissing)?;
+    if d.contract != contract || d.version != v.number || v.revisions.first() != Some(&d.revision0)
+    {
+        return Err(ContractRefusal::DeclarationNotBound);
+    }
+    if d.wording != DeclarationWording::CURRENT {
+        return Err(ContractRefusal::DeclarationWordingUnknown);
+    }
+    Ok(Some(ContractRecord::DeclarationConfirmed {
+        contract,
+        version: v.number,
+        party: p.field.clone(),
+        revision0: d.revision0,
+        wording: d.wording,
+    }))
 }
 
 /// The records of `cmd` over `store`. `actor` is the named account that
@@ -412,6 +461,7 @@ pub fn decide(
             revision,
             signer_certificate,
             report,
+            declaration,
         } => {
             let c = live(store, *contract)?;
             let v = open_for_signature(c, *version)?;
@@ -422,6 +472,7 @@ pub fn decide(
             if v.signed(party) {
                 return Err(ContractRefusal::AlreadySigned);
             }
+            let declared = declaration_record(*contract, v, p, *declaration)?;
             if *route == Route::Advanced && !v.advanced_approved(party) {
                 return Err(ContractRefusal::AdvancedNotApproved);
             }
@@ -436,7 +487,8 @@ pub fn decide(
             }
             let number =
                 u32::try_from(v.revisions.len()).map_err(|_| ContractRefusal::RevisionChain)?;
-            let mut out = vec![ContractRecord::SignatureApplied {
+            let mut out: Vec<ContractRecord> = declared.into_iter().collect();
+            out.push(ContractRecord::SignatureApplied {
                 contract: *contract,
                 version: *version,
                 party: party.clone(),
@@ -445,7 +497,7 @@ pub fn decide(
                 revision_digest: *revision,
                 signer_certificate: *signer_certificate,
                 report: *report,
-            }];
+            });
             let all = v
                 .parties
                 .iter()
@@ -541,6 +593,7 @@ pub fn apply(store: &mut ContractStore, record: &ContractRecord) -> Result<(), C
                 revisions: Vec::new(),
                 signatures: Vec::new(),
                 advanced: Vec::new(),
+                declarations: Vec::new(),
                 state: VersionState::Drafted,
             };
             match store.contracts.get_mut(contract) {
@@ -623,6 +676,40 @@ pub fn apply(store: &mut ContractStore, record: &ContractRecord) -> Result<(), C
             }
             v.advanced.push(party.clone());
         }
+        ContractRecord::DeclarationConfirmed {
+            contract,
+            version,
+            party,
+            revision0,
+            wording,
+        } => {
+            let v = fold_version(store, *contract, *version)?;
+            if !matches!(v.state, VersionState::Sent | VersionState::SignedByGrantee) {
+                return Err(bad(ContractRefusal::NotOpenForSignature));
+            }
+            let role = v
+                .party(party)
+                .map(|p| p.role)
+                .ok_or(bad(ContractRefusal::UnknownParty))?;
+            if !role.declares() || v.declared(party) {
+                return Err(bad(ContractRefusal::DeclarationUnexpected));
+            }
+            if v.signed(party) {
+                return Err(bad(ContractRefusal::AlreadySigned));
+            }
+            if v.revisions.first() != Some(revision0) {
+                return Err(bad(ContractRefusal::DeclarationNotBound));
+            }
+            // R-SB-05: the current version may have moved on since, but a
+            // recorded version always leads to a text.
+            if !wording.is_known() {
+                return Err(bad(ContractRefusal::DeclarationWordingUnknown));
+            }
+            v.declarations.push(party.clone());
+        }
+        // A signature folds without a declaration, so ledgers written
+        // before `contracts.md` Declaration at signature replay unchanged.
+        // `decide` requires the declaration for every new signature.
         ContractRecord::SignatureApplied {
             contract,
             version,

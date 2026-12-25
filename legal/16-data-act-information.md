@@ -8,7 +8,7 @@ Used where: the footer element "Data Act information" on tenant admin pages (`fo
 
 What the specification and the code say:
 
-- `SPEC/05-compliance/data-act.md` treats the SaaS as a data processing service, with CrabNebula Ltd as provider.
+- `SPEC/05-compliance/data-act.md` treats the SaaS as a data processing service, with CrabNebula Ltd. as provider.
 - Switching terms (O-13): no notice period; a transitional period within the statutory maximum; a data retrieval period of 30 days (P-46); full erasure of the tenant cell after it, with a confirmation.
 - No switching charges (R-TD-04).
 - Export and import (R-TD-01 to R-TD-04) are deferred by Daniel on 2026-11-04 (B-07). The export tool is not built.
@@ -19,14 +19,14 @@ TODO(legal): L-04, the statutory maximum transitional period and the statutory m
 
 ## Switching provider and getting your data
 
-You can move your programmes to another provider, or run them yourself. CrabNebula Ltd does not charge you for switching.
+You can move your programmes to another provider, or run them yourself. CrabNebula Ltd. does not charge you for switching.
 
 - **Starting.** You can ask to switch at any time. No notice period applies.
 - **Transition.** We complete the switch within TODO(legal): the transitional period.
-- **Your data.** You get all your exportable data and digital assets in a documented, machine-readable format. Any provider can read it, since the format and the tools are open. [NOT BUILT: the export tool is deferred (B-07). Until it exists, TODO(legal): what CrabNebula Ltd offers instead.]
+- **Your data.** You get all your exportable data and digital assets in a documented, machine-readable format. Any provider can read it, since the format and the tools are open. [NOT BUILT: the export tool is deferred (B-07). Until it exists, TODO(legal): what CrabNebula Ltd. offers instead.]
 - **Retrieval.** After you ask to switch, you can retrieve your data for {{P-46}}. TODO(legal): confirm that this meets the statutory minimum.
 - **Erasure.** When the retrieval period ends, we erase your organisation's cell in full, and we confirm the erasure to you.
 
 Your data stays in the European Union. We protect non-personal data against unlawful access by governments outside the European Union. TODO(legal): the wording of this safeguard, and the published information on third-country access that may be required.
 
-Contact for switching: TODO(legal): contact address.
+Contact for switching: info@crabnebula.dev.

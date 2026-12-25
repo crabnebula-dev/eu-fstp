@@ -107,7 +107,7 @@ pub fn cell(l: &Layout, f: &Facts) -> String {
          \"host\":{host},\"host_status\":{status},\"key_file_keyd_socket\":{kf},\"keyd_socket\":{keyd},\
          \"listen\":{{\"health\":\"{health}\",\"internal\":\"{internal}\",\"tunnel\":\"{tunnel}\"}},\
          \"mail\":{{{address}\"relay\":{relay},\"sender\":{sender},\"username\":{user}}},\
-         \"mode\":\"saas\",{os}\"registered_servers\":{reg},\
+         \"mode\":\"saas\",{os}\"registered_servers\":{reg},\"restore_declarations\":\"witness_key\",\
          \"vault\":{{\"address\":\"{vault}\"}},\"version\":{version},\
          \"witness\":{{\"address\":\"{waddr}\",\"ca_spki_sha256\":\"{wca}\",\"server_name\":\"{WITNESS_NAME}\"}}}}\n",
         cell = hex(&f.cell),
@@ -142,7 +142,7 @@ pub fn vault(l: &Layout, f: &Facts) -> Option<String> {
         "{{\"cell\":\"{cell}\",\"credentials_dir\":{creds},\
          \"database\":{{\"dbname\":\"v_{cell}\",\"host\":\"127.0.0.1\",\"port\":{port}}},\
          \"internal_listen\":\"{internal}\",\"keyd_socket\":{keyd},\"origin_host\":{origin},\
-         \"origin_listen\":\"{olisten}\",{os}\"registered_servers\":{reg},\"ticket_keys\":[\"{ticket}\"],\
+         \"origin_listen\":\"{olisten}\",{os}\"registered_servers\":{reg},\"restore_declarations\":\"witness_key\",\"ticket_keys\":[\"{ticket}\"],\
          \"witness\":{{\"address\":\"{waddr}\",\"ca_spki_sha256\":\"{wca}\",\"receipt_keys\":[{rk}],\"server_name\":\"{WITNESS_NAME}\"}}}}",
         cell = hex(&f.cell),
         creds = p(&l.creds("vault")),
@@ -416,6 +416,29 @@ mod tests {
         let mut g = facts();
         g.ticket_key = None;
         assert!(vault(&l, &g).is_none());
+    }
+
+    /// I-24, ADR-012 record of lane m10/saas-declare (decided by Daniel on
+    /// 2026-12-21, item 7b): `cell.json` and `vault.json` name who signs
+    /// restore declarations. The pilot's local witness signs them with its
+    /// receipt key, so both say `witness_key`, once.
+    #[test]
+    fn i24_rendered_cell_and_vault_name_witness_key_declarations() {
+        let l = layout();
+        let f = facts();
+        let member = |text: &str| {
+            let v = fstp_json::parse(text.as_bytes()).unwrap();
+            let o = v.as_object().unwrap();
+            o.get("restore_declarations")
+                .and_then(|m| m.as_str())
+                .map(str::to_owned)
+        };
+        let cell_json = cell(&l, &f);
+        let vault_json = vault(&l, &f).unwrap();
+        for text in [&cell_json, &vault_json] {
+            assert_eq!(member(text).as_deref(), Some("witness_key"), "{text}");
+            assert_eq!(text.matches("\"restore_declarations\"").count(), 1);
+        }
     }
 
     /// Q25, ADR-028 record of lane `m10/backup-followups`, row "Snapshots to

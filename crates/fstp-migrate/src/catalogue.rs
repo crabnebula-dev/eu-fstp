@@ -141,6 +141,13 @@ pub enum ColumnClass {
     /// or personal data (Daniel, Q-A, 2026-11-07). A `bytea` of 1 to
     /// [`OPAQUE_REFERENCE_MAX_LEN`] bytes, checked by length.
     OpaqueReference,
+    /// One part of a staff member's passkey assertion over a control-plane
+    /// approval challenge: the authenticator data, the client data JSON or
+    /// the signature. The challenge binds a job digest, so the part holds
+    /// no tenant content or personal data. A `bytea` of a bounded length,
+    /// checked by length. Interim, pending Daniel (ADR-011 record of
+    /// 2026-12-21, issue #75 item 8).
+    PasskeyAssertion,
 }
 
 /// The longest opaque reference, in bytes: the longest custody handle

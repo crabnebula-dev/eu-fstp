@@ -275,6 +275,8 @@ export type OpName =
   | "payment.line_review_view"
   | "payment.review_line"
   | "payment.request_changes"
+  | "payment.decide_deliverables"
+  | "payment.accept_milestones"
   | "payment.approve"
   | "payment.release"
   | "payment.confirm_paid"
@@ -545,6 +547,8 @@ export interface OpParams {
   readonly "payment.line_review_view": { readonly "proposal": string; readonly "request": string };
   readonly "payment.review_line": { readonly "request": string; readonly "line": string };
   readonly "payment.request_changes": { readonly "request": string };
+  readonly "payment.decide_deliverables": { readonly "request": string; readonly "milestone": string };
+  readonly "payment.accept_milestones": { readonly "request": string };
   readonly "payment.approve": { readonly "request": string };
   readonly "payment.release": { readonly "request": string };
   readonly "payment.confirm_paid": { readonly "request": string };
@@ -788,6 +792,8 @@ export const OP_NAMES: readonly OpName[] = [
   "payment.line_review_view",
   "payment.review_line",
   "payment.request_changes",
+  "payment.decide_deliverables",
+  "payment.accept_milestones",
   "payment.approve",
   "payment.release",
   "payment.confirm_paid",
@@ -3879,6 +3885,34 @@ export const OPERATIONS: readonly Operation[] = [
     tool: null,
   },
   {
+    name: "payment.decide_deliverables",
+    method: "POST",
+    path: "/payment-requests/{request}/milestones/{milestone}/deliverables",
+    base: "api",
+    segments: [{ kind: "literal", text: "payment-requests" }, { kind: "param", name: "request" }, { kind: "literal", text: "milestones" }, { kind: "param", name: "milestone" }, { kind: "literal", text: "deliverables" }],
+    params: ["request", "milestone"],
+    body: true,
+    highRisk: false,
+    binding: true,
+    session: "any",
+    classification: "confidential",
+    tool: null,
+  },
+  {
+    name: "payment.accept_milestones",
+    method: "POST",
+    path: "/payment-requests/{request}/milestone-acceptance",
+    base: "api",
+    segments: [{ kind: "literal", text: "payment-requests" }, { kind: "param", name: "request" }, { kind: "literal", text: "milestone-acceptance" }],
+    params: ["request"],
+    body: true,
+    highRisk: false,
+    binding: true,
+    session: "any",
+    classification: "confidential",
+    tool: null,
+  },
+  {
     name: "payment.approve",
     method: "POST",
     path: "/payment-requests/{request}/approval",
@@ -4358,6 +4392,13 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
           "open_changes": { schema: { kind: "array", items: { kind: "int" } }, optional: false },
         },
       } }, optional: false },
+      "declaration": { schema: {
+        kind: "object",
+        fields: {
+          "version": { schema: { kind: "int" }, optional: false },
+          "text": { schema: { kind: "string" }, optional: false },
+        },
+      }, optional: true },
     },
   },
   "grant.list_mine": { kind: "array", items: {
@@ -4404,6 +4445,19 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
       ["kind"]: { schema: { kind: "enum", values: ["milestone", "hardship"] }, optional: false },
       "submission_checks": { schema: { kind: "bool" }, optional: false },
       "acceptance_checks": { schema: { kind: "bool" }, optional: false },
+      "deliverables": { schema: { kind: "array", items: {
+        kind: "object",
+        fields: {
+          "milestone": { schema: { kind: "id" }, optional: false },
+          "status": { schema: { kind: "enum", values: ["open", "accepted", "not_required", "changes_requested", "rejected", "unknown"] }, optional: false },
+          "acceptances": { schema: { kind: "int" }, optional: false },
+          "needed": { schema: { kind: "int" }, optional: false },
+          "accepted_by_me": { schema: { kind: "bool" }, optional: false },
+          "reason": { schema: { kind: "nullable", inner: { kind: "string" } }, optional: false },
+          "reason_failed": { schema: { kind: "bool" }, optional: false },
+        },
+      } }, optional: false },
+      "milestones_accepted": { schema: { kind: "bool" }, optional: false },
       "lines": { schema: { kind: "array", items: {
         kind: "object",
         fields: {
@@ -4424,6 +4478,19 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
       ["kind"]: { schema: { kind: "enum", values: ["milestone", "hardship"] }, optional: false },
       "submission_checks": { schema: { kind: "bool" }, optional: false },
       "acceptance_checks": { schema: { kind: "bool" }, optional: false },
+      "can_decide": { schema: { kind: "bool" }, optional: false },
+      "deliverables": { schema: { kind: "array", items: {
+        kind: "object",
+        fields: {
+          "milestone": { schema: { kind: "id" }, optional: false },
+          "status": { schema: { kind: "enum", values: ["open", "accepted", "not_required", "changes_requested", "rejected", "unknown"] }, optional: false },
+          "acceptances": { schema: { kind: "int" }, optional: false },
+          "needed": { schema: { kind: "int" }, optional: false },
+          "accepted_by_me": { schema: { kind: "bool" }, optional: false },
+          "reason": { schema: { kind: "nullable", inner: { kind: "string" } }, optional: false },
+          "reason_failed": { schema: { kind: "bool" }, optional: false },
+        },
+      } }, optional: false },
       "lines": { schema: { kind: "array", items: {
         kind: "object",
         fields: {
@@ -4442,7 +4509,7 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
   "payment.queue": { kind: "array", items: {
     kind: "object",
     fields: {
-      "task": { schema: { kind: "enum", values: ["review", "approve", "release", "confirm"] }, optional: false },
+      "task": { schema: { kind: "enum", values: ["review", "accept", "approve", "release", "confirm"] }, optional: false },
       "request": { schema: {
         kind: "object",
         fields: {
@@ -4452,6 +4519,19 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
           ["kind"]: { schema: { kind: "enum", values: ["milestone", "hardship"] }, optional: false },
           "submission_checks": { schema: { kind: "bool" }, optional: false },
           "acceptance_checks": { schema: { kind: "bool" }, optional: false },
+          "deliverables": { schema: { kind: "array", items: {
+            kind: "object",
+            fields: {
+              "milestone": { schema: { kind: "id" }, optional: false },
+              "status": { schema: { kind: "enum", values: ["open", "accepted", "not_required", "changes_requested", "rejected", "unknown"] }, optional: false },
+              "acceptances": { schema: { kind: "int" }, optional: false },
+              "needed": { schema: { kind: "int" }, optional: false },
+              "accepted_by_me": { schema: { kind: "bool" }, optional: false },
+              "reason": { schema: { kind: "nullable", inner: { kind: "string" } }, optional: false },
+              "reason_failed": { schema: { kind: "bool" }, optional: false },
+            },
+          } }, optional: false },
+          "milestones_accepted": { schema: { kind: "bool" }, optional: false },
           "lines": { schema: { kind: "array", items: {
             kind: "object",
             fields: {
@@ -4766,6 +4846,13 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
       "role": { schema: { kind: "enum", values: ["lead", "member", "guardian"] }, optional: false },
       "title": { schema: { kind: "string" }, optional: true },
       "knock_out_reason": { schema: { kind: "string" }, optional: true },
+      "declaration": { schema: {
+        kind: "object",
+        fields: {
+          "version": { schema: { kind: "int" }, optional: false },
+          "text": { schema: { kind: "string" }, optional: false },
+        },
+      }, optional: true },
     },
   },
   "me.assignments": { kind: "array", items: {
@@ -5012,6 +5099,7 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
       "proposal": { schema: { kind: "id" }, optional: false },
       "state": { schema: { kind: "enum", values: ["DRAFT", "SUBMITTED", "INELIGIBLE", "STAGE1", "NOT_SELECTED", "STAGE2", "RANKED", "IRC_REVIEW", "DEFERRED", "DECLINED", "NEGOTIATION", "WITHDRAWN", "GRANTED", "IN_EXECUTION", "COMPLETED", "TERMINATED"] }, optional: false },
       "title": { schema: { kind: "string" }, optional: false },
+      "stage1_passed": { schema: { kind: "bool" }, optional: false },
     },
   } },
   "review.declaration_view": {
@@ -5347,7 +5435,7 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
         kind: "object",
         fields: {
           "id": { schema: { kind: "string" }, optional: false },
-          ["kind"]: { schema: { kind: "enum", values: ["pending.confirm", "proposal.submit", "stage2.respond", "negotiation.acknowledge", "review.declare", "review.score", "irc.declare", "irc.review", "intake.knock_out", "round.vote", "admin.approve_activation", "admin.override_activation", "contract.sign", "payment.review", "payment.approve", "payment.release", "payment.confirm", "notice.outcome", "notice.irc_concern", "invitation.open", "role.granted", "admin.retention_ended", "report.period_ended", "notice.passkey_disabled", "admin.passkey_disabled"] }, optional: false },
+          ["kind"]: { schema: { kind: "enum", values: ["pending.confirm", "proposal.submit", "stage2.respond", "negotiation.acknowledge", "review.declare", "review.score", "irc.declare", "irc.review", "intake.knock_out", "round.vote", "admin.approve_activation", "admin.override_activation", "contract.sign", "payment.review", "payment.accept", "payment.approve", "payment.release", "payment.confirm", "notice.outcome", "notice.irc_concern", "invitation.open", "role.granted", "admin.retention_ended", "report.period_ended", "notice.passkey_disabled", "admin.passkey_disabled"] }, optional: false },
           "action": { schema: { kind: "bool" }, optional: false },
           "href": { schema: { kind: "string" }, optional: false },
           "read": { schema: { kind: "bool" }, optional: true },
@@ -5789,6 +5877,8 @@ export const SCHEMAS: Readonly<Record<string, Schema>> = {
           "last_drill_passed": { schema: { kind: "nullable", inner: { kind: "id" } }, optional: false },
           "drill_step": { schema: { kind: "enum", values: ["none", "space", "restore", "recovery", "database", "keystore", "cleanup", "witness", "chain"] }, optional: false },
           "drill_seconds": { schema: { kind: "nullable", inner: { kind: "int" } }, optional: false },
+          "drill_lost_windows": { schema: { kind: "nullable", inner: { kind: "int" } }, optional: false },
+          "drill_possible_deletions": { schema: { kind: "nullable", inner: { kind: "int" } }, optional: false },
           "witness_copy": { schema: { kind: "enum", values: ["ok", "late", "failing", "unknown"] }, optional: false },
           "last_witness_copied": { schema: { kind: "nullable", inner: { kind: "id" } }, optional: false },
         },

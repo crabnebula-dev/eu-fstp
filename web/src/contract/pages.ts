@@ -10,7 +10,7 @@
 
 import { h, type Child } from "../core/dom.js";
 import type { I18n } from "../core/i18n.js";
-import { frame, guarded, idRoute, readOp, selectEl, type JudgingPage } from "../reviewer/kit.js";
+import { checkbox, frame, guarded, idRoute, readOp, selectEl, type JudgingPage } from "../reviewer/kit.js";
 import {
   GRANT_PATHS,
   act,
@@ -131,14 +131,34 @@ function proposeSection(env: PageEnv, t: I18n, f: Frame, c: ContractView, reload
   return section("contract-propose", t.label("contract.propose.heading"), [form]);
 }
 
-function signSection(env: PageEnv, t: I18n, f: Frame, c: ContractView, reload: () => Promise<void>): HTMLElement {
+function signSection(env: PageEnv, t: I18n, f: Frame, c: ContractView, v: Version, reload: () => Promise<void>): HTMLElement {
   const route = selectEl(
     { id: "contract-sign-route", name: "route" },
     ROUTES.map((r) => h("option", { value: r }, [t.label(`contract.sign.route.${r}`)])),
   );
   const submit = buttonEl("contract-sign-submit", "submit", t.label("contract.sign.submit"));
+  // `contracts.md` Declaration at signature: the lead makes the
+  // declaration of the submission page again (R-SB-05), in the text the
+  // cell sends, for this version, or no signature is requested. The page
+  // keeps no copy of the text (ADR-036 section 10).
+  const wording = c.declaration;
+  const declaration =
+    wording === undefined
+      ? null
+      : checkbox("contract-sign-declaration", "declaration", t.label("contract.sign.declaration.confirm", { n: String(v.version) }));
+  const declarationPart: Child[] =
+    wording === undefined || declaration === null
+      ? []
+      : [
+          h("fieldset", { id: "contract-sign-declaration-group", "data-declaration-version": String(wording.version) }, [
+            h("legend", {}, [t.label("contract.sign.declaration.legend")]),
+            h("p", { id: "contract-sign-declaration-text" }, [wording.text]),
+            declaration.root,
+          ]),
+        ];
   const form = formEl("contract-sign-form", [
     h("div", { class: "fstp-field" }, [h("label", { for: "contract-sign-route" }, [t.label("contract.sign.route")]), route]),
+    ...declarationPart,
     submit,
   ]);
   onSubmit(f, form, submit, async () => {
@@ -147,7 +167,12 @@ function signSection(env: PageEnv, t: I18n, f: Frame, c: ContractView, reload: (
     if (chosen === undefined) {
       return;
     }
-    const r = await act(env, "contract.sign", { contract: c.contract ?? "" }, signBody(chosen), anyObject);
+    if (declaration !== null && !declaration.control.checked) {
+      f.alert(t.label("contract.sign.declaration.err"));
+      return;
+    }
+    const declared = wording === undefined ? null : { version: v.version, wording: wording.version };
+    const r = await act(env, "contract.sign", { contract: c.contract ?? "" }, signBody(chosen, declared), anyObject);
     if (!r.ok) {
       f.problem(r.problem);
       return;
@@ -277,7 +302,7 @@ async function mountContract(env: PageEnv, params: Readonly<Record<string, strin
         body.push(section("contract-send", t.label("contract.send.heading"), [h("p", {}, [t.label("contract.send.intro")]), b]));
       }
       if (signing && mine) {
-        body.push(signSection(env, t, f, c, render));
+        body.push(signSection(env, t, f, c, latest, render));
       }
       if (signing && pm) {
         body.push(advancedSection(env, t, f, c, latest, render));

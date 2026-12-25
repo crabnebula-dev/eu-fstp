@@ -38,6 +38,7 @@ use fstp_pgstore::{PendingRow, StoredPendingStatus};
 use fstp_rt::Runtime;
 
 use super::Inner;
+use crate::tasks::erasure::OpenRefusal;
 
 /// The header of a stored text: its class, its owner kind and the owner
 /// id, 18 bytes in front of the text.
@@ -102,6 +103,15 @@ fn clears(class: TextClass, owner: TextOwner, clearance: &ReadClearance) -> bool
     }
 }
 
+/// What a text that did not open tells the API core: refused once it is
+/// erased or unknown, and unavailable while its key does not open.
+const fn port_error(e: OpenRefusal) -> PortError {
+    match e {
+        OpenRefusal::Erased | OpenRefusal::Unknown => PortError::Refused,
+        OpenRefusal::Keys => PortError::Unavailable,
+    }
+}
+
 /// The text store.
 pub(crate) struct CellTexts<R: Runtime, V>(pub(super) Arc<Inner<R, V>>);
 
@@ -112,7 +122,7 @@ impl<R: Runtime, V: Send + Sync> CellTexts<R, V> {
             .erasure
             .open_text(id.to_be_bytes())
             .await
-            .map_err(|_| PortError::Refused)?;
+            .map_err(port_error)?;
         let (class, owner, body) = parse(&plain).ok_or(PortError::Refused)?;
         Ok((class, owner, body.to_vec()))
     }
@@ -735,6 +745,16 @@ impl<R: Runtime, V: Send + Sync> BlobStore for CellBlobs<R, V> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    /// ADR-007, R-PR-13: an erased or unknown text is refused for good. A
+    /// key outage, or an erasure task that ended, is a failure a reader
+    /// can retry.
+    #[test]
+    fn adr007_a_key_outage_is_not_an_erasure() {
+        assert_eq!(port_error(OpenRefusal::Erased), PortError::Refused);
+        assert_eq!(port_error(OpenRefusal::Unknown), PortError::Refused);
+        assert_eq!(port_error(OpenRefusal::Keys), PortError::Unavailable);
+    }
 
     /// I-85: the stored request decodes to the request a confirmation
     /// replays and the request the user was shown, unchanged.

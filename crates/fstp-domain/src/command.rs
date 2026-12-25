@@ -21,10 +21,10 @@ use crate::id::{
     OrganisationId, PlanVersionId, PolicyVersionId, ProgrammeId, ProposalId, RequestId,
     TeamInvitationId, TextRef, VaultEpoch,
 };
-use crate::payment::{CheckPhase, CheckResult, PaymentKind, PaymentLine};
+use crate::payment::{CheckPhase, CheckResult, DeliverableOutcome, PaymentKind, PaymentLine};
 use crate::policy::activation::ReportDigest;
 use crate::policy::{ModelRef, PolicyVersion, SpdxId};
-use crate::proposal::{EthicsDeclaration, NoticeVersion, PlanOrigin, Task};
+use crate::proposal::{ApplicantDeclaration, EthicsDeclaration, NoticeVersion, PlanOrigin, Task};
 use crate::roles::Role;
 use crate::scoring::{ScoreKey, ScoreVector};
 use crate::time::{Timestamp, ZoneName};
@@ -330,6 +330,11 @@ pub enum Command {
         ethics: EthicsDeclaration,
         /// The data protection notice version shown (R-NG-06).
         notice: NoticeVersion,
+        /// The applicant declaration with its wording version (R-SB-05).
+        /// The domain requires it when the call's frozen rules version is
+        /// [`crate::record::RulesVersion::APPLICANT_DECLARATION`] or later,
+        /// and the public API always does.
+        declaration: Option<ApplicantDeclaration>,
     },
     /// Declare whether a conflict exists (R-CF-02, R-CF-04).
     DeclareConflict {
@@ -819,6 +824,24 @@ pub enum Command {
         /// The invitation.
         invitation: TeamInvitationId,
     },
+    /// An assigned reviewer records the committee outcome on the
+    /// deliverables of one milestone of a payment request (R-PR-13, I-98,
+    /// `SPEC/02-domain/payment-requests.md` Deliverable acceptance).
+    DecideDeliverables {
+        /// The request.
+        request: RequestId,
+        /// A milestone that a line of the request claims.
+        milestone: MilestoneId,
+        /// Accepted, or changes requested or rejected with a reason.
+        outcome: DeliverableOutcome,
+    },
+    /// An FSTP coordinator accepts the milestones of a payment request
+    /// against the acceptance criteria of the contract (R-PR-14, I-99,
+    /// `SPEC/02-domain/payment-requests.md` Milestone acceptance).
+    AcceptMilestones {
+        /// The request.
+        request: RequestId,
+    },
 }
 
 /// The fieldless tag of a [`Command`].
@@ -972,11 +995,15 @@ pub enum CommandKind {
     AcceptTeamInvitation,
     /// [`Command::DeclineTeamInvitation`].
     DeclineTeamInvitation,
+    /// [`Command::DecideDeliverables`].
+    DecideDeliverables,
+    /// [`Command::AcceptMilestones`].
+    AcceptMilestones,
 }
 
 impl CommandKind {
     /// Every kind, in declaration order.
-    pub const ALL: [CommandKind; 74] = [
+    pub const ALL: [CommandKind; 76] = [
         CommandKind::CreateProgramme,
         CommandKind::ActivateProgramme,
         CommandKind::EditPolicy,
@@ -1051,6 +1078,8 @@ impl CommandKind {
         CommandKind::WithdrawTeamInvitation,
         CommandKind::AcceptTeamInvitation,
         CommandKind::DeclineTeamInvitation,
+        CommandKind::DecideDeliverables,
+        CommandKind::AcceptMilestones,
     ];
 
     /// Whether the kind is a high-risk action from the list in
@@ -1186,6 +1215,8 @@ impl Command {
             Command::WithdrawTeamInvitation { .. } => CommandKind::WithdrawTeamInvitation,
             Command::AcceptTeamInvitation { .. } => CommandKind::AcceptTeamInvitation,
             Command::DeclineTeamInvitation { .. } => CommandKind::DeclineTeamInvitation,
+            Command::DecideDeliverables { .. } => CommandKind::DecideDeliverables,
+            Command::AcceptMilestones { .. } => CommandKind::AcceptMilestones,
         }
     }
 

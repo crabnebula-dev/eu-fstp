@@ -557,4 +557,72 @@ impl OperatorLogin {
     pub fn approval_log(&self) -> &[crate::approval::ApprovalEvent] {
         self.book.log()
     }
+
+    /// This login with the open approvals a store kept before a restart
+    /// ([`ApprovalBook::restored`]), in place of its book (ADR-012
+    /// "Decisions of 2026-12-21" item 8). Sessions are not kept: each
+    /// operator logs in again, and an approval counts by staff member.
+    ///
+    /// The provider of the `cp` database can write its rows, and no
+    /// isolation invariant rests on a `cp` row alone (ADR-005). So an
+    /// approval is kept only when it carries evidence, was answered within
+    /// [`CHALLENGE_LIFETIME_SECS`] of its challenge, and its assertion
+    /// verifies, with user verification, against the pinned passkey of the
+    /// staff member it names, over the challenge of every job it admits.
+    /// Sign counts are not checked or moved by this, since they restart
+    /// with the process.
+    #[must_use]
+    pub fn with_open_approvals(
+        mut self,
+        open: Vec<crate::approval::OpenApproval>,
+        now: i64,
+    ) -> OperatorLogin {
+        let signed = open.into_iter().filter(|a| self.signed(a)).collect();
+        self.book = ApprovalBook::restored(signed, now);
+        self
+    }
+
+    /// Whether the evidence of `a` vouches for it, as
+    /// [`Self::with_open_approvals`] requires.
+    fn signed(&self, a: &crate::approval::OpenApproval) -> bool {
+        let Some(e) = a.evidence.as_ref() else {
+            return false;
+        };
+        if !(a.at >= e.issued_at && a.at.saturating_sub(e.issued_at) <= CHALLENGE_LIFETIME_SECS) {
+            return false;
+        }
+        let mut challenges = a.open.iter().map(|d| e.challenge_for(*d));
+        let Some(Some(challenge)) = challenges.next() else {
+            return false;
+        };
+        if !challenges.all(|c| c == Some(challenge)) {
+            return false;
+        }
+        let Some((cred, _)) = self
+            .credentials
+            .iter()
+            .find(|(c, _)| c.credential_id == e.assertion.credential_id && c.staff == a.staff)
+        else {
+            return false;
+        };
+        let stored = StoredCredential {
+            id: cred.credential_id.clone(),
+            key: cred.key.clone(),
+            sign_count: 0,
+        };
+        let expect = AssertionExpect {
+            rp: self.rp.clone(),
+            challenge,
+            user_verification: true,
+        };
+        fstp_webauthn::verify_assertion(&e.assertion, &stored, &expect).is_ok()
+    }
+
+    /// The changes of the approval book since the last call, oldest
+    /// first ([`ApprovalBook::take_changes`]). The caller writes them,
+    /// for example with [`crate::jobstore::CpJobStore::apply`], before it
+    /// answers an approval or runs an admitted job.
+    pub fn take_book_changes(&mut self) -> Vec<crate::approval::BookChange> {
+        self.book.take_changes()
+    }
 }
