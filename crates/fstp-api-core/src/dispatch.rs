@@ -3555,9 +3555,8 @@ async fn submitted_of<P: Seams>(
     if let Some(w) = lock(&call.st.content).submitted(p).cloned() {
         return Ok(w);
     }
-    let plan = journal(call)
-        .submitted_plan(p)
-        .map_err(|Unknown| history_unknown())?
+    let plan = fstp_domain::view::submission(&call.state.core, p)
+        .map(|s| s.plan)
         .ok_or_else(content_unknown)?;
     load_workspace(call, p, WorkspaceSlot::Submitted(plan), clearance)
         .await?
