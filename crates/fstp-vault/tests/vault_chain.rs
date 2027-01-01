@@ -45,8 +45,8 @@ use fstp_vault::service::{
 };
 use fstp_vault::start::ClusterRole;
 use fstp_vault_proto::{
-    RelationshipKind, VaultRequest, VaultResponse, WireAccount, WireProgramme, decode_response,
-    encode_request,
+    RelationshipKind, VaultRequest, VaultResponse, WireAccount, WireProgramme, WireProposal,
+    decode_response, encode_request,
 };
 use fstp_witness::{LocalWitnessParts, WitnessHandle, serve_local};
 
@@ -986,4 +986,133 @@ fn i24_control_plane_vault_rejects_a_declaration_signed_only_by_the_receipt_key(
     s.declaration_keys = Vec::new();
     let v = s.vault(true).unwrap();
     v.stop();
+}
+
+/// A collected-result limit that small tables pass, in place of the
+/// 256 MiB default.
+const SMALL_RESULT: usize = 16 << 10;
+
+/// Each statement's collected result passes [`SMALL_RESULT`] on `db`, so a
+/// reader that collects it fails with that limit.
+fn assert_past_the_limit(db: &Config, statements: &[&'static str]) {
+    let mut c = block_on(Client::connect(rt(), db)).unwrap();
+    for sql in statements {
+        let kind = block_on(c.query(sql, &[]))
+            .map(|_| ())
+            .map_err(|e| e.kind());
+        assert_eq!(kind, Err(fstp_pgwire::ErrorKind::ResultTooLarge), "{sql}");
+    }
+    block_on(c.close()).unwrap();
+}
+
+fn small_results(db: &Config) -> Config {
+    db.clone().limits(fstp_pgwire::Limits {
+        max_result_bytes: SMALL_RESULT,
+        ..fstp_pgwire::Limits::default()
+    })
+}
+
+/// I-24, ADR-010 "Start-up": a chain and anchors larger than the client's
+/// limit for a collected result still verify, so the vault starts and
+/// writes on. `read_restored`, the reader of `check-chain`, returns every
+/// row too. A deleted tail row is still refused at that size.
+#[test]
+fn i24_vault_starts_over_a_chain_past_the_collected_result_limit() {
+    const READS: usize = 60;
+    let mut s = Setup::new();
+    let v = s.vault(true).unwrap();
+    for _ in 0..READS {
+        assert_eq!(v.call("/v1/ask", &ask(None)).0, 200);
+    }
+    v.stop();
+    s.db = small_results(&s.db);
+    assert_past_the_limit(
+        &s.db,
+        &[
+            "SELECT n, at, kind, stored_hash, link, body, entry_seq, entry_command, entry_schema FROM vault_audit.chain ORDER BY n",
+            "SELECT n, link, at, signature, receipt FROM vault_audit.anchor ORDER BY n",
+        ],
+    );
+    let v = s.vault(true).unwrap();
+    assert_eq!(v.call("/v1/ask", &ask(None)).0, 200);
+    v.stop();
+    let mut c = block_on(Client::connect(rt(), &s.db)).unwrap();
+    let (rows, entries, anchors) =
+        block_on(fstp_vault::chain::read_restored(&mut c, s.cell)).unwrap();
+    block_on(c.close()).unwrap();
+    assert_eq!(
+        (rows.len(), entries.len(), anchors.len()),
+        (READS + 1, READS + 1, READS + 1)
+    );
+    s.psql(&format!(
+        "ALTER TABLE vault_audit.anchor DISABLE TRIGGER ALL;\n\
+         ALTER TABLE vault_audit.chain DISABLE TRIGGER ALL;\n\
+         DELETE FROM vault_audit.anchor WHERE n > {READS};\n\
+         DELETE FROM vault_audit.chain WHERE n > {READS};\n\
+         ALTER TABLE vault_audit.chain ENABLE TRIGGER ALL;\n\
+         ALTER TABLE vault_audit.anchor ENABLE TRIGGER ALL;"
+    ));
+    assert!(
+        matches!(s.vault(true), Err(fstp_vault::VaultError::Malformed(_))),
+        "the vault started over a large chain with a deleted tail row"
+    );
+}
+
+/// ADR-010 "Start-up": the vault's own rows grow with its chain, so each
+/// table it loads may pass the client's limit for a collected result too.
+/// The vault loads them all, and its next write takes the next epoch.
+#[test]
+fn i24_vault_loads_stored_rows_past_the_collected_result_limit() {
+    const WRITES: u64 = 150;
+    let mut s = Setup::new();
+    let v = s.vault(true).unwrap();
+    for seq in 1..=WRITES {
+        assert_eq!(
+            v.call("/v1/ask", &relationship(seq)),
+            (200, Some(VaultResponse::Acked))
+        );
+        let opened = VaultRequest::NegotiationOpened {
+            proposal: WireProposal(u128::from(seq)),
+            accounts: vec![WireAccount(1)],
+            ledger_seq: seq,
+        };
+        assert_eq!(
+            v.call("/v1/ask", &opened),
+            (200, Some(VaultResponse::Acked))
+        );
+    }
+    let before = v.call("/v1/epoch", &VaultRequest::Epoch);
+    v.stop();
+    // Tables that no internal request fills alone.
+    s.psql(
+        "INSERT INTO vault.ticket_used (ticket_id, used_at) \
+           SELECT decode(md5(i::text), 'hex'), 1 FROM generate_series(1, 400) i;\n\
+         INSERT INTO vault.identity (identity_id, match_key) \
+           SELECT md5(i::text)::uuid, decode(md5(i::text) || md5(i::text), 'hex') FROM generate_series(1, 400) i;\n\
+         INSERT INTO vault.identity_account (account_id, identity_id, registered_at) \
+           SELECT md5('a' || i)::uuid, md5(i::text)::uuid, 1 FROM generate_series(1, 400) i;",
+    );
+    s.db = small_results(&s.db);
+    assert_past_the_limit(
+        &s.db,
+        &[
+            "SELECT e.epoch, f.body FROM vault.epoch e LEFT JOIN vault.fact f ON f.epoch = e.epoch",
+            "SELECT ticket_id FROM vault.ticket_used",
+            "SELECT identity_id, match_key FROM vault.identity",
+            "SELECT account_id, identity_id FROM vault.identity_account",
+            "SELECT proposal_id, sealed_accounts, opened_seq, closed_seq FROM vault.negotiation",
+        ],
+    );
+    let v = s.vault(true).unwrap();
+    assert_eq!(v.call("/v1/epoch", &VaultRequest::Epoch), before);
+    // The next write takes the epoch after every loaded one.
+    assert_eq!(
+        v.call("/v1/ask", &relationship(WRITES + 1)),
+        (200, Some(VaultResponse::Acked))
+    );
+    v.stop();
+    assert_eq!(
+        s.psql("SELECT count(*) || ':' || max(epoch) FROM vault.epoch"),
+        format!("{0}:{0}", WRITES + 1)
+    );
 }
