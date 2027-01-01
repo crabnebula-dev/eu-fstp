@@ -178,8 +178,41 @@ fn read(path: &Path) -> Result<Vec<CopyRecord>, CopyError> {
     decode_register(&std::fs::read(path).map_err(|_| CopyError("read the register"))?)
 }
 
+/// Refuses a record of `len` bytes that would take the register past
+/// [`MAX_REGISTER_LEN`]. A longer register no longer reads.
+fn check_room(path: &Path, len: usize) -> Result<(), CopyError> {
+    let held = match std::fs::metadata(path) {
+        Ok(m) => usize::try_from(m.len()).unwrap_or(usize::MAX),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(_) => return Err(CopyError("read the register")),
+    };
+    if held.saturating_add(len) > MAX_REGISTER_LEN {
+        return Err(CopyError("register full"));
+    }
+    Ok(())
+}
+
+/// Checks that [`record_copy`] can record a copy with the keys of `keys`.
+/// A `copy-key-file` command calls it before it writes the copy, so a
+/// refused record leaves no copy behind.
+///
+/// # Errors
+///
+/// [`CopyError`] when the register does not decode or has no room for the
+/// record.
+pub fn check_copy(path: &Path, keys: &[[u8; 32]]) -> Result<(), CopyError> {
+    read(path)?;
+    let record = CopyRecord::Taken {
+        id: CopyId([0; 16]),
+        created: 0,
+        keys: keys.to_vec(),
+    };
+    check_room(path, encode_record(&record)?.len())
+}
+
 fn append(path: &Path, r: &CopyRecord) -> Result<(), CopyError> {
     let bytes = encode_record(r)?;
+    check_room(path, bytes.len())?;
     let mut opts = std::fs::OpenOptions::new();
     opts.append(true).create(true);
     #[cfg(unix)]
@@ -199,7 +232,8 @@ fn append(path: &Path, r: &CopyRecord) -> Result<(), CopyError> {
 ///
 /// # Errors
 ///
-/// [`CopyError`] when the register does not decode or the write fails.
+/// [`CopyError`] when the register does not decode or has no room for the
+/// record, which changes nothing, and when the write fails.
 pub fn record_copy(path: &Path, keys: Vec<[u8; 32]>) -> Result<CopyId, CopyError> {
     read(path)?;
     let id = CopyId(fstp_crypto::random_array().map_err(|_| CopyError("random"))?);
@@ -214,7 +248,8 @@ pub fn record_copy(path: &Path, keys: Vec<[u8; 32]>) -> Result<CopyId, CopyError
 ///
 /// # Errors
 ///
-/// [`CopyError`] for an id the register holds no live copy of.
+/// [`CopyError`] for an id the register holds no live copy of, and for a
+/// register with no room for the record.
 pub fn retire_copy(path: &Path, id: CopyId) -> Result<(), CopyError> {
     let records = read(path)?;
     let taken = records

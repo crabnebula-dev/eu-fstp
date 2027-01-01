@@ -156,3 +156,38 @@ fn adr004_a_copy_of_a_full_key_file_fits_the_copy_register() {
     let bytes = copies::encode_record(&record).unwrap();
     assert_eq!(copies::decode_register(&bytes).unwrap(), vec![record]);
 }
+
+/// I-81, ADR-004 record of lane L16: `copy-key-file` refuses a copy whose
+/// record does not fit the register. The register stays as it was, and
+/// neither the copy nor its id file is written.
+#[test]
+fn i81_a_copy_the_register_has_no_room_for_writes_nothing() {
+    let dir = std::env::temp_dir().join(format!("fstp-cell-copy-full-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(keyfile::KEY_FILE),
+        sealed(&body(FULL_BEFORE)).unwrap(),
+    )
+    .unwrap();
+    let register = dir.join(fstp_cell::key_copy::COPY_REGISTER);
+    let copy = |name: &str| {
+        TokioRuntime::new_multi_thread(1)
+            .unwrap()
+            .block_on(fstp_cell::key_copy::copy_key_file(
+                &OneSeal,
+                CELL,
+                &dir,
+                &dir.join(name),
+            ))
+    };
+    for n in 0..7 {
+        copy(&format!("copy{n}")).unwrap();
+    }
+    let before = std::fs::read(&register).unwrap();
+    assert!(copy("copy7").is_err(), "the 8th copy passes 1 MiB");
+    assert_eq!(std::fs::read(&register).unwrap(), before);
+    assert!(!dir.join("copy7").exists() && !dir.join("copy7.id").exists());
+    assert_eq!(copies::decode_register(&before).unwrap().len(), 7);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
