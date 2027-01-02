@@ -186,20 +186,24 @@ pub struct WalName {
     pub segment: u64,
 }
 
-/// The length of a container of `plaintext` bytes (ADR-012 "Container
-/// format"): the header, then one chunk of 33 bytes of framing per MiB or
-/// part of one, and at least one chunk.
+/// The length of the signed `FBC2` container of `plaintext` bytes whose
+/// `ident` is `ident` bytes long (ADR-012 record of lane
+/// m10/backup-format, row "Container, version 2"): the header with the
+/// `ident` and the sealed data key, one framed chunk per MiB or part of
+/// one, at least one chunk, and the writer's signature.
 #[must_use]
-pub const fn container_len(plaintext: usize) -> usize {
-    let chunk = container::CHUNK_SIZE as usize;
+pub const fn container_len(plaintext: usize, ident: usize) -> usize {
     let chunks = if plaintext == 0 {
         1
     } else {
-        plaintext.div_ceil(chunk)
+        plaintext.div_ceil(container::CHUNK_SIZE as usize)
     };
-    container::HEADER_LEN
+    container::V2_FIXED_LEN
+        .saturating_add(ident)
+        .saturating_add(fstp_keys::envelope::SEALED_KEY_LEN)
         .saturating_add(plaintext)
-        .saturating_add(chunks.saturating_mul(33))
+        .saturating_add(chunks.saturating_mul(container::CHUNK_FRAMING_LEN))
+        .saturating_add(container::V2_SIGNATURE_LEN)
 }
 
 /// Decodes a backup container, `FBC1` or `FBC2`, into its sealed chunks
@@ -941,20 +945,33 @@ mod tests {
         }
     }
 
-    /// ADR-012 "Container format": the container length formula matches
-    /// the writer, for an empty, a short and a two-chunk plaintext.
+    /// ADR-012 record of lane m10/backup-format, row "Container, version 2":
+    /// the container length formula matches the signed container the writer
+    /// makes, around a chunk boundary and for a short and a long `ident`.
     #[test]
     fn adr012_container_len_matches_the_writer() {
         let sk = fstp_crypto::hybrid_kem::generate().unwrap();
+        let w = writer::WriterKey::generate([1; 16]).unwrap();
         let g = GroupRef {
             owner: [1; 16],
             group: fstp_keys::GroupId([2; 16]),
             generation: 1,
         };
-        for n in [0usize, 5, (1 << 20) + 3] {
-            let c =
-                seal_container(sk.public(), ContainerKind::WalSegment, &g, 0, &vec![7; n]).unwrap();
-            assert_eq!(c.len(), container_len(n), "{n}");
+        let base = ObjectIdent::Base {
+            backup: [3; 16],
+            part: 0,
+            last: true,
+        };
+        let witness = ObjectIdent::Witness {
+            file: 0,
+            offset: 0,
+            name: "a".repeat(witness::MAX_NAME_LEN),
+        };
+        for (ident, ident_len) in [(base, 21), (witness, 60)] {
+            for n in [0usize, 1, (1 << 20) - 1, 1 << 20, (1 << 20) + 1] {
+                let c = seal_object(sk.public(), &w, &g, &ident, &vec![7; n]).unwrap();
+                assert_eq!(c.len(), container_len(n, ident_len), "{n}");
+            }
         }
     }
 }

@@ -14,8 +14,8 @@ mod mem_custody;
 
 use std::path::PathBuf;
 
-use fstp_backup::agent::{Agent, Archived, Limits};
-use fstp_backup::s3::{Endpoint, S3Client};
+use fstp_backup::agent::{Agent, Archived, BASE_PART, Limits};
+use fstp_backup::s3::{Endpoint, MAX_OBJECT_LEN, S3Client};
 use fstp_backup::sigv4::Credentials;
 use fstp_backup::xml::S3Code;
 use fstp_backup::{BackupError, index, keyfile};
@@ -451,4 +451,75 @@ fn i80_key_file_holds_no_open_key() {
         )
         .is_err()
     );
+}
+
+/// ADR-012 "Base backup", R-CR-01: a base backup of two full 64 MiB parts
+/// and a shorter last one restores under the production sizes, with a WAL
+/// segment of the largest size the agent archives. The signed container of
+/// a full part is the largest object the agent downloads.
+#[test]
+fn adr012_base_backup_with_full_parts_restores() {
+    let s = setup();
+    let agent = s.agent.with_limits(Limits::default());
+    let segment = "000000010000000000000001";
+    let label =
+        format!("START WAL LOCATION: 0/1000028 (file {segment})\nCHECKPOINT LOCATION: 0/1000060\n");
+    let table = plaintext(2 * BASE_PART + 12_345, b"synthetic row ");
+    let mut tar = Vec::with_capacity(table.len() + 4096);
+    for (name, body) in [("backup_label", label.as_bytes()), ("table", &table[..])] {
+        tar.extend_from_slice(&fstp_backup::tar::header(name, body.len()));
+        tar.extend_from_slice(body);
+        tar.resize(tar.len().next_multiple_of(512), 0);
+    }
+    tar.resize(tar.len() + 1024, 0);
+    let dir = temp_dir("full-parts");
+    let wal = plaintext(BASE_PART, b"synthetic wal ");
+    std::fs::write(dir.join("segment"), &wal).unwrap();
+
+    let entry =
+        s.rt.block_on(agent.base_backup_from(&mut &tar[..]))
+            .unwrap();
+    let archived =
+        s.rt.block_on(agent.archive(&dir.join("segment"), segment))
+            .unwrap();
+    assert_eq!(archived, Archived::Uploaded);
+    let secret = s.rt.block_on(agent.open_secret(&s.custody)).unwrap();
+    let data = dir.join("data");
+    let restored =
+        s.rt.block_on(agent.restore(&secret, &entry, &data))
+            .unwrap();
+
+    assert_eq!((restored.parts, restored.segments), (3, 1));
+    assert!(std::fs::read(data.join("table")).unwrap() == table);
+    assert!(std::fs::read(data.join("pg_wal").join(segment)).unwrap() == wal);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&s.state);
+    s.fake.stop(&s.rt);
+}
+
+/// ADR-012 "S3 subset": the download limit is exact. An object of
+/// [`MAX_OBJECT_LEN`] bytes is read, and one byte more is refused.
+#[test]
+fn adr012_get_object_refuses_one_byte_over_the_limit() {
+    // 64 MiB, 64 chunks of 33 bytes of framing, the 46 fixed header bytes,
+    // an ident of at most 64, the 1210 byte sealed key and the 3373 byte
+    // signature.
+    assert_eq!(MAX_OBJECT_LEN, 67_108_864 + 64 * 33 + 46 + 64 + 1210 + 3373);
+    let rt = rt();
+    let fake = FakeS3::start(&rt, AK, SK, REGION, BUCKET);
+    let c = client(&rt, &fake, SK);
+    for (name, len) in [("c/fits", MAX_OBJECT_LEN), ("c/over", MAX_OBJECT_LEN + 1)] {
+        fake.state
+            .objects
+            .lock()
+            .unwrap()
+            .insert(name.to_owned(), vec![7; len]);
+    }
+    let fits = rt.block_on(c.get_object("c/fits")).unwrap().unwrap();
+    assert_eq!(fits.len(), MAX_OBJECT_LEN);
+    assert_eq!(
+        rt.block_on(c.get_object("c/over")),
+        Err(BackupError::Transport("request"))
+    );
+    fake.stop(&rt);
 }
