@@ -344,6 +344,12 @@ pub enum Command {
         /// The directory.
         out: PathBuf,
     },
+    /// `witness-fetch-more <dir>`: as `witness-fetch`, continuing the files
+    /// an earlier fetch left in the directory, as root.
+    WitnessFetchMore {
+        /// The directory.
+        out: PathBuf,
+    },
     /// `witness-restore <store dir>`: the witness store rebuilt from its
     /// copies where it is missing or behind, as root.
     WitnessRestore {
@@ -405,6 +411,9 @@ pub fn parse_args(args: &[String]) -> Result<Command, BackupError> {
             store: PathBuf::from(store),
         }),
         [c, out] if c == "witness-fetch" => Ok(Command::WitnessFetch {
+            out: PathBuf::from(out),
+        }),
+        [c, out] if c == "witness-fetch-more" => Ok(Command::WitnessFetchMore {
             out: PathBuf::from(out),
         }),
         [c, store] if c == "witness-restore" => Ok(Command::WitnessRestore {
@@ -506,6 +515,10 @@ pub fn run(command: &Command) -> Result<(), BackupError> {
             Command::WitnessFetch { out } => {
                 let secret = open_group_secret(&agent, &cfg).await?;
                 agent.witness_fetch(&secret, out).await.map(|_| ())
+            }
+            Command::WitnessFetchMore { out } => {
+                let secret = open_group_secret(&agent, &cfg).await?;
+                agent.witness_fetch_more(&secret, out).await.map(|_| ())
             }
             Command::WitnessRestore { store } => {
                 let secret = open_group_secret(&agent, &cfg).await?;
@@ -915,7 +928,7 @@ mod tests {
         }
     }
 
-    /// ADR-012 record of lane m10/witness-copy, row "Mechanism": the three
+    /// ADR-012 record of lane m10/witness-copy, row "Mechanism": the
     /// witness commands each take one directory, and nothing else.
     #[test]
     fn adr012_wc_binary_takes_the_witness_commands() {
@@ -929,12 +942,18 @@ mod tests {
             Command::WitnessFetch { out: d.clone() }
         );
         assert_eq!(
+            parse_args(&s(&["witness-fetch-more", "/s/witness"])).unwrap(),
+            Command::WitnessFetchMore { out: d.clone() }
+        );
+        assert_eq!(
             parse_args(&s(&["witness-restore", "/s/witness"])).unwrap(),
             Command::WitnessRestore { store: d }
         );
         for bad in [
             &["witness-archive"][..],
             &["witness-fetch", "/a", "/b"],
+            &["witness-fetch-more"],
+            &["witness-fetch-more", "/a", "/b"],
             &["witness-restore"],
         ] {
             assert_eq!(

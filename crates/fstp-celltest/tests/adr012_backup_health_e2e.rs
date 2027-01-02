@@ -513,7 +513,9 @@ fn adr012_bh_backup_wal_archive_and_drill_over_real_postgres() {
             "{c}: {drill}"
         );
     }
-    assert!(!fstp_admin::drill::root(&l).join("chain").exists());
+    for left in ["chain", "copies", "witness"] {
+        assert!(!fstp_admin::drill::root(&l).join(left).exists(), "{left}");
+    }
     assert!(
         drill.contains("put the current TLS files into the restored app database"),
         "{drill}"
@@ -610,7 +612,7 @@ fn adr012_bh_backup_wal_archive_and_drill_over_real_postgres() {
         Some(Step::Chain),
         "{text}"
     );
-    for c in ["app", "vault", "chain"] {
+    for c in ["app", "vault", "chain", "copies"] {
         assert!(!fstp_admin::drill::root(&l).join(c).exists(), "{c}");
     }
     {

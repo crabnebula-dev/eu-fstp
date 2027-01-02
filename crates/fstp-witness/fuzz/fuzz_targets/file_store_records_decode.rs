@@ -4,6 +4,9 @@
 //! Checks, for the record content of a local witness's file store:
 //!
 //! - no panic, and both loaders are deterministic.
+//! - the chain loader, which reads record by record, refuses every file
+//!   that `load_file_store` refuses, as a chain file, and no other file
+//!   with that error.
 //! - a loaded chain has one log record per file record, and its witness
 //!   sequence is the record count, so no record is skipped.
 //! - the outstanding prepare of a loaded chain is the last record, and
@@ -17,6 +20,7 @@ use fstp_audit::witness::WitnessRecord;
 use fstp_audit::{CellId, ChainId};
 use fstp_witness::file_store::{load_chain_file, load_registry_file};
 use fstp_witness::load_file_store;
+use fstp_witness::store::StoreError;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -48,6 +52,11 @@ fuzz_target!(|data: &[u8]| {
         first,
         load_chain_file(cell, chain, bytes),
         "not deterministic"
+    );
+    assert_eq!(
+        first.as_ref().err() == Some(&StoreError::Corrupt("chain file")),
+        load_file_store(bytes).is_err(),
+        "the chain loader and the store loader read the framing differently"
     );
     let Ok(loaded) = first else {
         return;

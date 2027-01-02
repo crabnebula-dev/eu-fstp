@@ -36,6 +36,7 @@
 //! root user on the cell node can change both the database and this
 //! store, which only the optional external bucket would detect.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use fstp_audit::anchor::{AnchorRow, RECEIPT_ENCODED_LEN, decode_receipt, encode_receipt};
@@ -49,12 +50,15 @@ use crate::message::{
     MAX_MESSAGE_LEN, TAG_PREPARE, TAG_RESTORE_DECLARED, WitnessMessage, decode_declaration_record,
     decode_witness_message, encode_declaration_record, encode_witness_message,
 };
-use crate::store::{LoadedChain, RegisteredCell, StoreError, Stored, replay};
+use crate::store::{LoadedChain, RegisteredCell, Replay, StoreError, Stored};
 
 /// The longest record the store holds: the longest witness message and
 /// the receipt the witness gave for it. Derived, so that every message
 /// the core accepts fits in one record.
 pub const MAX_FILE_RECORD_LEN: usize = MAX_MESSAGE_LEN + RECEIPT_ENCODED_LEN;
+
+/// The length of a record's framing: `be64(witness_seq) || be32(len)`.
+const FRAME_LEN: usize = 12;
 
 /// One record of the append-only file store.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,7 +84,7 @@ pub fn encode_file_record(last_seq: u64, record: &FileRecord) -> Result<Vec<u8>,
         return Err(Invalid::BodyTooLong.into());
     }
     let len = u32::try_from(record.bytes.len()).map_err(|_| Invalid::BodyTooLong)?;
-    let mut out = Vec::with_capacity(record.bytes.len().saturating_add(12));
+    let mut out = Vec::with_capacity(record.bytes.len().saturating_add(FRAME_LEN));
     out.extend_from_slice(&record.witness_seq.to_be_bytes());
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(&record.bytes);
@@ -197,27 +201,26 @@ fn prepare_record(p: &Prepare, row: &AnchorRow) -> Result<Vec<u8>, StoreError> {
 fn read_chain_record(
     cell: CellId,
     chain: ChainId,
-    record: &FileRecord,
+    seq: u64,
+    bytes: &[u8],
 ) -> Result<Stored, StoreError> {
-    let tag = record.bytes.get(1).copied();
-    let seq = record.witness_seq;
+    let tag = bytes.get(1).copied();
     if tag == Some(TAG_RESTORE_DECLARED) {
         // ADR-012 record of lane m10/declared-restore: the one place the
         // chain record reader learns tag 4. The framing is unchanged.
         let (c, ch, declaration) =
-            decode_declaration_record(&record.bytes).map_err(|_| corrupt("declaration record"))?;
+            decode_declaration_record(bytes).map_err(|_| corrupt("declaration record"))?;
         if (c, ch) != (cell, chain) || declaration.fields.witness_seq != seq {
             return Err(corrupt("declaration record"));
         }
         return Ok(Stored::Declared { seq, declaration });
     }
     if tag == Some(TAG_PREPARE) {
-        let cut = record
-            .bytes
+        let cut = bytes
             .len()
             .checked_sub(RECEIPT_ENCODED_LEN)
             .ok_or(corrupt("prepare record"))?;
-        let (message, receipt) = record.bytes.split_at(cut);
+        let (message, receipt) = bytes.split_at(cut);
         let Ok(WitnessMessage::Prepare(p)) = decode_witness_message(message) else {
             return Err(corrupt("prepare record"));
         };
@@ -238,12 +241,11 @@ fn read_chain_record(
             },
         });
     }
-    let cut = record
-        .bytes
+    let cut = bytes
         .len()
         .checked_sub(WITHDRAWAL_SUFFIX_LEN)
         .ok_or(corrupt("withdrawal record"))?;
-    let (message, suffix) = record.bytes.split_at(cut);
+    let (message, suffix) = bytes.split_at(cut);
     let (kind, c, ch, n, link) = match decode_witness_message(message) {
         Ok(WitnessMessage::Abort {
             cell,
@@ -282,9 +284,9 @@ fn read_chain_record(
 ///
 /// Each append writes one whole record, then syncs the file, before the
 /// witness answers. A crash inside an append leaves a cut record, which
-/// [`FileStore::open`] refuses. Every chain file loads through
-/// [`load_file_store`], and [`crate::store`]'s replay recomputes every
-/// witness link, so a missing, changed or cut record stops the witness
+/// [`FileStore::open`] refuses. Every chain file loads record by record
+/// under the rules of [`load_file_store`], and [`crate::store`]'s replay
+/// recomputes every witness link, so a missing, changed or cut record stops the witness
 /// from starting.
 ///
 /// Scope (ADR-010 open point 7): a root user on the node can rewrite the
@@ -470,11 +472,13 @@ impl FileStore {
     ///
     /// [`StoreError::Corrupt`] for a cut, missing or changed record.
     pub fn load_chain(&self, cell: CellId, chain: ChainId) -> Result<LoadedChain, StoreError> {
-        load_chain_file(
-            cell,
-            chain,
-            &read_file(&self.dir.join(chain_file_name(cell, chain)))?,
-        )
+        match std::fs::File::open(self.dir.join(chain_file_name(cell, chain))) {
+            Ok(file) => load_chain_from(cell, chain, std::io::BufReader::new(file)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Ok(Replay::new(cell, chain).finish())
+            }
+            Err(_) => Err(StoreError::Unavailable("store file")),
+        }
     }
 
     /// Appends a receipted prepare `p` with its anchor row `row`, after the
@@ -643,12 +647,82 @@ pub fn load_chain_file(
     chain: ChainId,
     bytes: &[u8],
 ) -> Result<LoadedChain, StoreError> {
-    let records = load_file_store(bytes).map_err(|_| corrupt("chain file"))?;
-    let stored = records
-        .iter()
-        .map(|r| read_chain_record(cell, chain, r))
-        .collect::<Result<Vec<_>, _>>()?;
-    replay(cell, chain, stored)
+    load_chain_from(cell, chain, bytes)
+}
+
+/// Loads a chain file from `source`, holding one record's bytes at a time
+/// beside the loaded chain.
+///
+/// A file can have several faults. The refusal names the framing and the
+/// sequences first, then the first record that does not read, then the
+/// first link that does not recompute. So a fault does not end the load:
+/// the rest of the file is still read for one that is named before it.
+fn load_chain_from(
+    cell: CellId,
+    chain: ChainId,
+    mut source: impl Read,
+) -> Result<LoadedChain, StoreError> {
+    let mut bytes = Vec::new();
+    let mut last = 0u64;
+    let mut replay = Ok(Replay::new(cell, chain));
+    let mut unreadable = None;
+    while let Some(seq) = next_record(&mut source, last, &mut bytes)? {
+        last = seq;
+        if unreadable.is_some() {
+            continue;
+        }
+        match read_chain_record(cell, chain, seq, &bytes) {
+            Ok(stored) => {
+                replay = replay.and_then(|mut r: Replay| r.push(stored).map(|()| r));
+            }
+            Err(e) => {
+                unreadable = Some(e);
+                replay = Err(e);
+            }
+        }
+    }
+    replay.map(Replay::finish)
+}
+
+/// Reads the record after sequence `last` from `source` into `bytes` and
+/// returns its sequence, or `None` at the end of the file. It takes what
+/// [`load_file_store`] takes: whole records within
+/// [`MAX_FILE_RECORD_LEN`], with sequences that count up from 1.
+fn next_record(
+    source: &mut impl Read,
+    last: u64,
+    bytes: &mut Vec<u8>,
+) -> Result<Option<u64>, StoreError> {
+    let cut = corrupt("chain file");
+    read_up_to(source, FRAME_LEN, bytes)?;
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    let mut frame = Reader::new(bytes);
+    let seq = frame.be64().map_err(|_| cut)?;
+    let len = frame.be32().map_err(|_| cut)?;
+    let len = usize::try_from(len).map_err(|_| cut)?;
+    if last.checked_add(1) != Some(seq) || len > MAX_FILE_RECORD_LEN {
+        return Err(cut);
+    }
+    read_up_to(source, len, bytes)?;
+    if bytes.len() == len {
+        Ok(Some(seq))
+    } else {
+        Err(cut)
+    }
+}
+
+/// Replaces `bytes` with the next `len` bytes of `source`, or with fewer
+/// when it ends first.
+fn read_up_to(source: &mut impl Read, len: usize, bytes: &mut Vec<u8>) -> Result<(), StoreError> {
+    bytes.clear();
+    let limit = u64::try_from(len).map_err(|_| corrupt("chain file"))?;
+    source
+        .take(limit)
+        .read_to_end(bytes)
+        .map(|_| ())
+        .map_err(|_| StoreError::Unavailable("store file"))
 }
 
 /// The bytes of `path`, or none for a file that does not exist.
@@ -698,6 +772,9 @@ fn append(dir: &Path, name: &str, framed: &[u8]) -> Result<(), StoreError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod load_tests;
 
 #[cfg(test)]
 mod tests {

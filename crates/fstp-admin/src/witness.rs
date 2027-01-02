@@ -29,8 +29,8 @@ pub enum WitnessFail {
     /// `fstp-backup witness-archive` failed with this status (ADR-028
     /// record of lane `m10/witness-copy`).
     Copy(Option<i32>),
-    /// `fstp-backup witness-restore` or `witness-fetch` failed with this
-    /// status.
+    /// `fstp-backup witness-restore`, `witness-fetch` or
+    /// `witness-fetch-more` failed with this status.
     Rebuild(Option<i32>),
     /// `fstp-witness check-store` refused the store with this status.
     Check(Option<i32>),
@@ -137,26 +137,36 @@ pub fn check_store(layout: &Layout, dir: &Path) -> Result<(), WitnessFail> {
 }
 
 /// `fstp-backup witness-fetch <dir>`: every witness copy into the new
-/// directory `dir`, owned by the witness user afterwards (the drill,
-/// ADR-012 record of lane m10/witness-copy).
+/// directory `dir`, which stays owned by root (the drill, ADR-012 record
+/// of lane m10/witness-copy).
 ///
 /// # Errors
 ///
 /// [`WitnessFail::Rebuild`] when the copies do not fetch or open.
 pub fn fetch(layout: &Layout, dir: &Path) -> Result<(), WitnessFail> {
-    fetch_for(layout, dir, stack::WITNESS_USER)
+    fetched(backup_tool(
+        layout,
+        &["witness-fetch".as_ref(), dir.as_os_str()],
+    )?)
 }
 
-/// `fstp-backup witness-fetch <dir>`, as [`fetch`], with `dir` owned by
-/// `user` afterwards: the drill's chain check reads it as the cell or
-/// the vault user (ADR-012 record of lane m10/drill-chain).
+/// `fstp-backup witness-fetch-more <dir>`, as [`fetch`], continuing the
+/// files of an earlier fetch in `dir` (ADR-012 record of lane
+/// m10/drill-chain, row "A later fetch continues the first").
 ///
 /// # Errors
 ///
-/// [`WitnessFail::Rebuild`] when the copies do not fetch or open.
-pub fn fetch_for(layout: &Layout, dir: &Path, user: &str) -> Result<(), WitnessFail> {
-    match backup_tool(layout, &["witness-fetch".as_ref(), dir.as_os_str()])? {
-        Some(0) => crate::setup::own_path(layout, dir, user).map_err(|_| WitnessFail::Io),
+/// As [`fetch`], and for a kept file that differs from its copy.
+pub fn fetch_more(layout: &Layout, dir: &Path) -> Result<(), WitnessFail> {
+    fetched(backup_tool(
+        layout,
+        &["witness-fetch-more".as_ref(), dir.as_os_str()],
+    )?)
+}
+
+fn fetched(code: Option<i32>) -> Result<(), WitnessFail> {
+    match code {
+        Some(0) => Ok(()),
         code => Err(WitnessFail::Rebuild(code)),
     }
 }
