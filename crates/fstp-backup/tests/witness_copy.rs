@@ -634,6 +634,140 @@ fn adr012_wc_fetch_falls_through_to_the_next_store() {
     s.stop();
 }
 
+/// The object reads of `f` on the fake store `n`, by key, without the
+/// bucket.
+fn reads(s: &Setup, n: usize, f: impl FnOnce()) -> Vec<String> {
+    s.stores[n].state.requests.lock().unwrap().clear();
+    f();
+    let requests = s.stores[n].state.requests.lock().unwrap();
+    requests
+        .iter()
+        .filter(|(method, _)| method == "GET")
+        .map(|(_, path)| path.trim_end_matches('?'))
+        .map(|path| path[path.find(&fstp_backup::sigv4::hex(&CLUSTER)).unwrap()..].to_owned())
+        .collect()
+}
+
+/// ADR-012 record of lane m10/drill-chain, row "A later fetch continues
+/// the first": a fetch into a new directory takes everything. The next
+/// one reads each file's first segment and what follows the kept end, adds
+/// a file that is new since, and leaves the files a full fetch gives.
+#[test]
+fn adr012_dc_fetch_more_continues_each_kept_file() {
+    let s = setup(1);
+    write_store(&s);
+    s.archive().unwrap();
+    append(&s.store.join(CHAIN), &records(3, 3, 300));
+    s.archive().unwrap();
+    let (agent, secret) = (s.agent(), s.secret());
+    let out = s.store.with_extension("kept");
+    let more = || s.rt.block_on(agent.witness_fetch_more(&secret, &out));
+    let chain = |offset| agent.witness_object(0, offset);
+    let registry = |offset| agent.witness_object(1, offset);
+    assert_eq!(
+        reads(&s, 0, || drop(more().unwrap())),
+        [
+            chain(0),
+            chain(624),
+            chain(936),
+            registry(0),
+            registry(306),
+            agent.witness_object(2, 0)
+        ]
+    );
+    assert_eq!(read_dir(&out), read_dir(&s.store));
+
+    append(&s.store.join(CHAIN), &records(4, 5, 300));
+    let other = "chain-0102030405060708090a0b0c0d0e0f10-2";
+    append(&s.store.join(other), &records(1, 1, 40));
+    s.archive().unwrap();
+    assert_eq!(
+        reads(&s, 0, || {
+            let want = [(CHAIN, 1560), (REGISTRY, 306), (other, 52)];
+            assert_eq!(more().unwrap(), want.map(|(n, l)| (n.to_owned(), l)));
+        }),
+        [
+            chain(0),
+            chain(936),
+            chain(1560),
+            registry(0),
+            registry(306),
+            agent.witness_object(2, 0),
+            agent.witness_object(2, 52),
+            agent.witness_object(3, 0)
+        ]
+    );
+    assert_eq!(read_dir(&out), read_dir(&s.store));
+    more().unwrap();
+    assert_eq!(read_dir(&out), read_dir(&s.store), "nothing new");
+    let _ = std::fs::remove_dir_all(&out);
+    s.stop();
+}
+
+/// I-24, ADR-012 record of lane m10/drill-chain, row "A later fetch
+/// continues the first": a kept file that does not start with its first
+/// segment, a kept file cut inside that segment, and a kept file that no
+/// store names are each refused.
+#[test]
+fn i24_adr012_dc_fetch_more_refuses_a_kept_file_that_differs() {
+    let s = setup(1);
+    write_store(&s);
+    s.archive().unwrap();
+    let (agent, secret) = (s.agent(), s.secret());
+    let out = s.store.with_extension("kept");
+    let more = || s.rt.block_on(agent.witness_fetch_more(&secret, &out));
+    more().unwrap();
+    let honest = read_dir(&out);
+    let refused = Err(BackupError::Malformed("kept witness copy"));
+    let mut changed = honest[CHAIN].clone();
+    changed[40] ^= 1;
+    for kept in [&changed[..], &honest[CHAIN][..312]] {
+        std::fs::write(out.join(CHAIN), kept).unwrap();
+        assert_eq!(more(), refused);
+    }
+    std::fs::write(out.join(CHAIN), &honest[CHAIN]).unwrap();
+    assert!(more().is_ok());
+    std::fs::write(out.join("registry-2"), b"x").unwrap();
+    assert_eq!(more(), refused);
+    std::fs::remove_file(out.join("registry-2")).unwrap();
+    // The registry is the last file, so its loss ends the list early.
+    let registry = agent.witness_object(1, 0);
+    s.stores[0].state.objects.lock().unwrap().remove(&registry);
+    assert_eq!(more(), refused);
+    let _ = std::fs::remove_dir_all(&out);
+    s.stop();
+}
+
+/// I-24, ADR-012 record of lane m10/drill-chain, row "The last step
+/// fetches everything": a segment lost after the first fetch does not
+/// show in a continued fetch. A complete fetch then ends before it, at a
+/// record boundary, so the kept file is longer than the fetched one.
+#[test]
+fn i24_adr012_dc_only_a_full_fetch_shows_a_lost_segment() {
+    let s = setup(1);
+    write_store(&s);
+    s.archive().unwrap();
+    for n in 3..=4 {
+        append(&s.store.join(CHAIN), &records(n, n, 300));
+        s.archive().unwrap();
+    }
+    let (agent, secret) = (s.agent(), s.secret());
+    let kept = s.store.with_extension("kept");
+    let full = s.store.with_extension("full");
+    s.rt.block_on(agent.witness_fetch_more(&secret, &kept))
+        .unwrap();
+    let lost = agent.witness_object(0, 624);
+    s.stores[0].state.objects.lock().unwrap().remove(&lost);
+    s.rt.block_on(agent.witness_fetch_more(&secret, &kept))
+        .unwrap();
+    assert_eq!(read_dir(&kept), read_dir(&s.store));
+    s.rt.block_on(agent.witness_fetch(&secret, &full)).unwrap();
+    assert_eq!(read_dir(&full)[CHAIN], records(1, 2, 300));
+    let _ = std::fs::remove_dir_all(&kept);
+    let _ = std::fs::remove_dir_all(&full);
+    s.stop();
+}
+
 /// ADR-010 "Witnesses", ADR-012 record of lane m10/witness-copy, row
 /// "Retention": pruning old base backups never deletes a witness copy.
 #[test]

@@ -3,13 +3,15 @@
 //! critical).
 //!
 //! A self-hosted witness keeps one append-only file per cell and chain
-//! and one registry file (`fstp_witness::file_store`). Three commands of
+//! and one registry file (`fstp_witness::file_store`). Four commands of
 //! the agent of the application cluster work on that store:
 //!
 //! - [`Agent::witness_archive`], from a timer every minute: the whole
 //!   records after the copied offset of each file, sealed as `FBC2`
 //!   containers of kind 6 and sent to every store.
 //! - [`Agent::witness_fetch`]: every copied file, into a new directory.
+//! - [`Agent::witness_fetch_more`]: the same, continuing the files of an
+//!   earlier fetch.
 //! - [`Agent::witness_restore`]: the fetch, then each file of the store
 //!   that is missing or shorter than its copy is replaced by the copy. A
 //!   longer local file stays, and a file that differs stops it.
@@ -462,23 +464,62 @@ impl<R: Runtime> Agent<R> {
         secret: &HybridSecretKey,
         out: &Path,
     ) -> Result<Vec<(String, u64)>, BackupError> {
-        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
-        let io = |_| BackupError::Io("witness fetch");
         match std::fs::read_dir(out) {
             Ok(mut rd) => {
                 if rd.next().is_some() {
                     return Err(BackupError::Io("witness fetch directory not empty"));
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(out)
-                    .map_err(io)?;
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(BackupError::Io("witness fetch")),
         }
+        self.fetch_files(secret, out, &[]).await
+    }
+
+    /// As [`Agent::witness_fetch`], but `out` may hold the files of an
+    /// earlier fetch: each continues from its end (ADR-012 record of lane
+    /// m10/drill-chain, row "A later fetch continues the first"). The
+    /// first segment of every file is fetched again, since it names the
+    /// file, and a kept file must start with it. So a pass says nothing
+    /// about the kept segments after the first: only a complete fetch
+    /// shows that they are still in a store.
+    ///
+    /// `out` must hold whole fetches only. After an error the caller
+    /// deletes it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Agent::witness_fetch`], and [`BackupError::Malformed`] for a
+    /// kept file that does not start with its first segment or that no
+    /// store names.
+    pub async fn witness_fetch_more(
+        &self,
+        secret: &HybridSecretKey,
+        out: &Path,
+    ) -> Result<Vec<(String, u64)>, BackupError> {
+        let kept = listing(out)?;
+        let files = self.fetch_files(secret, out, &kept).await?;
+        if kept.iter().all(|(k, _)| files.iter().any(|(n, _)| n == k)) {
+            Ok(files)
+        } else {
+            Err(BackupError::Malformed("kept witness copy"))
+        }
+    }
+
+    /// Fetches every file into `out`, continuing the files `kept`.
+    async fn fetch_files(
+        &self,
+        secret: &HybridSecretKey,
+        out: &Path,
+        kept: &[(String, u64)],
+    ) -> Result<Vec<(String, u64)>, BackupError> {
+        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+        let io = |_| BackupError::Io("witness fetch");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(out)
+            .map_err(io)?;
         let mut files: Vec<(String, u64)> = Vec::new();
         for file in 0..u32::try_from(MAX_FILES).unwrap_or(u32::MAX) {
             let Some((name, first)) = self.fetch_segment(secret, file, 0, None).await? else {
@@ -487,14 +528,20 @@ impl<R: Runtime> Agent<R> {
             if files.iter().any(|(n, _)| *n == name) {
                 return Err(BackupError::Malformed("witness file name seen twice"));
             }
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(out.join(&name))
-                .map_err(io)?;
-            f.write_all(&first).map_err(io)?;
-            let mut offset = len_u64(first.len());
+            let path = out.join(&name);
+            let held = kept.iter().find(|(n, _)| *n == name).map(|(_, len)| *len);
+            let mut options = std::fs::OpenOptions::new();
+            let (mut f, mut offset) = if let Some(len) = held {
+                if read_range(&path, 0, first.len())? != first {
+                    return Err(BackupError::Malformed("kept witness copy"));
+                }
+                (options.append(true).open(&path).map_err(io)?, len)
+            } else {
+                let new = options.write(true).create_new(true).mode(0o600);
+                let mut f = new.open(&path).map_err(io)?;
+                f.write_all(&first).map_err(io)?;
+                (f, len_u64(first.len()))
+            };
             while let Some((_, more)) = self
                 .fetch_segment(secret, file, offset, Some(&name))
                 .await?

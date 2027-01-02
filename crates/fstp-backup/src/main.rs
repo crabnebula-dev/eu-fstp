@@ -23,6 +23,8 @@
 //!   from a timer every minute (ADR-012 record of lane m10/witness-copy);
 //! - `witness-fetch <dir>`: every copied witness file into a new directory,
 //!   as root;
+//! - `witness-fetch-more <dir>`: the same, continuing the files of an
+//!   earlier fetch in that directory, as root;
 //! - `witness-restore <store dir>`: the witness store rebuilt from its
 //!   copies where it is missing or behind, as root.
 //!
