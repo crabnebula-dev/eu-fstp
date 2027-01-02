@@ -60,6 +60,7 @@ pub mod serve;
 pub mod startup;
 
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -96,6 +97,11 @@ pub const STORE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The clock a store reads its commit instant from, in UTC microseconds.
 /// Production uses [`system_commit_clock`]. Tests pass a scripted one.
 pub type CommitClock = Arc<dyn Fn() -> i64 + Send + Sync>;
+
+/// Reads the vault's epoch for [`CellEngine::vault_epoch`].
+type EpochReader = Arc<
+    dyn Fn() -> Pin<Box<dyn Future<Output = Result<VaultEpoch, VaultFault>> + Send>> + Send + Sync,
+>;
 
 /// The system clock as a [`CommitClock`].
 pub fn system_commit_clock() -> CommitClock {
@@ -555,6 +561,7 @@ pub struct CellEngine {
     shutdown: Shutdown,
     clock: CommitClock,
     engine_entries: EngineEntries,
+    epoch: EpochReader,
 }
 
 /// The engine records of the committed ledger, in sequence order, as the
@@ -654,6 +661,14 @@ impl CellEngine {
         let state_head = state.head();
         let snapshot = Arc::new(Mutex::new(Arc::new(state.clone())));
         let signal = shutdown.signal();
+        let vault = Arc::new(vault);
+        let epoch: EpochReader = {
+            let (rt, vault) = (rt.clone(), Arc::clone(&vault));
+            Arc::new(move || {
+                let (rt, vault) = (rt.clone(), Arc::clone(&vault));
+                Box::pin(async move { bound_vault(&rt, vault.epoch()).await })
+            })
+        };
         let task = EngineTask {
             store,
             vault,
@@ -672,9 +687,27 @@ impl CellEngine {
                 shutdown: shutdown.clone(),
                 clock: system_commit_clock(),
                 engine_entries,
+                epoch,
             },
             handle,
         )
+    }
+
+    /// The vault's current epoch, bounded by [`VAULT_TIMEOUT`]. The read
+    /// asks no question, so the vault logs nothing for it. It does not go
+    /// through the engine task, so a vault that hangs holds no command up.
+    /// A shutdown ends the read at once.
+    ///
+    /// # Errors
+    ///
+    /// The vault's fault, and [`VaultFault::Unavailable`] once shutdown is
+    /// triggered.
+    pub async fn vault_epoch(&self) -> Result<VaultEpoch, VaultFault> {
+        self.shutdown
+            .signal()
+            .run_until((self.epoch)())
+            .await
+            .unwrap_or(Err(VaultFault::Unavailable))
     }
 
     /// Makes the cell react to a vault epoch it has not reacted to yet
@@ -861,7 +894,7 @@ impl CellEngine {
 
 struct EngineTask<S, V, R> {
     store: S,
-    vault: V,
+    vault: Arc<V>,
     rt: R,
     state: CellState,
     snapshot: Arc<Mutex<Arc<CellState>>>,
@@ -1066,15 +1099,12 @@ impl<S: CellStore, V: VaultClient, R: Runtime> EngineTask<S, V, R> {
             ))))
     }
 
-    /// A vault call, bounded by [`VAULT_TIMEOUT`]. A call that does not
-    /// answer in time fails closed (NOTE 2).
+    /// [`bound_vault`] on the engine's runtime.
     async fn bound_vault<T>(
         &self,
         call: impl Future<Output = Result<T, VaultFault>>,
     ) -> Result<T, VaultFault> {
-        fstp_rt::timeout(&self.rt, VAULT_TIMEOUT, call)
-            .await
-            .unwrap_or(Err(VaultFault::Unavailable))
+        bound_vault(&self.rt, call).await
     }
 
     async fn answer(
@@ -1142,6 +1172,17 @@ impl<S: CellStore, V: VaultClient, R: Runtime> EngineTask<S, V, R> {
             }
         })
     }
+}
+
+/// A vault call, bounded by [`VAULT_TIMEOUT`]. A call that does not
+/// answer in time fails closed (NOTE 2).
+async fn bound_vault<R: Runtime, T>(
+    rt: &R,
+    call: impl Future<Output = Result<T, VaultFault>>,
+) -> Result<T, VaultFault> {
+    fstp_rt::timeout(rt, VAULT_TIMEOUT, call)
+        .await
+        .unwrap_or(Err(VaultFault::Unavailable))
 }
 
 /// The refusal of a commit whose step-up was stale at the commit instant

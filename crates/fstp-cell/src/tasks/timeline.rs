@@ -56,12 +56,14 @@ use std::time::Duration;
 
 use fstp_auth::SessionView;
 use fstp_auth::session::SessionLogin;
-use fstp_cell_core::driver::Done;
+use fstp_cell_core::driver::{Done, ExecError};
 use fstp_cell_core::gate::{self, Action, Deny};
 use fstp_cell_core::ops::OpsCommand;
 use fstp_cell_core::timeline::{MessageBody, TimelineCommand};
-use fstp_cell_core::{CellCommand, CellState, SessionRows, SystemTask, system_command_id};
-use fstp_domain::id::AccountId;
+use fstp_cell_core::{
+    CellCommand, CellState, SessionRows, SystemTask, not_verified, system_command_id,
+};
+use fstp_domain::id::{AccountId, VaultEpoch};
 use fstp_domain::time::Timestamp;
 use fstp_rt::ShutdownSignal;
 use fstp_rt::future::{Either, race};
@@ -174,21 +176,46 @@ pub const ID_LABEL: &[u8] = b"fstp-timeline-v1";
 /// How often the timeline looks for due commands.
 pub const TICK: Duration = Duration::from_secs(1);
 
-/// The first wait before an open verification request is asked about
-/// again. Each ask that leaves the request open doubles the wait, up to
-/// [`VERIFY_MAX_WAIT`].
+/// The first wait before an ask that got no answer is tried again. Each
+/// further failure doubles the wait, up to [`VERIFY_MAX_WAIT`].
 pub const VERIFY_FIRST_WAIT: Duration = Duration::from_secs(1);
 
-/// The longest wait between two asks about one open verification
-/// request. Every ask is logged and anchored in the vault (I-24).
+/// The longest wait before an ask that got no answer is tried again. The
+/// vault may have logged it all the same (I-24).
 pub const VERIFY_MAX_WAIT: Duration = Duration::from_secs(60);
 
-/// When each open verification request is next asked about. A cell start
-/// begins empty, so it asks about every open request at once.
+/// How long a "no" stands while the vault's epoch does not change.
+pub const VERIFY_FALLBACK: Duration = Duration::from_secs(86_400);
+
+/// How the last ask about one open verification request ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LastAsk {
+    /// The vault said no.
+    No {
+        /// The vault's epoch, read before the ask.
+        epoch: VaultEpoch,
+        /// The instant of the ask, in µs.
+        at: i64,
+    },
+    /// No answer came.
+    Failed {
+        /// The vault's epoch, read before the ask.
+        epoch: VaultEpoch,
+        /// When to ask again, in µs.
+        next: i64,
+        /// The wait that led to `next`, in µs.
+        wait: i64,
+    },
+}
+
+/// When each open verification request is asked about (ADR-026 record of
+/// lane L24, row "Open request"). Every ask is logged and anchored in the
+/// vault (I-24), so a request is asked about only when the answer can have
+/// changed. A cell start begins empty, so it asks about every open request
+/// once.
 #[derive(Debug, Default)]
 pub struct VerifyPolls {
-    /// The next instant and the current wait of each account, in µs.
-    next: BTreeMap<AccountId, (i64, i64)>,
+    last: BTreeMap<AccountId, LastAsk>,
 }
 
 impl VerifyPolls {
@@ -198,25 +225,52 @@ impl VerifyPolls {
         VerifyPolls::default()
     }
 
-    /// The accounts of `open` to ask about at `now`. A request seen for
-    /// the first time is due at once. A due request waits twice as long
-    /// before its next ask, up to [`VERIFY_MAX_WAIT`]. Requests no longer
-    /// open are forgotten.
-    pub fn due(&mut self, open: impl Iterator<Item = AccountId>, now: i64) -> Vec<AccountId> {
-        let open: BTreeSet<AccountId> = open.collect();
-        self.next.retain(|a, _| open.contains(a));
-        let first = wait_us(VERIFY_FIRST_WAIT);
-        let max = wait_us(VERIFY_MAX_WAIT);
-        let mut due = Vec::new();
-        for account in open {
-            let (next, wait) = self.next.entry(account).or_insert((now, first));
-            if now >= *next {
-                due.push(account);
-                *next = now.saturating_add(*wait);
-                *wait = wait.saturating_mul(2).min(max);
+    /// Forgets every request that is not in `open`.
+    fn retain(&mut self, open: &BTreeSet<AccountId>) {
+        self.last.retain(|a, _| open.contains(a));
+    }
+
+    /// Whether to ask about `account` at `now`, with the vault at `epoch`.
+    /// A request never asked about is due. After a "no" it is due once the
+    /// epoch differs, lower included, since a restored vault goes back, and
+    /// after [`VERIFY_FALLBACK`] in any case. After a failure it is due once
+    /// the epoch differs, and at the end of its wait.
+    fn is_due(&self, account: AccountId, epoch: VaultEpoch, now: i64) -> bool {
+        match self.last.get(&account) {
+            None => true,
+            Some(LastAsk::No { epoch: seen, at }) => {
+                *seen != epoch || now.saturating_sub(*at) >= wait_us(VERIFY_FALLBACK)
             }
+            Some(LastAsk::Failed {
+                epoch: seen, next, ..
+            }) => *seen != epoch || now >= *next,
         }
-        due
+    }
+
+    /// Keeps the vault's "no" to an ask at `now`. `epoch` was read before
+    /// the ask: one read after it could hide a change the answer missed.
+    fn said_no(&mut self, account: AccountId, epoch: VaultEpoch, now: i64) {
+        self.last.insert(account, LastAsk::No { epoch, at: now });
+    }
+
+    /// Keeps that an ask at `now` got no answer. `epoch` was read before
+    /// the ask. The wait grows while the epoch stays the same.
+    fn failed(&mut self, account: AccountId, epoch: VaultEpoch, now: i64) {
+        let wait = match self.last.get(&account) {
+            Some(LastAsk::Failed {
+                epoch: seen, wait, ..
+            }) if *seen == epoch => wait.saturating_mul(2).min(wait_us(VERIFY_MAX_WAIT)),
+            Some(LastAsk::Failed { .. } | LastAsk::No { .. }) | None => wait_us(VERIFY_FIRST_WAIT),
+        };
+        let next = now.saturating_add(wait);
+        self.last
+            .insert(account, LastAsk::Failed { epoch, next, wait });
+    }
+
+    /// Forgets `account`, whose request closed. A later request of the same
+    /// account is then a new one.
+    fn closed(&mut self, account: AccountId) {
+        self.last.remove(&account);
     }
 }
 
@@ -341,8 +395,14 @@ pub async fn tick<S: SessionSource + ?Sized>(
     out
 }
 
-/// [`tick`] for the timeline task: open verification requests are asked
-/// about when `polls` says they are due, not at every tick.
+/// [`tick`] for the timeline task: an open verification request is asked
+/// about when `polls` says it is due, not at every tick.
+///
+/// While a request is open, each tick reads the vault's epoch, which the
+/// vault does not log. A changed epoch makes every open request due, and
+/// the command that asks first makes the cell react to the change (NOTE 4).
+/// So an idle cell takes a vault change in at its next tick. While the
+/// epoch cannot be read, nothing is asked.
 pub async fn tick_polled<S: SessionSource + ?Sized>(
     engine: &CellEngine,
     sessions: &S,
@@ -350,9 +410,31 @@ pub async fn tick_polled<S: SessionSource + ?Sized>(
     now: Timestamp,
 ) -> Vec<TickItem> {
     let mut out = tick_scheduled(engine, sessions, now).await;
-    let state = engine.state();
-    let due = polls.due(state.verification_requests(), now.micros());
-    out.extend(close_verification_requests_of(engine, due, now).await);
+    let open: BTreeSet<AccountId> = engine.state().verification_requests().collect();
+    polls.retain(&open);
+    if open.is_empty() {
+        return out;
+    }
+    // Read before the asks, never after them ([`VerifyPolls::said_no`]).
+    let Ok(epoch) = engine.vault_epoch().await else {
+        return out;
+    };
+    for account in open {
+        if !polls.is_due(account, epoch, now.micros()) {
+            continue;
+        }
+        let item = close_verification_request(engine, account, now).await;
+        match &item.result {
+            Issued::Ran(Ok(_)) => polls.closed(account),
+            Issued::Ran(Err(EngineError::Exec(ExecError::Refused(r))))
+                if *r == not_verified() && engine.state().engine().epoch() >= epoch =>
+            {
+                polls.said_no(account, epoch, now.micros());
+            }
+            Issued::Ran(Err(_)) | Issued::Denied(_) => polls.failed(account, epoch, now.micros()),
+        }
+        out.push(item);
+    }
     out
 }
 
@@ -392,30 +474,29 @@ async fn tick_scheduled<S: SessionSource + ?Sized>(
 /// issued but unused ticket closes nothing.
 pub async fn close_verification_requests(engine: &CellEngine, now: Timestamp) -> Vec<TickItem> {
     let accounts: Vec<AccountId> = engine.state().verification_requests().collect();
-    close_verification_requests_of(engine, accounts, now).await
-}
-
-/// [`close_verification_requests`] for the requests of `accounts` only.
-async fn close_verification_requests_of(
-    engine: &CellEngine,
-    accounts: Vec<AccountId>,
-    now: Timestamp,
-) -> Vec<TickItem> {
-    let state = engine.state();
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(accounts.len());
     for account in accounts {
-        let command = CellCommand::Release(
-            fstp_cell_core::release::ReleaseCommand::CloseVerificationRequest { account },
-        );
-        let id = next_occurrence_id(engine.cell(), &state, &command);
-        let result = issue(engine, command.clone(), id, Vec::new(), now).await;
-        out.push(TickItem {
-            command,
-            id,
-            result,
-        });
+        out.push(close_verification_request(engine, account, now).await);
     }
     out
+}
+
+/// [`close_verification_requests`] for the request of `account` only.
+async fn close_verification_request(
+    engine: &CellEngine,
+    account: AccountId,
+    now: Timestamp,
+) -> TickItem {
+    let command = CellCommand::Release(
+        fstp_cell_core::release::ReleaseCommand::CloseVerificationRequest { account },
+    );
+    let id = next_occurrence_id(engine.cell(), &engine.state(), &command);
+    let result = issue(engine, command.clone(), id, Vec::new(), now).await;
+    TickItem {
+        command,
+        id,
+        result,
+    }
 }
 
 /// Whether `c` is one of the four sweep kinds.
@@ -553,35 +634,57 @@ pub async fn run<C: Clock, S: SessionSource + ?Sized>(
 mod verify_poll_tests {
     use super::*;
 
-    fn account(n: u8) -> AccountId {
-        AccountId::from_raw(u128::from(n))
+    const S: i64 = 1_000_000;
+    const DAY: i64 = 86_400 * S;
+    const A: AccountId = AccountId::from_raw(1);
+    const B: AccountId = AccountId::from_raw(2);
+
+    fn epoch(n: u64) -> VaultEpoch {
+        VaultEpoch::from_raw(n)
     }
 
     #[test]
-    fn adr026_an_open_request_is_asked_with_a_growing_wait() {
+    fn adr026_a_no_stands_until_the_epoch_differs_or_a_day_passed() {
         let mut p = VerifyPolls::new();
-        let s = 1_000_000;
-        let mut asked = Vec::new();
-        for t in 0..400 {
-            if !p.due([account(1)].into_iter(), t * s).is_empty() {
-                asked.push(t);
-            }
+        assert!(p.is_due(A, epoch(5), 0), "a new request");
+        p.said_no(A, epoch(5), 0);
+        assert!(!p.is_due(A, epoch(5), DAY - 1));
+        assert!(p.is_due(A, epoch(5), DAY));
+        assert!(p.is_due(A, epoch(6), 1));
+        assert!(p.is_due(A, epoch(4), 1), "a restored vault");
+        assert!(p.is_due(B, epoch(5), 1), "another new request");
+    }
+
+    #[test]
+    fn adr026_failures_double_the_wait_up_to_a_minute() {
+        let mut p = VerifyPolls::new();
+        let mut now = 0;
+        for wait in [1, 2, 4, 8, 16, 32, 60, 60] {
+            p.failed(A, epoch(0), now);
+            assert!(p.is_due(A, epoch(1), now), "a changed epoch ends the wait");
+            assert!(!p.is_due(A, epoch(0), now + wait * S - 1));
+            now += wait * S;
+            assert!(p.is_due(A, epoch(0), now));
         }
-        assert_eq!(&asked[..7], &[0, 1, 3, 7, 15, 31, 63]);
-        assert!(asked.windows(2).skip(6).all(|w| w[1] - w[0] == 60));
-        assert!(asked.len() < 15);
+        // An answer ends the run of failures.
+        p.said_no(A, epoch(0), now);
+        p.failed(A, epoch(0), now);
+        p.failed(A, epoch(0), now);
+        assert!(!p.is_due(A, epoch(0), now + S));
+        // So does a changed epoch.
+        p.failed(A, epoch(1), now);
+        assert!(p.is_due(A, epoch(1), now + S));
     }
 
     #[test]
-    fn adr026_a_new_request_is_asked_at_once_and_a_closed_one_is_forgotten() {
+    fn adr026_a_closed_request_is_forgotten() {
         let mut p = VerifyPolls::new();
-        assert_eq!(p.due([account(1)].into_iter(), 0), vec![account(1)]);
-        assert!(p.due([account(1)].into_iter(), 500_000).is_empty());
-        assert_eq!(
-            p.due([account(1), account(2)].into_iter(), 600_000),
-            vec![account(2)]
-        );
-        assert!(p.due(std::iter::empty(), 700_000).is_empty());
-        assert_eq!(p.due([account(1)].into_iter(), 800_000), vec![account(1)]);
+        p.said_no(A, epoch(0), 0);
+        p.said_no(B, epoch(0), 0);
+        p.closed(A);
+        assert!(p.is_due(A, epoch(0), 1));
+        assert!(!p.is_due(B, epoch(0), 1));
+        p.retain(&BTreeSet::from([A]));
+        assert!(p.is_due(B, epoch(0), 1));
     }
 }
