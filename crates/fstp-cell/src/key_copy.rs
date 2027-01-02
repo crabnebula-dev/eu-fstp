@@ -68,7 +68,8 @@ pub fn report(creds: &Path, body: &KeyBody) {
 /// # Errors
 ///
 /// [`KeyFileError`] for a key file that does not open, an existing
-/// `out`, and a register that refuses.
+/// `out`, and a register that refuses. A register with no room for the
+/// record refuses before `out` is written.
 pub async fn copy_key_file<C: Custody>(
     custody: &C,
     cell: [u8; 16],
@@ -90,9 +91,11 @@ pub async fn copy_key_file<C: Custody>(
         .await
         .map_err(|_| KeyFileError("custody unwrap"))?;
     let body = keyfile::open_body(&f, &seal)?;
+    let register = creds.join(COPY_REGISTER);
+    let digests = key_digests(&body);
+    copies::check_copy(&register, &digests).map_err(|e| KeyFileError(e.0))?;
     write_new(out, &bytes)?;
-    let id = copies::record_copy(&creds.join(COPY_REGISTER), key_digests(&body))
-        .map_err(|e| KeyFileError(e.0))?;
+    let id = copies::record_copy(&register, digests).map_err(|e| KeyFileError(e.0))?;
     copies::write_id_file(out, id).map_err(|e| KeyFileError(e.0))?;
     Ok(id)
 }

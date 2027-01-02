@@ -604,6 +604,9 @@ pub async fn persist_in<R: Runtime>(
 /// `fstp-vault-core` in epoch order. A row that does not open, decode or
 /// replay to its own epoch fails the load closed (NOTE 2).
 ///
+/// Each table is read one row at a time, since it grows with the vault's use
+/// past the client's limit for a collected result.
+///
 /// # Errors
 ///
 /// [`VaultError::Malformed`] for a corrupt row and
@@ -618,24 +621,24 @@ pub async fn load<R: Runtime>(
     let mut v = Vault::new(cell, pinned)?;
     // The P-17 conditions first: a condition is set before any country of
     // its programme, so it replays before the facts.
-    let conditions = client
-        .query(
+    let mut conditions = client
+        .query_stream(
             "SELECT programme_id, countries FROM vault.country_condition ORDER BY programme_id",
             &[],
         )
         .await
         .map_err(db)?;
-    for row in &conditions {
+    while let Some(row) = conditions.next().await.map_err(db)? {
         let id: Uuid = row.get(0).map_err(|_| corrupt)?;
         let countries: Vec<u8> = row.get(1).map_err(|_| corrupt)?;
         v.replay_p17(WireProgramme(from_uuid(&id)), &countries_of(&countries)?)
             .map_err(|_| corrupt)?;
     }
-    let identities = client
-        .query("SELECT identity_id, match_key FROM vault.identity", &[])
+    let mut identities = client
+        .query_stream("SELECT identity_id, match_key FROM vault.identity", &[])
         .await
         .map_err(db)?;
-    for row in &identities {
+    while let Some(row) = identities.next().await.map_err(db)? {
         let id: Uuid = row.get(0).map_err(|_| corrupt)?;
         let key: Vec<u8> = row.get(1).map_err(|_| corrupt)?;
         let key = <[u8; MATCH_KEY_LEN]>::try_from(key.as_slice()).map_err(|_| corrupt)?;
@@ -644,14 +647,14 @@ pub async fn load<R: Runtime>(
     // The bindings of live identities (ADR-004 record of lane L13, row
     // "Load"): a binding to an identity whose fact key the sealer does not
     // hold names an erased identity, and is dropped.
-    let bindings = client
-        .query(
+    let mut bindings = client
+        .query_stream(
             "SELECT account_id, identity_id FROM vault.identity_account WHERE identity_id IS NOT NULL ORDER BY account_id",
             &[],
         )
         .await
         .map_err(db)?;
-    for row in &bindings {
+    while let Some(row) = bindings.next().await.map_err(db)? {
         let account: Uuid = row.get(0).map_err(|_| corrupt)?;
         let identity = Person(from_uuid(&row.get::<Uuid>(1).map_err(|_| corrupt)?));
         if sealer.has_identity(identity) {
@@ -660,15 +663,15 @@ pub async fn load<R: Runtime>(
     }
     // Every epoch row with its fact, if any: an epoch without a fact is a
     // corrupt row, so the join keeps it to refuse it.
-    let rows = client
-        .query(
+    let mut rows = client
+        .query_stream(
             "SELECT e.epoch, e.state, e.created_at, e.ack_seq, e.ack_link, f.body, f.kind, f.dek FROM vault.epoch e LEFT JOIN vault.fact f ON f.epoch = e.epoch ORDER BY e.epoch",
             &[],
         )
         .await
         .map_err(db)?;
     let mut expected: u64 = 0;
-    for row in &rows {
+    while let Some(row) = rows.next().await.map_err(db)? {
         // Epochs are consecutive from 1: every write takes the next one.
         expected = expected.checked_add(1).ok_or(corrupt)?;
         let epoch = uint(row.get::<i64>(0).map_err(|_| corrupt)?)?;
@@ -735,24 +738,24 @@ pub async fn load<R: Runtime>(
             return Err(corrupt);
         }
     }
-    let tickets = client
-        .query("SELECT ticket_id FROM vault.ticket_used", &[])
+    let mut tickets = client
+        .query_stream("SELECT ticket_id FROM vault.ticket_used", &[])
         .await
         .map_err(db)?;
-    for row in &tickets {
+    while let Some(row) = tickets.next().await.map_err(db)? {
         let id: Vec<u8> = row.get(0).map_err(|_| corrupt)?;
         v.replay_ticket(<[u8; 16]>::try_from(id.as_slice()).map_err(|_| corrupt)?);
     }
     // Every negotiation row, open or closed: a closed row keeps the
     // highest sequence, so a stale open stays refused after a restart.
-    let negotiations = client
-        .query(
+    let mut negotiations = client
+        .query_stream(
             "SELECT proposal_id, sealed_accounts, opened_seq, closed_seq FROM vault.negotiation",
             &[],
         )
         .await
         .map_err(db)?;
-    for row in &negotiations {
+    while let Some(row) = negotiations.next().await.map_err(db)? {
         let id: Uuid = row.get(0).map_err(|_| corrupt)?;
         let sealed: Vec<u8> = row.get(1).map_err(|_| corrupt)?;
         let opened_seq = uint(row.get::<i64>(2).map_err(|_| corrupt)?)?;

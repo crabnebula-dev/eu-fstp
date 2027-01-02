@@ -339,13 +339,15 @@ struct Stored {
     anchors: Vec<AnchorRow>,
 }
 
+/// Reads the chain and its anchors one row at a time: both grow with every
+/// call the vault records, past the client's limit for a collected result.
 async fn read_chain<R: Runtime>(
     client: &mut Client<R>,
     cell: CellId,
 ) -> Result<Stored, VaultError> {
     let bad = |_| VaultError::Malformed("a vault chain row");
-    let rows = client
-        .query(
+    let mut rows = client
+        .query_stream(
             "SELECT n, at, kind, stored_hash, link, body, entry_seq, entry_command, entry_schema \
              FROM vault_audit.chain ORDER BY n",
             &[],
@@ -353,11 +355,11 @@ async fn read_chain<R: Runtime>(
         .await
         .map_err(db)?;
     let mut out = Stored {
-        rows: Vec::with_capacity(rows.len()),
+        rows: Vec::new(),
         entries: Vec::new(),
         anchors: Vec::new(),
     };
-    for r in &rows {
+    while let Some(r) = rows.next().await.map_err(db)? {
         let n = uint(r.get::<i64>(0).map_err(bad)?)?;
         let at: i64 = r.get(1).map_err(bad)?;
         let kind: i16 = r.get(2).map_err(bad)?;
@@ -392,14 +394,14 @@ async fn read_chain<R: Runtime>(
             link,
         });
     }
-    let anchors = client
-        .query(
+    let mut anchors = client
+        .query_stream(
             "SELECT n, link, at, signature, receipt FROM vault_audit.anchor ORDER BY n",
             &[],
         )
         .await
         .map_err(db)?;
-    for r in &anchors {
+    while let Some(r) = anchors.next().await.map_err(db)? {
         let bad = |_| VaultError::Malformed("a vault anchor row");
         let receipt: Vec<u8> = r.get(4).map_err(bad)?;
         out.anchors.push(AnchorRow {

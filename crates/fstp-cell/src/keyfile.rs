@@ -26,6 +26,7 @@
 //! before its first seal ([`KeyBody::next_generation`],
 //! [`write_atomic`]). A generation is never reused across starts.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -54,8 +55,11 @@ pub const ROOT_EPOCH: u64 = 1;
 /// The longest custody handle or wrapped seal key a file holds.
 pub const MAX_FIELD_LEN: usize = 4096;
 
-/// The most ledger key generations a file holds.
-pub const MAX_GENERATIONS: usize = 4096;
+/// The most ledger key generations a file holds. Every start draws one, so
+/// a cell restarted in a loop uses them up. The body counts them in a
+/// `u16`, and the record of one copy, a digest for each key, must fit the
+/// copy register (`fstp_custody::copies::MAX_REGISTER_LEN`).
+pub const MAX_GENERATIONS: usize = 32_000;
 
 /// The length of one generation in the body.
 const GENERATION_LEN: usize = 4 + 16 + aead::KEY_LEN;
@@ -254,13 +258,14 @@ fn check_generations(gs: &[Generation]) -> Result<(), KeyFileError> {
     if gs.is_empty() || gs.len() > MAX_GENERATIONS {
         return Err(bad("generations"));
     }
-    for (i, g) in gs.iter().enumerate() {
-        if let Some(prev) = i.checked_sub(1).and_then(|p| gs.get(p))
-            && prev.key_ix >= g.key_ix
-        {
+    let mut last = None;
+    let mut deks = BTreeSet::new();
+    for g in gs {
+        if last.is_some_and(|ix| ix >= g.key_ix) {
             return Err(bad("generation order"));
         }
-        if gs.iter().skip(i.saturating_add(1)).any(|o| o.dek == g.dek) {
+        last = Some(g.key_ix);
+        if !deks.insert(g.dek) {
             return Err(bad("generation data key id"));
         }
     }

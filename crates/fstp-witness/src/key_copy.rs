@@ -74,6 +74,8 @@ pub fn copy_opened(
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     let digests = key_digests(key)?;
+    let register = creds.join(COPY_REGISTER);
+    copies::check_copy(&register, &digests).map_err(|_| WitnessError::Config("copy register"))?;
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -83,7 +85,7 @@ pub fn copy_opened(
     f.write_all(file)
         .and_then(|()| f.sync_all())
         .map_err(|e| WitnessError::Io(e.kind()))?;
-    let id = copies::record_copy(&creds.join(COPY_REGISTER), digests)
+    let id = copies::record_copy(&register, digests)
         .map_err(|_| WitnessError::Config("copy register"))?;
     copies::write_id_file(out, id).map_err(|_| WitnessError::Config("copy id file"))?;
     Ok(id)
@@ -175,6 +177,29 @@ mod tests {
         copies::retire_copy(&register, id).unwrap();
         assert_eq!(assurance(&register, &new), None);
         assert!(copy_opened(&dir, &sealed_file, &old, &dir.join("copy")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// I-81, ADR-004 record of lane L16: a copy whose record does not fit
+    /// the register is refused before the copy is written, and the
+    /// register stays as it was.
+    #[test]
+    fn i81_witness_copy_the_register_has_no_room_for_writes_nothing() {
+        let dir = std::env::temp_dir().join(format!("fstp-witness-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let register = dir.join(COPY_REGISTER);
+        // 61,680 records of 17 bytes leave 16 bytes below the limit.
+        let full = copies::encode_record(&copies::CopyRecord::Retired {
+            id: CopyId([1; 16]),
+        })
+        .unwrap()
+        .repeat(copies::MAX_REGISTER_LEN / 17);
+        std::fs::write(&register, &full).unwrap();
+        let key = fstp_crypto::composite::generate().unwrap();
+        assert!(copy_opened(&dir, b"sealed", &key, &dir.join("copy")).is_err());
+        assert_eq!(std::fs::read(&register).unwrap(), full);
+        assert!(!dir.join("copy").exists() && !dir.join("copy.id").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
