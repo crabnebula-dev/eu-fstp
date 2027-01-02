@@ -630,7 +630,6 @@ esac
     /// or cannot report one.
     #[test]
     fn adr028_stop_accepts_absent_and_inactive_units_and_fails_a_running_one() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!(
             "fstp-admin-svc-systemctl-{}-{}",
             std::process::id(),
@@ -638,9 +637,7 @@ esac
         ));
         std::fs::create_dir_all(dir.join("units")).unwrap_or_else(|e| panic!("{e}"));
         let tool = dir.join("systemctl");
-        std::fs::write(&tool, FAKE_SYSTEMCTL).unwrap_or_else(|e| panic!("{e}"));
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))
-            .unwrap_or_else(|e| panic!("{e}"));
+        crate::script::write_script(&tool, FAKE_SYSTEMCTL);
         let m = Manager {
             mode: Services::Systemd,
             admin: dir.clone(),
@@ -697,13 +694,10 @@ esac
         );
         // A stop that reports success while the unit still runs.
         let liar = dir.join("liar");
-        std::fs::write(
+        crate::script::write_script(
             &liar,
             "#!/bin/sh\ncase \"$1\" in stop) exit 0 ;; show) echo active ;; esac\n",
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        std::fs::set_permissions(&liar, std::fs::Permissions::from_mode(0o755))
-            .unwrap_or_else(|e| panic!("{e}"));
+        );
         let m = Manager {
             systemctl: liar,
             ..m

@@ -17,6 +17,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 
+#[path = "support/script.rs"]
+mod script;
+
 const ID: &str = "1432522352";
 const API: &str = "https://api.github.com/repositories/1432522352";
 const DL: &str = "https://github.com/crabnebula-dev/eu-fstp/releases/download";
@@ -101,8 +104,7 @@ impl Site {
 
     fn tool(&self, name: &str, body: &str) {
         let path = self.dir.join("bin").join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script::write_script(&path, &format!("#!/bin/sh\n{body}"));
     }
 
     fn root(&self, yes: bool) {

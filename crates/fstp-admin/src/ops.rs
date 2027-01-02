@@ -1609,7 +1609,6 @@ mod tests {
     /// `publish-key`.
     #[test]
     fn adr012_rekey_fails_while_the_custodian_copy_is_owed() {
-        use std::os::unix::fs::PermissionsExt as _;
         let root = std::env::temp_dir().join(format!(
             "fstp-admin-rekey-publish-{}",
             crate::pki::random_hex(8).unwrap_or_default()
@@ -1638,8 +1637,7 @@ mod tests {
             creds.display()
         );
         let bin = layout.bin("fstp-backup");
-        std::fs::write(&bin, script).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::script::write_script(&bin, &script);
 
         let r = rekey_backup(&layout, Cluster::App);
         assert!(
@@ -1658,7 +1656,6 @@ mod tests {
     /// and fails.
     #[test]
     fn adr012_rekey_puts_the_old_keys_back_when_init_keys_fails() {
-        use std::os::unix::fs::PermissionsExt as _;
         let root = std::env::temp_dir().join(format!(
             "fstp-admin-rekey-init-{}",
             crate::pki::random_hex(8).unwrap_or_default()
@@ -1686,8 +1683,7 @@ mod tests {
             creds.display()
         );
         let bin = layout.bin("fstp-backup");
-        std::fs::write(&bin, script).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::script::write_script(&bin, &script);
 
         let r = rekey_backup(&layout, Cluster::Vault);
         assert!(matches!(r, Err(Fail::Step(REKEY, _))), "{r:?}");
