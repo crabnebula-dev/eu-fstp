@@ -700,6 +700,9 @@ fn append(dir: &Path, name: &str, framed: &[u8]) -> Result<(), StoreError> {
 }
 
 #[cfg(test)]
+mod load_tests;
+
+#[cfg(test)]
 mod tests {
     #![allow(
         clippy::unwrap_used,
