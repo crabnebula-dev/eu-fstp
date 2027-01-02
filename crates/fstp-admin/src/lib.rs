@@ -54,6 +54,10 @@ pub mod svc;
 pub mod upgrade;
 pub mod witness;
 
+#[cfg(test)]
+#[path = "../tests/support/script.rs"]
+mod script;
+
 use std::path::{Path, PathBuf};
 
 use crate::fail::{Fail, OK};
