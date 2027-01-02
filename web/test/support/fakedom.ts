@@ -115,6 +115,20 @@ export class FakeNode extends EventTarget {
     }
   }
 
+  before(...nodes: (FakeNode | string)[]): void {
+    for (const n of nodes) {
+      this.parentNode?.insertBefore(typeof n === "string" ? new FakeText(n) : n, this);
+    }
+  }
+
+  after(...nodes: (FakeNode | string)[]): void {
+    const siblings = this.parentNode?.childNodes ?? [];
+    const next = siblings[siblings.indexOf(this) + 1] ?? null;
+    for (const n of nodes) {
+      this.parentNode?.insertBefore(typeof n === "string" ? new FakeText(n) : n, next);
+    }
+  }
+
   replaceChildren(...nodes: (FakeNode | string)[]): void {
     this.textContent = "";
     this.append(...nodes);

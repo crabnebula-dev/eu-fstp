@@ -20,9 +20,9 @@
 //    `challenge_id` and `token` creates the account with its passkey.
 
 import { ok, post, record } from '../api.js';
-import { claimPath, kept } from '../anondraft.js';
 import { offerPasskeyThen } from '../passkeyoffer.js';
 import { isHex } from '../encoding.js';
+import { keepReturn, restoreReturn, takeReturn, withReturn } from '../emailreturn.js';
 import { h } from '../dom.js';
 import {
   PATHS,
@@ -53,12 +53,11 @@ async function register(token: string): Promise<void> {
 }
 
 /**
- * Opens the page after a registration. ADR-032: a draft started without
- * an account moves into the new account on the claim page.
+ * Opens the page after a registration: the page the person came from
+ * when the email step kept one (ADR-040), else the home page.
  */
 function landAfterSignup(): void {
-  const draft = kept();
-  go(draft === null ? signedInHome() : claimPath(draft.call));
+  go(takeReturn(signedInHome()));
 }
 
 function mountRegister(token: string | null): void {
@@ -82,14 +81,9 @@ function mountRegister(token: string | null): void {
       hush(alert);
       const r = await post('/auth/signup', { token });
       if (ok(r)) {
-        // ADR-008 "Later passkey": with no draft to claim, the new
-        // email-only account is offered a passkey first.
-        const draft = kept();
-        if (draft === null) {
-          await offerPasskeyThen(signedInHome());
-        } else {
-          go(claimPath(draft.call));
-        }
+        // ADR-008 "Later passkey": the new email-only account is offered
+        // a passkey first, then lands where the email step said (ADR-040).
+        await offerPasskeyThen(takeReturn(signedInHome()));
         return;
       }
       if (r.status === 403) {
@@ -134,7 +128,7 @@ function sent(address: string): void {
       status,
     ]),
     codeForm(address),
-    h('p', {}, [h('a', { href: PATHS.signup }, [t('signup.sent.again')])]),
+    h('p', {}, [h('a', { href: withReturn(PATHS.signup, location.search) }, [t('signup.sent.again')])]),
   );
   status.textContent = t('signup.sent');
 }
@@ -185,6 +179,7 @@ function codeForm(address: string): HTMLElement {
 }
 
 function mountRequest(): void {
+  keepReturn(location.search);
   const { main, alert } = frame('signup.title', 'signup-error');
   const email = emailField('signup-email');
   const status = statusRegion('signup-status');
@@ -218,6 +213,7 @@ export function mount(): void {
   if (fragment === '') {
     mountRequest();
   } else {
+    restoreReturn();
     mountRegister(isHex(fragment, 16, MAX_TOKEN) ? fragment : null);
   }
 }

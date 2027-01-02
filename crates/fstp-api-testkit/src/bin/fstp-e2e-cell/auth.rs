@@ -65,11 +65,9 @@ const FIRST_SIGNUP: u128 = 0x0e2e_0000_0000_0001;
 const FIRST_SYNTHETIC_IDENTITY: u64 = 0x0e2e_1d00_0000_0001;
 
 /// The M3 page paths that serve the shell.
-const PAGES: [&str; 7] = [
+const PAGES: [&str; 6] = [
     "/auth/login",
     "/auth/signup",
-    // ADR-032: the anonymous draft page.
-    "/auth/draft",
     "/auth/invite",
     "/auth/magic",
     "/auth/recovery",
@@ -692,9 +690,6 @@ pub(crate) async fn handle(info: &SiteInfo, inner: &Inner, req: Request) -> Resp
         (Method::DELETE, ["auth", "sessions", id]) => end_session(inner, &req, id).await,
         (Method::GET, ["auth", "devices"]) => devices(inner, &req).await,
         (Method::POST, ["auth", "stepup"]) => step_up(inner, &req).await,
-        // ADR-032: the anonymous draft routes.
-        (Method::POST, ["auth", "drafts"]) => crate::anondraft::handle(inner, None, &req),
-        (Method::POST, ["auth", "drafts", op]) => crate::anondraft::handle(inner, Some(op), &req),
         // ADR-008 record of lane L37: the email links of the demo, behind
         // `--demo-signin` only. Without the flag these routes answer 404.
         (Method::POST, ["auth", "magic", "request"]) if info.demo_signin => {

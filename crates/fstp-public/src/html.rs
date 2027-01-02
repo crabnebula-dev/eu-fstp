@@ -200,8 +200,6 @@ const ENTRIES: &[EntrySource<'static>] = &[
     label("public.call.guide", "Read the Guide for Applicants"),
     label("public.call.apply", "Sign in to apply"),
     label("public.call.signup", "Create an account"),
-    // ADR-032: a draft without an account, under a resume link.
-    label("public.call.draft", "Start writing now, no account needed"),
     label(
         "public.route.heading",
         "How a proposal moves through a call",
@@ -369,6 +367,16 @@ fn segment(s: &str) -> String {
         }
     }
     out
+}
+
+/// The auth page `page` with a `next` member that returns to the call
+/// `id` in the applicant pages after sign-in or registration (ADR-040).
+/// The whole return path is percent-encoded as one query value, as the
+/// web pages write it (`loginPathFor` in `web/src/auth/next.ts`). The
+/// auth page follows it only when it is a plain path below `/app/`.
+fn returning(page: &str, id: &str) -> String {
+    let path = format!("/app/calls/{}", segment(id));
+    format!("{page}?next={}", segment(&path))
 }
 
 /// The same-origin URL `path`.
@@ -843,22 +851,14 @@ fn call_page(view: &PublicView, paths: &Paths, c: &PublicCall) -> Result<Element
             .child(
                 Element::new("a")
                     .attr("class", "btn btn--primary")
-                    .attr_url("href", url("/auth/login")?)
+                    .attr_url("href", url(&returning("/auth/login", &c.id))?)
                     .label(&l("public.call.apply"), &[]),
             )
             .child(
                 Element::new("a")
                     .attr("class", "btn btn--secondary")
-                    .attr_url("href", url("/auth/signup")?)
+                    .attr_url("href", url(&returning("/auth/signup", &c.id))?)
                     .label(&l("public.call.signup"), &[]),
-            )
-            // ADR-032 (Daniel, 2026-11-22): start writing without an
-            // account. Submitting still needs a registered account.
-            .child(
-                Element::new("a")
-                    .attr("class", "btn btn--secondary")
-                    .attr_url("href", url(&format!("/auth/draft?call={}", c.id))?)
-                    .label(&l("public.call.draft"), &[]),
             ),
     );
     let _ = view;

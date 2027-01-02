@@ -1457,3 +1457,23 @@ fn adr037_i78_set_legal_details_needs_no_step_up() {
         "the strict reading names the legal details"
     );
 }
+
+/// R-SB-06 as amended by ADR-040: every draft starts in an account, so no
+/// operation claims a signed-out draft, no API route ends in `/claim` under
+/// a proposal, and no page claims one.
+#[test]
+fn r_sb_06_claim_draft_is_no_operation() {
+    assert!(fstp_access::op("proposal.claim_draft").is_none());
+    assert!(fstp_access::op("proposal.create").is_some(), "control");
+    for o in OPS {
+        if let Some((_, path)) = o.route {
+            assert!(
+                !(path.starts_with("/proposals/") && path.ends_with("/claim")),
+                "{} routes {path}",
+                o.name
+            );
+        }
+    }
+    assert!(fstp_access::page_of("/app/calls/3/claim").is_none());
+    assert!(fstp_access::page_of("/app/calls/3").is_some(), "control");
+}

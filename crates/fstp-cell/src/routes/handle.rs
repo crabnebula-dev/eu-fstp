@@ -399,11 +399,6 @@ fn rate_limited<B: Backend>(ctx: &Ctx<B>, endpoint: Endpoint, req: &Request) -> 
         Endpoint::SignupCode => ctx.limits.login(peer, now),
         Endpoint::PasskeyLink => ctx.limits.mail_peer(peer, now),
         Endpoint::MagicRequest | Endpoint::RecoveryRequest => ctx.limits.mail_peer(peer, now),
-        // ADR-032: starts per peer and per cell, the rest per peer.
-        Endpoint::DraftStart => ctx.limits.draft_start(peer, now),
-        Endpoint::DraftOpen | Endpoint::DraftSave | Endpoint::DraftDiscard => {
-            ctx.limits.draft_write(peer, now)
-        }
         Endpoint::Public(_) => return public_rate_limited(ctx, req),
         _ => true,
     };
@@ -482,7 +477,7 @@ fn dispatch<'a, B: Backend>(
     req: &'a Request,
     caller: Option<&'a Caller>,
 ) -> RouteFuture<'a> {
-    use crate::routes::{api, auth, drafts};
+    use crate::routes::{api, auth};
     match (route.endpoint(), caller) {
         (Endpoint::InvitationOptions, _) => Box::pin(auth::invitation_options(ctx, req)),
         (Endpoint::InvitationRegister, _) => Box::pin(auth::invitation_register(ctx, req)),
@@ -518,10 +513,6 @@ fn dispatch<'a, B: Backend>(
         (Endpoint::Erasures, Some(c)) => Box::pin(api::erasures(ctx, c)),
         (Endpoint::Public(op), _) => Box::pin(public(ctx, req, op)),
         (Endpoint::SiteSheet, _) => Box::pin(ready(site_sheet(req))),
-        (Endpoint::DraftStart, _) => Box::pin(drafts::start(ctx, req)),
-        (Endpoint::DraftOpen, _) => Box::pin(drafts::open(ctx, req)),
-        (Endpoint::DraftSave, _) => Box::pin(drafts::save(ctx, req)),
-        (Endpoint::DraftDiscard, _) => Box::pin(drafts::discard(ctx, req)),
         // A session route without a caller, the health route on the
         // tunnel, or an unserved route: never served.
         _ => Box::pin(ready(Reply::refuse(StatusCode::NOT_FOUND, None, "route"))),

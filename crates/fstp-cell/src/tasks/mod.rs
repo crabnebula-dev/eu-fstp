@@ -14,7 +14,6 @@
 
 pub mod checks;
 pub mod dispatch;
-pub mod drafts;
 pub mod erasure;
 pub mod release;
 pub mod retention;

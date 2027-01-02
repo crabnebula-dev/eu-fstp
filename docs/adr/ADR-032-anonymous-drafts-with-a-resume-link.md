@@ -1,6 +1,6 @@
 # ADR-032: Anonymous drafts with a resume link
 
-Status: Accepted by Daniel on 2026-11-22. His decisions and the lead readings of the same day are recorded below. Drafted 2026-11-22 by lane L25 `prod/anonymous-drafts`.
+Status: Accepted by Daniel on 2026-11-22. His decisions and the lead readings of the same day are recorded below. Drafted 2026-11-22 by lane L25 `prod/anonymous-drafts`. Superseded in part by ADR-040 on 2026-12-24: the anonymous draft, its routes, claim, sweep and limits are removed. Decision 1 below, email-only registration, stays in force.
 
 The number is the next free one after ADR-031. ADR-030 is taken by lane `prod/branding-theme`.
 
@@ -34,6 +34,8 @@ No invariant forbids the decision, once the anonymous draft is not a proposal.
 
 ## Decision
 
+Superseded by ADR-040 (2026-12-24): no draft is written without an account.
+
 | Topic | Decision | Basis |
 | --- | --- | --- |
 | What an anonymous draft is | The three form sections of a workspace (`title`, `summary`, `narrative`) and the call it is for. No account, email, name, address, peer address or other identity data | R-SB-01, I-17 |
@@ -57,12 +59,16 @@ No invariant forbids the decision, once the anonymous draft is not a proposal.
 
 ### Why no pre-check on anonymous drafts (lead reading, 2026-11-22)
 
+Superseded by ADR-040 (2026-12-24): no draft is written without an account.
+
 - **Cost.** Each pre-check is a model call that the tenant pays for. Without an account, the only limit is the peer limit, and a peer can change.
 - **Abuse.** `pre-check.md` names the pre-check as an oracle for probing the assessor (TH-02). Its mitigation is the rate limit per proposal and per account across drafts in the same call (P-23, TH-29). An anonymous draft has no account, so the account cap cannot apply. Anyone could start a fresh draft per check.
 - **Small cost to the applicant.** Registration is one email and one link. After the claim, the pre-check runs on the account's draft under P-23.
 - **Production today.** A production cell has no pre-check provider yet (Q38), so nothing is lost now.
 
 ### Where the person goes
+
+Superseded by ADR-040 (2026-12-24): no draft is written without an account.
 
 1. The public call page links "Start writing now, no account needed" to `/auth/draft?call=<id>`.
 2. The draft page starts the draft and shows the editor, which saves by itself. Beside it the page shows the resume link with a copy button, and says plainly: "Anyone with this link can read and change this draft. Save it to continue on another device. We delete the draft on <date> unless you register."
@@ -71,6 +77,8 @@ No invariant forbids the decision, once the anonymous draft is not a proposal.
 5. The claim page runs `proposal.create` and `proposal.claim_draft`, removes the link from local storage, and opens the new proposal's workspace. Submission then follows the normal flow.
 
 ## Consequences
+
+Superseded by ADR-040 (2026-12-24): no draft is written without an account.
 
 - People can start writing before they decide to register. Nothing they type reaches the ledger until they register and claim.
 - The resume link is a bearer secret. Anyone who has it can read, change or delete the draft until it is claimed. The page says so in plain words.
@@ -88,6 +96,8 @@ No invariant forbids the decision, once the anonymous draft is not a proposal.
 
 ## Lead readings, 2026-11-22
 
+Superseded by ADR-040 (2026-12-24): no draft is written without an account.
+
 - **Pre-check.** No AI pre-check on anonymous drafts (lead reading, 2026-11-22).
 - **Rate limits.** As built: 10 starts per peer per hour, 600 starts per cell per hour, 20 000 live drafts per cell, and 120 opens, saves and discards per peer per minute (lead reading, 2026-11-22).
 - **Lifetime.** The call's deadline also ends an anonymous draft, when it comes before the 30 days (lead reading, 2026-11-22).
@@ -103,10 +113,10 @@ No invariant forbids the decision, once the anonymous draft is not a proposal.
 | Item | Value | Recorded |
 | --- | --- | --- |
 | Third-party crates added by this ADR | None | 2026-11-22 |
-| New table | `workspace.anonymous_drafts`, app migration `0013_anonymous_drafts.sql` | 2026-11-22 |
-| New operation | `proposal.claim_draft`, web only | 2026-11-22 |
-| New fuzz targets | `anon_draft_body_decode` in `crates/fstp-cell/fuzz` (the route bodies) and `anon_draft_decode` in `crates/fstp-api-core/fuzz` (the sealed text and the token) | 2026-11-22 |
-| New pages | `/auth/draft` (cell auth pages), `/app/calls/{call}/claim` (page table: a signed-in account), and the link "Start writing now, no account needed" on the public call page | 2026-11-22 |
-| Sweep | `fstp_cell::tasks::drafts`, hourly, started with the cell | 2026-11-22 |
-| Demo cell | `fstp-e2e-cell` emulates the four routes over the fake cell's store, so the claim works in the demo | 2026-11-22 |
+| New table | `workspace.anonymous_drafts`, app migration `0013_anonymous_drafts.sql`. Superseded by ADR-040 | 2026-11-22 |
+| New operation | `proposal.claim_draft`, web only. Superseded by ADR-040 | 2026-11-22 |
+| New fuzz targets | `anon_draft_body_decode` in `crates/fstp-cell/fuzz` (the route bodies) and `anon_draft_decode` in `crates/fstp-api-core/fuzz` (the sealed text and the token). Superseded by ADR-040 | 2026-11-22 |
+| New pages | `/auth/draft` (cell auth pages), `/app/calls/{call}/claim` (page table: a signed-in account), and the link "Start writing now, no account needed" on the public call page. Superseded by ADR-040 | 2026-11-22 |
+| Sweep | `fstp_cell::tasks::drafts`, hourly, started with the cell. Superseded by ADR-040 | 2026-11-22 |
+| Demo cell | `fstp-e2e-cell` emulates the four routes over the fake cell's store, so the claim works in the demo. Superseded by ADR-040 | 2026-11-22 |
 | Email-only registration | Cell command `RegisterBySelfRegistration`, auth record `AccountSelfRegistered`, route `POST /auth/signup {token}` (Decided by Daniel, 2026-11-22) | 2026-11-22 |
