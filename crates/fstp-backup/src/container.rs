@@ -39,6 +39,9 @@ pub(crate) const CONTAINER_MAGIC: [u8; 4] = *b"FBC1";
 pub(crate) const CHUNK_SIZE: u32 = 1_048_576;
 /// The length of a container header.
 pub(crate) const HEADER_LEN: usize = 49 + SEALED_KEY_LEN;
+/// The bytes a chunk adds to its plaintext: the final flag, the length,
+/// the nonce and the tag.
+pub(crate) const CHUNK_FRAMING_LEN: usize = 1 + 4 + NONCE_LEN + TAG_LEN;
 
 /// The fields of a container header that a reader needs.
 pub(crate) struct Header<'a> {

@@ -29,9 +29,7 @@ use fstp_crypto::aead;
 use fstp_crypto::hybrid_kem::{HybridPublicKey, HybridSecretKey};
 use fstp_keys::envelope::{self, AEAD_AES_256_GCM, DataKey, FORMAT_VERSION, decode_sealed_key};
 
-use crate::container::{
-    CHUNK_SIZE, CONTAINER_MAGIC_V2, MAX_IDENT_LEN, V2_FIXED_LEN, V2_SIGNATURE_LEN, decode_v2,
-};
+use crate::container::{CHUNK_SIZE, CONTAINER_MAGIC_V2, MAX_IDENT_LEN, decode_v2};
 use crate::seal::{chunk_aad, context};
 use crate::wal::{self, ArchiveName};
 use crate::writer::{self, WriterKey};
@@ -224,14 +222,7 @@ pub fn seal_object(
     let dek = DataKey::generate().map_err(|_| BackupError::Seal("data key"))?;
     let sealed = envelope::seal_key(public, &dek, &ctx).map_err(|_| BackupError::Seal("key"))?;
     let sealed = envelope::encode_sealed_key(&sealed).map_err(|_| BackupError::Seal("key"))?;
-    let mut out = Vec::with_capacity(
-        V2_FIXED_LEN
-            .saturating_add(id.len())
-            .saturating_add(sealed.len())
-            .saturating_add(plaintext.len())
-            .saturating_add(count.saturating_mul(33))
-            .saturating_add(V2_SIGNATURE_LEN),
-    );
+    let mut out = Vec::with_capacity(crate::container_len(plaintext.len(), id.len()));
     out.extend_from_slice(&CONTAINER_MAGIC_V2);
     out.push(FORMAT_VERSION);
     out.extend_from_slice(&AEAD_AES_256_GCM.to_be_bytes());
@@ -320,6 +311,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
     use super::*;
+    use crate::container::V2_SIGNATURE_LEN;
     use fstp_crypto::hybrid_kem;
     use fstp_keys::GroupId;
 

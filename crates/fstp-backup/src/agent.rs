@@ -45,8 +45,10 @@ use crate::{BackupError, ObjectIdent, WalName, open_object, seal_object};
 /// The plaintext of one base backup part (record of lane L10).
 pub const BASE_PART: usize = 64 * 1024 * 1024;
 /// The largest container this agent writes or reads: one base backup part
-/// or one WAL segment of at most [`BASE_PART`] bytes.
-pub const MAX_CONTAINER_LEN: usize = crate::container_len(BASE_PART);
+/// or one WAL segment of at most [`BASE_PART`] bytes, signed, with the
+/// longest `ident` the format admits.
+pub const MAX_CONTAINER_LEN: usize =
+    crate::container_len(BASE_PART, crate::container::MAX_IDENT_LEN);
 /// The largest container sent with one `PutObject`.
 pub const SINGLE_PUT_MAX: usize = 32 * 1024 * 1024;
 /// The part size of a multipart upload.
