@@ -200,6 +200,20 @@ pub struct ChainView<'a> {
     pub witness_keys: &'a [Vec<u8>],
 }
 
+/// The witness log of a check: the records of the log, then the prepares
+/// that stand in for its missing end ([`verify_restored`]).
+#[derive(Clone, Copy)]
+struct Log<'a> {
+    records: &'a [WitnessRecord],
+    stored: &'a [WitnessRecord],
+}
+
+impl<'a> Log<'a> {
+    fn iter(self) -> impl Iterator<Item = &'a WitnessRecord> {
+        self.records.iter().chain(self.stored)
+    }
+}
+
 fn tamper<T>(t: Tamper) -> Result<T, AuditError> {
     Err(AuditError::Tamper(t))
 }
@@ -308,9 +322,8 @@ fn signatures_shaped(view: &ChainView<'_>, row: &AnchorRow) -> bool {
 }
 
 /// The `(n, link)` of every receipted prepare in the witness log.
-fn prepared_heads(view: &ChainView<'_>) -> BTreeSet<(u64, Link)> {
-    view.witness
-        .iter()
+fn prepared_heads(log: Log<'_>) -> BTreeSet<(u64, Link)> {
+    log.iter()
         .filter_map(|w| match w {
             WitnessRecord::Prepare(p) => Some((p.anchor.n, p.anchor.link)),
             WitnessRecord::Abort { .. }
@@ -332,10 +345,11 @@ fn anchored_heads(view: &ChainView<'_>) -> BTreeSet<(u64, Link)> {
 /// lookup, so the step costs O(N log N) for N anchor rows.
 fn anchor_rows(
     view: &ChainView<'_>,
+    log: Log<'_>,
     link_at: &dyn Fn(u64) -> Option<Link>,
 ) -> Result<(), AuditError> {
     let have = count(view.rows.len());
-    let prepared = prepared_heads(view);
+    let prepared = prepared_heads(log);
     for row in view.anchors {
         let n = row.anchor.n;
         if !signatures_shaped(view, row) {
@@ -366,12 +380,13 @@ fn anchor_rows(
 /// covered by it.
 fn restore_losses(
     view: &ChainView<'_>,
+    log: Log<'_>,
     link_at: &dyn Fn(u64) -> Option<Link>,
 ) -> (BTreeSet<(u64, Link)>, Vec<LostInRestore>) {
     let mut live = Live::new(view.cell, view.chain);
     let mut covered = BTreeSet::new();
     let mut windows = Vec::new();
-    for w in view.witness {
+    for w in log.iter() {
         if let WitnessRecord::RestoreDeclared(d) = w
             && live.accepts(&d.fields.head)
         {
@@ -402,10 +417,11 @@ fn restore_losses(
 /// `Truncated` or `Deleted`.
 fn witness_log(
     view: &ChainView<'_>,
+    log: Log<'_>,
     link_at: &dyn Fn(u64) -> Option<Link>,
     lost: &BTreeSet<(u64, Link)>,
 ) -> Result<(), AuditError> {
-    for w in view.witness {
+    for w in log.iter() {
         if let WitnessRecord::RestoreDeclared(d) = w
             && d.signature.len() != SIGNATURE_LEN
         {
@@ -414,8 +430,7 @@ fn witness_log(
     }
     let have = count(view.rows.len());
     let anchored = anchored_heads(view);
-    let withdrawn: BTreeSet<(u64, Link)> = view
-        .witness
+    let withdrawn: BTreeSet<(u64, Link)> = log
         .iter()
         .filter_map(|w| match w {
             WitnessRecord::Abort { n, link } | WitnessRecord::InDoubtAbsent { n, link } => {
@@ -426,7 +441,7 @@ fn witness_log(
         .collect();
     let mut covered: u64 = 0;
     let mut beyond: Option<u64> = None;
-    for w in view.witness {
+    for w in log.iter() {
         let WitnessRecord::Prepare(p) = w else {
             continue;
         };
@@ -467,9 +482,8 @@ fn witness_log(
 }
 
 /// The `InDoubtAbsent` records of the witness log, in witness order.
-fn possible_deletions(view: &ChainView<'_>) -> Vec<(u64, Link)> {
-    view.witness
-        .iter()
+fn possible_deletions(log: Log<'_>) -> Vec<(u64, Link)> {
+    log.iter()
         .filter_map(|w| match w {
             WitnessRecord::InDoubtAbsent { n, link } => Some((*n, *link)),
             WitnessRecord::Prepare(_)
@@ -490,7 +504,11 @@ fn row_signed(view: &ChainView<'_>, row: &AnchorRow) -> bool {
 /// prepare of the witness log. The first copy that fails names its head.
 /// A witness copy equal to a checked `audit.anchor` row is skipped, since
 /// its outcome is the same.
-fn signatures(view: &ChainView<'_>, declaration_keys: &[Vec<u8>]) -> Result<(), AuditError> {
+fn signatures(
+    view: &ChainView<'_>,
+    log: Log<'_>,
+    declaration_keys: &[Vec<u8>],
+) -> Result<(), AuditError> {
     let mut checked: BTreeMap<(u64, Link), &AnchorRow> = BTreeMap::new();
     for row in view.anchors {
         if !row_signed(view, row) {
@@ -500,7 +518,7 @@ fn signatures(view: &ChainView<'_>, declaration_keys: &[Vec<u8>]) -> Result<(), 
             .entry((row.anchor.n, row.anchor.link))
             .or_insert(row);
     }
-    for w in view.witness {
+    for w in log.iter() {
         let p = match w {
             WitnessRecord::Prepare(p) => p,
             WitnessRecord::RestoreDeclared(d) => {
@@ -558,19 +576,33 @@ pub fn verify_with_declaration_keys(
     view: &ChainView<'_>,
     declaration_keys: &[Vec<u8>],
 ) -> Result<Verified, AuditError> {
+    let log = Log {
+        records: view.witness,
+        stored: &[],
+    };
+    verify_log(view, log, declaration_keys)
+}
+
+/// [`verify_with_declaration_keys`] with `log` in place of the view's
+/// witness log, which it never reads.
+fn verify_log(
+    view: &ChainView<'_>,
+    log: Log<'_>,
+    declaration_keys: &[Vec<u8>],
+) -> Result<Verified, AuditError> {
     let entries = order_and_coverage(view)?;
     hashes_and_links(view, &entries)?;
     let link_at = |n: u64| -> Option<Link> {
         let i = usize::try_from(n.checked_sub(1)?).ok()?;
         view.rows.get(i).map(|r| r.link)
     };
-    anchor_rows(view, &link_at)?;
-    let (lost, lost_in_restore) = restore_losses(view, &link_at);
-    witness_log(view, &link_at, &lost)?;
-    signatures(view, declaration_keys)?;
+    anchor_rows(view, log, &link_at)?;
+    let (lost, lost_in_restore) = restore_losses(view, log, &link_at);
+    witness_log(view, log, &link_at, &lost)?;
+    signatures(view, log, declaration_keys)?;
     Ok(Verified {
         rows: count(view.rows.len()),
-        possible_deletions: possible_deletions(view),
+        possible_deletions: possible_deletions(log),
         lost_in_restore,
     })
 }
@@ -601,7 +633,7 @@ pub struct RestoredCopy {
 /// the chain holds at its row. The log up to it is the witness log of the
 /// check. Each anchor row beyond the head joins that log as the prepare
 /// it records, since its receipt is the witness's own signed record. Then
-/// [`verify`] runs once over the whole chain. So the prepares receipted
+/// the checks of [`verify`] run once over the whole chain. So the prepares receipted
 /// after the head (`later`) and the rows beyond the copies (`checked` to
 /// `verified.rows`) are expected tails, which the caller judges by their
 /// times.
@@ -667,15 +699,19 @@ pub fn verify_restored(view: &ChainView<'_>) -> Result<RestoredCopy, AuditError>
             WitnessRecord::RestoreDeclared(_) => {}
         }
     }
-    let mut log: Vec<WitnessRecord> = kept.to_vec();
     let mut tail: Vec<&AnchorRow> = view.anchors.iter().filter(|a| a.anchor.n > head).collect();
     tail.sort_by_key(|a| a.anchor.n);
     let oldest_newer = tail.iter().map(|a| a.receipt.fields.received_at).min();
-    log.extend(tail.into_iter().map(|a| WitnessRecord::Prepare(a.clone())));
-    let verified = verify(&ChainView {
-        witness: &log,
-        ..*view
-    })?;
+    // Only the rows beyond the copies are cloned, never the log.
+    let stored: Vec<WitnessRecord> = tail
+        .into_iter()
+        .map(|a| WitnessRecord::Prepare(a.clone()))
+        .collect();
+    let log = Log {
+        records: kept,
+        stored: &stored,
+    };
+    let verified = verify_log(view, log, &[])?;
     Ok(RestoredCopy {
         verified,
         checked: head.min(have),
@@ -701,7 +737,6 @@ mod tests {
     /// and no `Abort` or prepare.
     #[test]
     fn i24_verifier_lists_in_doubt_records_as_possible_deletions() {
-        let cell = CellId([3; 16]);
         let witness = [
             WitnessRecord::InDoubtAbsent {
                 n: 2,
@@ -716,18 +751,9 @@ mod tests {
                 link: Link([4; 32]),
             },
         ];
-        let view = ChainView {
-            cell,
-            chain: ChainId::App,
-            rows: &[],
-            ledger: &[],
-            anchors: &[],
-            witness: &witness,
-            anchor_keys: &[],
-            witness_keys: &[],
-        };
+        let (records, stored) = witness.split_at(1);
         assert_eq!(
-            possible_deletions(&view),
+            possible_deletions(Log { records, stored }),
             vec![(2, Link([2; 32])), (1, Link([4; 32]))]
         );
     }
