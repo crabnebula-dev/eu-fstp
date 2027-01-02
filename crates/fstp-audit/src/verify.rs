@@ -754,10 +754,17 @@ mod tests {
 
     impl World {
         fn new() -> World {
+            World::with_keys(
+                fstp_crypto::composite::generate().unwrap(),
+                fstp_crypto::composite::generate().unwrap(),
+            )
+        }
+
+        fn with_keys(anchor: CompositeSigningKey, witness: CompositeSigningKey) -> World {
             World {
                 cell: CellId([5; 16]),
-                anchor: fstp_crypto::composite::generate().unwrap(),
-                witness: fstp_crypto::composite::generate().unwrap(),
+                anchor,
+                witness,
                 rows: Vec::new(),
                 anchors: Vec::new(),
                 log: Vec::new(),
@@ -1189,6 +1196,159 @@ mod tests {
         let r = w.restored().unwrap();
         assert_eq!(r.verified.lost_in_restore, vec![lost(4, 5, 9)]);
         assert_eq!((r.verified.rows, r.checked, r.later), (4, 4, 0));
+    }
+
+    /// [`verify_restored`] as first written: it copies the log up to the
+    /// head and adds the anchor rows beyond it, then runs [`verify`]. The
+    /// reference for the same findings on the same input.
+    fn restored_by_copy(view: &ChainView<'_>) -> Result<RestoredCopy, AuditError> {
+        let have = count(view.rows.len());
+        let link_at = |n: u64| -> Option<Link> {
+            let i = usize::try_from(n.checked_sub(1)?).ok()?;
+            view.rows.get(i).map(|r| r.link)
+        };
+        let common = view.witness.iter().rposition(
+            |w| matches!(w, WitnessRecord::Prepare(p) if link_at(p.anchor.n) == Some(p.anchor.link)),
+        );
+        let witnessed = |w: &WitnessRecord| match w {
+            WitnessRecord::Prepare(p) => Some(p.anchor.n),
+            _ => None,
+        };
+        let (head, kept, after) = match common {
+            Some(i) => {
+                let (kept, after) = view.witness.split_at(i + 1);
+                (witnessed(&kept[i]).unwrap(), kept, after)
+            }
+            None if have == 0 => match view.witness.iter().filter_map(witnessed).max() {
+                Some(witnessed) => return tamper(Tamper::Truncated { witnessed, have: 0 }),
+                None => (0, view.witness, &[][..]),
+            },
+            None => return tamper(Tamper::Unwitnessed { n: 1 }),
+        };
+        let mut times = Vec::new();
+        for w in after {
+            match w {
+                WitnessRecord::Abort { n, link } | WitnessRecord::InDoubtAbsent { n, link } => {
+                    if link_at(*n) == Some(*link) {
+                        return tamper(Tamper::AbortedButPresent { n: *n });
+                    }
+                }
+                WitnessRecord::Prepare(p) => times.push(p.receipt.fields.received_at),
+                WitnessRecord::RestoreDeclared(_) => {}
+            }
+        }
+        let mut log = kept.to_vec();
+        let mut tail: Vec<AnchorRow> = view.anchors.to_vec();
+        tail.retain(|a| a.anchor.n > head);
+        tail.sort_by_key(|a| a.anchor.n);
+        let oldest_newer = tail.iter().map(|a| a.receipt.fields.received_at).min();
+        log.extend(tail.into_iter().map(WitnessRecord::Prepare));
+        let verified = verify(&ChainView {
+            witness: &log,
+            ..*view
+        })?;
+        Ok(RestoredCopy {
+            verified,
+            checked: head.min(have),
+            later: count(times.len()),
+            oldest_later: times.into_iter().min(),
+            oldest_newer,
+        })
+    }
+
+    /// One random change to a restored chain or its witness copies.
+    fn change(g: &mut fstp_prop::Gen, w: &mut World) {
+        fn index<T>(g: &mut fstp_prop::Gen, v: &[T]) -> Option<usize> {
+            (!v.is_empty()).then(|| g.usize_in(0..=v.len() - 1))
+        }
+        let in_log = index(g, &w.log);
+        let in_anchors = index(g, &w.anchors);
+        let in_rows = index(g, &w.rows);
+        match (g.u8_in(0..=10), in_log, in_anchors, in_rows) {
+            // The copies end earlier than the restored chain.
+            (0, Some(i), ..) => w.log.truncate(i),
+            (1, Some(i), ..) => drop(w.log.remove(i)),
+            (2, Some(i), ..) => {
+                let (n, link) = match &w.log[i] {
+                    WitnessRecord::Prepare(p) => (p.anchor.n, p.anchor.link),
+                    _ => w.head(),
+                };
+                let at = g.usize_in(0..=w.log.len());
+                let r = if g.bool() {
+                    WitnessRecord::Abort { n, link }
+                } else {
+                    WitnessRecord::InDoubtAbsent { n, link }
+                };
+                w.log.insert(at, r);
+            }
+            (3, Some(i), ..) => match &mut w.log[i] {
+                WitnessRecord::Prepare(p) => p.receipt.signature[9] ^= 1,
+                WitnessRecord::RestoreDeclared(d) => d.signature[9] ^= 1,
+                WitnessRecord::Abort { n, .. } | WitnessRecord::InDoubtAbsent { n, .. } => *n += 1,
+            },
+            (4, Some(i), ..) => {
+                if let WitnessRecord::Prepare(p) = &mut w.log[i] {
+                    p.anchor.link.0[3] ^= 1;
+                }
+            }
+            (5, _, Some(i), _) => drop(w.anchors.remove(i)),
+            (6, _, Some(i), _) => w.anchors[i].receipt.fields.received_at += 1,
+            (7, _, Some(i), _) => w.anchors.swap(0, i),
+            (8, _, _, Some(i)) => w.rows[i].link.0[0] ^= 1,
+            (9, _, _, Some(i)) => drop(w.rows.remove(i)),
+            _ => {
+                let n = g.u64_in(0..=w.head().0);
+                w.restore_to(n);
+            }
+        }
+    }
+
+    /// I-24, ADR-012 record of lane m10/drill-chain, row "Verdict": on
+    /// random restored chains, whole or changed, the check gives the same
+    /// verdict, counts and times as the reference that copies the log.
+    #[test]
+    fn i24_adr012_dc_restored_copy_verdict_equals_the_copying_reference() {
+        let key = || {
+            let key = fstp_crypto::composite::generate().unwrap();
+            key.to_bytes().unwrap().to_vec()
+        };
+        let (anchor, witness) = (key(), key());
+        let config = fstp_prop::Config {
+            cases: 96,
+            ..fstp_prop::Config::default()
+        };
+        let name = "i24_adr012_dc_restored_copy_verdict";
+        fstp_prop::check_with(name, config.with_env(), |g| {
+            let mut w = World::with_keys(
+                CompositeSigningKey::from_bytes(&anchor).unwrap(),
+                CompositeSigningKey::from_bytes(&witness).unwrap(),
+            );
+            for _ in 0..g.usize_in(0..=5) {
+                w.commit(g.usize_in(1..=3));
+                if g.weighted(&[3, 1]) == 1 {
+                    let n = g.u64_in(0..=w.head().0);
+                    w.restore_to(n);
+                    w.declare(4);
+                }
+            }
+            for _ in 0..g.usize_in(0..=3) {
+                change(g, &mut w);
+            }
+            let anchor_keys = vec![w.anchor.public_key().to_bytes().to_vec()];
+            let witness_keys = vec![w.witness.public_key().to_bytes().to_vec()];
+            let view = ChainView {
+                cell: w.cell,
+                chain: ChainId::App,
+                rows: &w.rows,
+                ledger: &[],
+                anchors: &w.anchors,
+                witness: &w.log,
+                anchor_keys: &anchor_keys,
+                witness_keys: &witness_keys,
+            };
+            fstp_prop::prop_assert_eq!(verify_restored(&view), restored_by_copy(&view));
+            Ok(())
+        });
     }
 
     /// The views of `w` under `declaration_keys`.
