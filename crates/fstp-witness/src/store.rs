@@ -583,20 +583,61 @@ pub(crate) fn replay(
     chain: ChainId,
     stored: Vec<Stored>,
 ) -> Result<LoadedChain, StoreError> {
-    let mut state = WitnessState {
-        confirmed: (0, fstp_audit::chain::genesis(cell, chain)),
-        outstanding: None,
-        withdrawn: BTreeSet::new(),
-        seq: 0,
-        head: witness_genesis(cell, chain),
-    };
-    let mut held = None;
-    let mut log = Vec::with_capacity(stored.len());
-    // The live prepares and the declarations so far, so a declaration is
-    // replayed under the rule the core recorded it with.
-    let mut live = fstp_audit::witness::Live::new(cell, chain);
-    let mut declared = 0usize;
+    let mut replay = Replay::new(cell, chain);
+    replay.chain.log.reserve_exact(stored.len());
     for s in stored {
+        replay.push(s)?;
+    }
+    Ok(replay.finish())
+}
+
+/// A replay of one chain from its genesis, one record at a time.
+pub(crate) struct Replay {
+    cell: CellId,
+    chain_id: ChainId,
+    chain: LoadedChain,
+    /// The live prepares and the declarations so far, so a declaration is
+    /// replayed under the rule the core recorded it with.
+    live: fstp_audit::witness::Live,
+    declared: usize,
+}
+
+impl Replay {
+    /// No record yet of `cell`'s `chain`.
+    pub(crate) fn new(cell: CellId, chain: ChainId) -> Replay {
+        Replay {
+            cell,
+            chain_id: chain,
+            chain: LoadedChain {
+                state: WitnessState {
+                    confirmed: (0, fstp_audit::chain::genesis(cell, chain)),
+                    outstanding: None,
+                    withdrawn: BTreeSet::new(),
+                    seq: 0,
+                    head: witness_genesis(cell, chain),
+                },
+                held: None,
+                log: Vec::new(),
+            },
+            live: fstp_audit::witness::Live::new(cell, chain),
+            declared: 0,
+        }
+    }
+
+    /// The chain after every record pushed.
+    pub(crate) fn finish(self) -> LoadedChain {
+        self.chain
+    }
+
+    /// Adds the next record. After an error the replay is of no use.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Corrupt`] for a gap, a repeat or a link that does not
+    /// recompute.
+    pub(crate) fn push(&mut self, s: Stored) -> Result<(), StoreError> {
+        let (cell, chain) = (self.cell, self.chain_id);
+        let LoadedChain { state, held, log } = &mut self.chain;
         let seq = state
             .seq
             .checked_add(1)
@@ -618,7 +659,7 @@ pub(crate) fn replay(
                 state.outstanding = Some((n, link));
                 state.seq = seq;
                 state.head = head;
-                held = Some(row.receipt.fields);
+                *held = Some(row.receipt.fields);
                 log.push(WitnessRecord::Prepare(row));
             }
             Stored::Withdrawn {
@@ -636,7 +677,7 @@ pub(crate) fn replay(
                 state.withdrawn.insert((n, link));
                 state.seq = seq;
                 state.head = head;
-                held = None;
+                *held = None;
                 log.push(match kind {
                     RecordKind::Abort => WitnessRecord::Abort { n, link },
                     _ => WitnessRecord::InDoubtAbsent { n, link },
@@ -653,12 +694,12 @@ pub(crate) fn replay(
                     f.lost_to,
                     &f.job,
                 );
-                declared = declared.saturating_add(1);
+                self.declared = self.declared.saturating_add(1);
                 if head != f.witness_link
                     || f.witness_seq != seq
-                    || !live.accepts(&f.head)
-                    || live.lost_to(&f.head) != f.lost_to
-                    || declared > fstp_audit::witness::MAX_DECLARATIONS
+                    || !self.live.accepts(&f.head)
+                    || self.live.lost_to(&f.head) != f.lost_to
+                    || self.declared > fstp_audit::witness::MAX_DECLARATIONS
                 {
                     return Err(StoreError::Corrupt("declaration"));
                 }
@@ -666,15 +707,15 @@ pub(crate) fn replay(
                 state.outstanding = None;
                 state.seq = seq;
                 state.head = head;
-                held = None;
+                *held = None;
                 log.push(WitnessRecord::RestoreDeclared(declaration));
             }
         }
         if let Some(r) = log.last() {
-            live.step(r);
+            self.live.step(r);
         }
+        Ok(())
     }
-    Ok(LoadedChain { state, held, log })
 }
 
 /// Stores a receipted prepare: its anchor row and its receipt row, in one

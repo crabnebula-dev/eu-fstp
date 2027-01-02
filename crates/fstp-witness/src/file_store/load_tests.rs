@@ -21,7 +21,7 @@ use fstp_prop::{Gen, check, prop_assert_eq};
 
 use super::*;
 
-const CELL: CellId = CellId([0x24; 16]);
+const CELL: CellId = CellId([0x25; 16]);
 const CHAIN: ChainId = ChainId::App;
 
 /// The loader of a whole file in three passes, each over every record.
@@ -32,9 +32,9 @@ fn load_whole(bytes: &[u8]) -> Result<LoadedChain, StoreError> {
     let records = load_file_store(bytes).map_err(|_| corrupt("chain file"))?;
     let stored = records
         .iter()
-        .map(|r| read_chain_record(CELL, CHAIN, r))
+        .map(|r| read_chain_record(CELL, CHAIN, r.witness_seq, &r.bytes))
         .collect::<Result<Vec<_>, _>>()?;
-    replay(CELL, CHAIN, stored)
+    crate::store::replay(CELL, CHAIN, stored)
 }
 
 /// An honest chain file, one framed record per entry. The loader reads no
@@ -192,6 +192,46 @@ fn every_kind() -> Writer {
     w.declare();
     w.prepare(&[5]);
     w
+}
+
+/// A source that gives at most 5 bytes at a time and is interrupted before
+/// each of them.
+struct Slow<'a>(&'a [u8], bool);
+
+impl std::io::Read for Slow<'_> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        self.1 = !self.1;
+        if self.1 {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        let n = out.len().min(5);
+        self.0.read(&mut out[..n])
+    }
+}
+
+/// I-24: a source that gives a few bytes at a time loads the same chain,
+/// and one that fails to read is unavailable, never a shorter chain.
+#[test]
+fn i24_chain_file_from_a_slow_or_failing_source() {
+    struct Fails;
+    impl std::io::Read for Fails {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::Other.into())
+        }
+    }
+    let w = every_kind();
+    let file = w.file();
+    let got = load_chain_from(CELL, CHAIN, Slow(&file, false));
+    assert_eq!(got, load_whole(&file));
+    assert!(got.is_ok());
+    let first = w.records[0].len();
+    for read in [0, 5, 12, 40, first, first + 12] {
+        assert_eq!(
+            load_chain_from(CELL, CHAIN, file[..read].chain(Fails)),
+            Err(StoreError::Unavailable("store file")),
+            "after {read} bytes"
+        );
+    }
 }
 
 /// `bytes` through the public loader, and through a store directory as at
