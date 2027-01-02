@@ -8,7 +8,9 @@
 //! query, and the restored keystore rows open through the live custody
 //! entry (`fstp-cell check-keystore` and `fstp-vault check-keystore`,
 //! which never write). Last it checks the restored audit chain against
-//! the witness copies, fetched into scratch after the restore
+//! the witness copies, fetched into scratch after the restore. The
+//! second cluster's fetch continues the first one's files, which root
+//! keeps, and each check reads its own copy of them
 //! (`fstp-cell check-chain` and `fstp-vault check-chain`, ADR-012 record
 //! of lane m10/drill-chain, and [`chain_verdict`]). Then it stops the
 //! server and deletes the scratch directory, also after a failure.
@@ -21,9 +23,10 @@
 //! listens on loopback (ADR-012, row "Deviation: TCP on loopback"). It
 //! never serves a request and never reaches the witness.
 //!
-//! After both clusters, the drill fetches the witness copies into scratch
-//! with `fstp-backup witness-fetch`, checks that each is a prefix of the
-//! live witness store, and loads them with `fstp-witness check-store`
+//! After both clusters, the drill fetches every witness copy again into
+//! scratch with `fstp-backup witness-fetch`, checks that each holds what
+//! the chain checks fetched and is a prefix of the live witness store, and
+//! loads them with `fstp-witness check-store`
 //! (ADR-012 record of lane m10/witness-copy).
 //!
 //! Before the first restore, the drill checks the free space of the
@@ -248,7 +251,12 @@ fn chown_pg(layout: &Layout, m: &Manager, path: &Path) -> Result<(), ()> {
 /// Restores, starts and checks one cluster (module documentation).
 /// Returns the seconds from the restore's start to the end of the checks,
 /// and the counts of the chain check.
-fn one(s: &mut Scratch<'_>, c: Cluster, cell: &[u8; 16]) -> Result<(u64, DrillFindings), Step> {
+fn one(
+    s: &mut Scratch<'_>,
+    c: Cluster,
+    cell: &[u8; 16],
+    kept: &Path,
+) -> Result<(u64, DrillFindings), Step> {
     let layout = s.layout;
     let started = Instant::now();
     let restore_at = now_secs();
@@ -347,7 +355,7 @@ fn one(s: &mut Scratch<'_>, c: Cluster, cell: &[u8; 16]) -> Result<(u64, DrillFi
     }
     step_done("opened the keys of", c);
     let seconds = started.elapsed().as_secs();
-    let findings = chain_step(layout, s.m, c, port, restore_at).map_err(|()| Step::Chain)?;
+    let findings = chain_step(layout, s.m, c, port, restore_at, kept).map_err(|()| Step::Chain)?;
     Ok((seconds, findings))
 }
 
@@ -427,22 +435,65 @@ pub fn chain_verdict(c: &ChainCheck, restore_started: u64, fetched: u64) -> Chai
 
 /// The drill's step `chain` for `c`, served by the throwaway server at
 /// `port` (ADR-012 record of lane m10/drill-chain): fetches the witness
-/// copies into `<drill>/chain/witness`, runs `check-chain` as the
-/// service's user, and reads its line. The directory goes afterwards,
-/// also after a failure. A pass gives the lost windows and the possible
-/// deletions the check counted (decided by Daniel on 2026-12-21).
+/// copies that `kept` lacks, copies them all into
+/// `<drill>/chain/witness`, runs `check-chain` as the service's user, and
+/// reads its line. The directory goes afterwards, also after a failure. A
+/// pass gives the lost windows and the possible deletions the check
+/// counted (decided by Daniel on 2026-12-21).
 fn chain_step(
     layout: &Layout,
     m: &Manager,
     c: Cluster,
     port: u16,
     restore_started: u64,
+    kept: &Path,
 ) -> Result<DrillFindings, ()> {
     let dir = root(layout).join("chain");
     let _ = std::fs::remove_dir_all(&dir);
-    let checked = chain_check(layout, m, c, port, restore_started, &dir);
-    let gone = std::fs::remove_dir_all(&dir).is_ok() || !dir.exists();
-    if gone { checked } else { Err(()) }
+    let checked = chain_check(layout, m, c, port, restore_started, &dir, kept);
+    if gone(&dir) { checked } else { Err(()) }
+}
+
+/// Deletes the directory `dir`. Whether nothing is left of it.
+fn gone(dir: &Path) -> bool {
+    std::fs::remove_dir_all(dir).is_ok() || !dir.exists()
+}
+
+/// Copies the files of `kept` into the new directory `to`, for a service
+/// user who may then change them. `kept` stays as root fetched it.
+fn copy_files(kept: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+    std::fs::DirBuilder::new().mode(0o700).create(to)?;
+    for e in std::fs::read_dir(kept)? {
+        let e = e?;
+        std::fs::copy(e.path(), to.join(e.file_name()))?;
+    }
+    Ok(())
+}
+
+/// Whether the file `long` starts with the bytes of the file `short`. It
+/// reads both piece by piece. A missing `long` starts with nothing.
+fn starts_with(long: &Path, short: &Path) -> std::io::Result<bool> {
+    use std::io::{BufRead as _, BufReader};
+    let mut short = BufReader::new(std::fs::File::open(short)?);
+    let mut long = match std::fs::File::open(long) {
+        Ok(f) => BufReader::new(f),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    loop {
+        let want = short.fill_buf()?;
+        if want.is_empty() {
+            return Ok(true);
+        }
+        let have = long.fill_buf()?;
+        let n = want.len().min(have.len());
+        if n == 0 || want.get(..n) != have.get(..n) {
+            return Ok(false);
+        }
+        short.consume(n);
+        long.consume(n);
+    }
 }
 
 fn chain_check(
@@ -452,17 +503,21 @@ fn chain_check(
     port: u16,
     restore_started: u64,
     dir: &Path,
+    kept: &Path,
 ) -> Result<DrillFindings, ()> {
     let svc = ServiceOf::of(c);
     let copy = dir.join("witness");
     let line = dir.join("check");
     std::fs::create_dir_all(dir).map_err(|_| ())?;
     let fetched = now_secs();
-    if crate::witness::fetch_for(layout, &copy, svc.user).is_err()
+    if crate::witness::fetch_more(layout, kept).is_err()
+        || copy_files(kept, &copy).is_err()
         || crate::setup::own_path(layout, dir, svc.user).is_err()
     {
         out(&[
-            Part::T("  The witness copies could not be fetched for the chain check of the "),
+            Part::T(
+                "  The witness copies could not be fetched or copied for the chain check of the ",
+            ),
             Part::T(c.name()),
             Part::T(" copy."),
         ]);
@@ -616,15 +671,32 @@ fn failed(layout: &Layout, step: Step) -> Fail {
 /// fetched file is a prefix of, or equal to, the live store file, and that
 /// the fetched store loads with every link recomputed. A live store with
 /// records but no copies fails.
-fn witness_step(layout: &Layout, scratch: &Path) -> Result<(), ()> {
+///
+/// A segment lost from the stores ends its fetched file early, and that
+/// shorter file still passes those checks. So each file of `kept`, which
+/// the chain checks fetched, must also start its fetched file (row "The
+/// last step fetches everything"). The fetched files go to the witness
+/// user only after root compared them.
+fn witness_step(layout: &Layout, scratch: &Path, kept: &Path) -> Result<(), ()> {
     crate::witness::fetch(layout, scratch).map_err(|_| ())?;
+    for e in std::fs::read_dir(kept).map_err(|_| ())? {
+        let e = e.map_err(|_| ())?;
+        if !starts_with(&scratch.join(e.file_name()), &e.path()).map_err(|_| ())? {
+            out(&[
+                Part::T("  The object store no longer gives every record of "),
+                Part::Name(&e.file_name().to_string_lossy()),
+                Part::T(
+                    " that this drill fetched from it before. Check the bucket for deleted or changed objects under witness/.",
+                ),
+            ]);
+            return Err(());
+        }
+    }
     let live = layout.witness_store();
     let mut fetched = 0u64;
     for e in std::fs::read_dir(scratch).map_err(|_| ())? {
         let e = e.map_err(|_| ())?;
-        let copy = std::fs::read(e.path()).map_err(|_| ())?;
-        let here = std::fs::read(live.join(e.file_name())).unwrap_or_default();
-        if !here.starts_with(&copy) {
+        if !starts_with(&live.join(e.file_name()), &e.path()).map_err(|_| ())? {
             out(&[
                 Part::T("  The witness copy of "),
                 Part::Name(&e.file_name().to_string_lossy()),
@@ -655,11 +727,85 @@ fn witness_step(layout: &Layout, scratch: &Path) -> Result<(), ()> {
         Part::N(fetched),
         Part::T(" witness files, each this host's own history"),
     ]);
+    crate::setup::own_path(layout, scratch, crate::stack::WITNESS_USER).map_err(|_| ())?;
     crate::witness::check_store(layout, scratch).map_err(|_| ())?;
     out(&[Part::T(
         "  done     the witness copies load and every link recomputes",
     )]);
     Ok(())
+}
+
+/// Runs every step with a new directory for the kept witness copies, and
+/// deletes it however the steps end. Returns the seconds and the counts
+/// of a pass. A failure gives the step that failed first, and
+/// [`Step::Cleanup`] beside it when the kept copies are still there.
+fn attempt(
+    layout: &Layout,
+    m: &Manager,
+    cell: &[u8; 16],
+) -> Result<(u64, DrillFindings), (Step, Option<Step>)> {
+    // Owned by root. Files left by an interrupted drill must go: a later
+    // fetch would continue them.
+    let kept = root(layout).join("copies");
+    if !gone(&kept) {
+        return Err((Step::Cleanup, None));
+    }
+    let r = steps(layout, m, cell, &kept);
+    match (r, gone(&kept)) {
+        (Ok(passed), true) => Ok(passed),
+        (Ok(_), false) => Err((Step::Cleanup, None)),
+        (Err(first), false) if first != Step::Cleanup => Err((first, Some(Step::Cleanup))),
+        (Err(first), _) => Err((first, None)),
+    }
+}
+
+/// Restores and checks each cluster, then checks the witness copies.
+fn steps(
+    layout: &Layout,
+    m: &Manager,
+    cell: &[u8; 16],
+    kept: &Path,
+) -> Result<(u64, DrillFindings), Step> {
+    let dir = root(layout);
+    let mut total = 0u64;
+    let mut findings = DrillFindings::default();
+    for c in Cluster::ALL {
+        let mut s = Scratch {
+            layout,
+            m,
+            dir: dir.join(c.name()),
+            server: None,
+        };
+        // A copy left by an interrupted drill goes first.
+        if s.cleanup().is_err() {
+            return Err(Step::Cleanup);
+        }
+        let r = one(&mut s, c, cell, kept);
+        let cleaned = s.cleanup();
+        match (r, cleaned) {
+            (Err(step), _) => return Err(step),
+            (Ok(_), Err(())) => return Err(Step::Cleanup),
+            (Ok((secs, found)), Ok(())) => {
+                total = total.saturating_add(secs);
+                findings = findings.plus(found);
+            }
+        }
+        out(&[
+            Part::T("  done     deleted the scratch copy of the "),
+            Part::T(c.name()),
+            Part::T(" database"),
+        ]);
+    }
+    // ADR-012 record of lane m10/witness-copy, item 4: the witness copies
+    // fetch into scratch, load, and are this host's history.
+    let scratch = dir.join("witness");
+    let _ = std::fs::remove_dir_all(&scratch);
+    let checked = witness_step(layout, &scratch, kept);
+    match (checked, gone(&scratch)) {
+        (Err(()), _) => Err(Step::Witness),
+        (Ok(()), false) => Err(Step::Cleanup),
+        (Ok(()), true) => Ok((total, findings)),
+    }
 }
 
 /// `fstp-admin drill` (module documentation).
@@ -723,46 +869,16 @@ pub fn run(layout: &Layout) -> Result<(), Fail> {
         "  done     enough free space for the restored copy",
     )]);
     let m = Manager::new(layout);
-    let mut total = 0u64;
-    let mut findings = DrillFindings::default();
-    for c in Cluster::ALL {
-        let mut s = Scratch {
-            layout,
-            m: &m,
-            dir: dir.join(c.name()),
-            server: None,
-        };
-        // A copy left by an interrupted drill goes first.
-        if s.cleanup().is_err() {
-            return Err(failed(layout, Step::Cleanup));
-        }
-        let r = one(&mut s, c, &cell);
-        let cleaned = s.cleanup();
-        match (r, cleaned) {
-            (Err(step), _) => return Err(failed(layout, step)),
-            (Ok(_), Err(())) => return Err(failed(layout, Step::Cleanup)),
-            (Ok((secs, found)), Ok(())) => {
-                total = total.saturating_add(secs);
-                findings = findings.plus(found);
+    let (total, findings) = match attempt(layout, &m, &cell) {
+        Ok(passed) => passed,
+        Err((first, left)) => {
+            let fail = failed(layout, first);
+            if let Some(left) = left {
+                out(&[Part::T("  Also: "), Part::T(step_text(left)), Part::T(".")]);
             }
+            return Err(fail);
         }
-        out(&[
-            Part::T("  done     deleted the scratch copy of the "),
-            Part::T(c.name()),
-            Part::T(" database"),
-        ]);
-    }
-    // ADR-012 record of lane m10/witness-copy, item 4: the witness copies
-    // fetch into scratch, load, and are this host's history.
-    let scratch = dir.join("witness");
-    let _ = std::fs::remove_dir_all(&scratch);
-    let checked = witness_step(layout, &scratch);
-    let cleaned = std::fs::remove_dir_all(&scratch).is_ok() || !scratch.exists();
-    match (checked, cleaned) {
-        (Err(()), _) => return Err(failed(layout, Step::Witness)),
-        (Ok(()), false) => return Err(failed(layout, Step::Cleanup)),
-        (Ok(()), true) => {}
-    }
+    };
     let s = drill_status::read(&layout.admin_dir()).after_pass(now_secs(), total, findings);
     record(layout, &s);
     out(&[
@@ -944,6 +1060,170 @@ mod tests {
         (Layout::new(config), dir)
     }
 
+    /// A stand-in object store: `objects/<file>/<offset>` holds one
+    /// segment. The stand-in `fstp-backup` fetches it as the real one
+    /// does, and writes each segment it takes to `fetched`.
+    /// `fstp-witness` loads every store.
+    fn stand_ins(l: &Layout, dir: &Path) {
+        for d in ["bin", "objects"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        std::fs::create_dir_all(l.witness_store()).unwrap();
+        std::fs::create_dir_all(root(l)).unwrap();
+        let fetch = format!(
+            r#"#!/bin/sh
+set -e
+mkdir -p "$2"
+for d in '{0}'/objects/*; do
+  f=$(basename "$d")
+  [ "$1" = witness-fetch-more ] || [ ! -e "$2/$f" ]
+  at=0
+  [ ! -e "$2/$f" ] || at=$(($(wc -c < "$2/$f")))
+  while [ -e "$d/$at" ]; do
+    cat "$d/$at" >> "$2/$f"
+    echo "$1 $f $at" >> '{0}/fetched'
+    at=$(($(wc -c < "$2/$f")))
+  done
+done
+"#,
+            dir.display()
+        );
+        crate::script::write_script(&l.bin("fstp-backup"), &fetch);
+        crate::script::write_script(&l.bin("fstp-witness"), "#!/bin/sh\nexit 0\n");
+    }
+
+    /// Appends `bytes` to the live witness file `name` and stores them as
+    /// its next segment.
+    fn segment(l: &Layout, dir: &Path, name: &str, bytes: &str) {
+        let live = l.witness_store().join(name);
+        let mut text = std::fs::read_to_string(&live).unwrap_or_default();
+        let objects = dir.join("objects").join(name);
+        std::fs::create_dir_all(&objects).unwrap();
+        std::fs::write(objects.join(text.len().to_string()), bytes).unwrap();
+        text.push_str(bytes);
+        std::fs::write(&live, text).unwrap();
+    }
+
+    /// What the stand-in fetched since the last call.
+    fn fetched(dir: &Path) -> Vec<String> {
+        let log = dir.join("fetched");
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        let _ = std::fs::remove_file(&log);
+        text.lines().map(str::to_owned).collect()
+    }
+
+    /// I-24, ADR-012 record of lane m10/drill-chain, row "The last step
+    /// fetches everything": a witness segment deleted from the store after
+    /// the first fetch fails the drill, whichever segment it is. The
+    /// fetched file is then a prefix of the live store and loads, so only
+    /// the kept copy shows the loss.
+    #[test]
+    fn i24_adr012_dc_drill_fails_when_a_fetched_segment_is_lost() {
+        let (l, dir) = layout("lost", true);
+        stand_ins(&l, &dir);
+        for bytes in ["one.", "two.", "three."] {
+            segment(&l, &dir, "chain", bytes);
+        }
+        segment(&l, &dir, "registry", "keys.");
+        let kept = root(&l).join("copies");
+        let scratch = root(&l).join("witness");
+        let last_step = || {
+            let r = witness_step(&l, &scratch, &kept);
+            assert!(gone(&scratch));
+            r
+        };
+        assert!(crate::witness::fetch_more(&l, &kept).is_ok());
+        assert_eq!(last_step(), Ok(()));
+        // Records that are new since the last fetch change nothing.
+        segment(&l, &dir, "chain", "four.");
+        assert_eq!(last_step(), Ok(()));
+        let _ = fetched(&dir);
+        for lost in ["chain/0", "chain/4", "chain/8", "registry/0"] {
+            let object = dir.join("objects").join(lost);
+            let bytes = std::fs::read(&object).unwrap();
+            std::fs::remove_file(&object).unwrap();
+            assert_eq!(last_step(), Err(()), "{lost} lost");
+            std::fs::write(&object, bytes).unwrap();
+            assert_eq!(last_step(), Ok(()), "{lost} back");
+        }
+        // The step fetched every segment itself each time.
+        assert!(fetched(&dir).contains(&"witness-fetch chain 8".to_owned()));
+        // A copy that is not this host's history still fails.
+        std::fs::write(l.witness_store().join("chain"), "one.two.THREE.four.").unwrap();
+        assert_eq!(last_step(), Err(()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// I-24, ADR-012 record of lane m10/drill-chain, rows "A later fetch
+    /// continues the first" and "Who owns the kept copy": the check of the
+    /// second cluster fetches only what is new and reads the fetched
+    /// bytes, although the first check changed the files it was given.
+    #[test]
+    fn i24_adr012_dc_each_check_reads_its_own_copy() {
+        let (l, dir) = layout("own", true);
+        stand_ins(&l, &dir);
+        segment(&l, &dir, "chain", "one.");
+        segment(&l, &dir, "chain", "two.");
+        let line = drill_status::encode_chain_check(&ChainCheck {
+            rows: 3,
+            checked: 3,
+            ..ChainCheck::default()
+        });
+        // Each check keeps what it read, then changes its copy.
+        let check = format!(
+            "#!/bin/sh\ncp \"$3/chain\" \"$0.read\" && printf bad >> \"$3/chain\" && printf '{}\\n' > \"$4\"\n",
+            line.trim_end()
+        );
+        let kept = root(&l).join("copies");
+        let m = Manager::new(&l);
+        let step = |c: Cluster| {
+            let bin = l.bin(ServiceOf::of(c).bin);
+            crate::script::write_script(&bin, &check);
+            let r = chain_step(&l, &m, c, 5546, now_secs(), &kept);
+            assert_eq!(r, Ok(DrillFindings::default()), "{c:?}");
+            assert!(!root(&l).join("chain").exists());
+            let mut read = bin.into_os_string();
+            read.push(".read");
+            std::fs::read_to_string(read).unwrap()
+        };
+        assert_eq!(step(Cluster::App), "one.two.");
+        assert_eq!(
+            fetched(&dir),
+            ["witness-fetch-more chain 0", "witness-fetch-more chain 4"]
+        );
+        segment(&l, &dir, "chain", "three.");
+        assert_eq!(step(Cluster::Vault), "one.two.three.");
+        assert_eq!(fetched(&dir), ["witness-fetch-more chain 8"]);
+        assert_eq!(
+            std::fs::read_to_string(kept.join("chain")).unwrap(),
+            "one.two.three."
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The prefix test of two files, across the reader's buffer.
+    #[test]
+    fn adr012_wc_drill_compares_files_piece_by_piece() {
+        let (_, dir) = layout("prefix", false);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (long, short) = (dir.join("long"), dir.join("short"));
+        let bytes: Vec<u8> = (0..20_000u32).flat_map(u32::to_be_bytes).collect();
+        std::fs::write(&long, &bytes).unwrap();
+        for len in [0, 1, 8192, 8193, bytes.len()] {
+            std::fs::write(&short, bytes.get(..len).unwrap()).unwrap();
+            assert!(starts_with(&long, &short).unwrap(), "{len}");
+        }
+        assert!(!starts_with(&dir.join("absent"), &short).unwrap());
+        assert!(starts_with(&long, &dir.join("absent")).is_err());
+        let mut changed = bytes.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        std::fs::write(&short, &changed).unwrap();
+        assert!(!starts_with(&long, &short).unwrap(), "last byte");
+        std::fs::write(&short, [&bytes[..], b"x"].concat()).unwrap();
+        assert!(!starts_with(&long, &short).unwrap(), "one byte longer");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ADR-012 record of lane m10/backup-health, row "Disk check": a
     /// drill without room refuses before any restore, says so, and
     /// records the step `space`. Without backups or a base backup it
@@ -1009,6 +1289,37 @@ mod tests {
             "a failure keeps the counts of the last pass"
         );
         assert!(!root(&l).join("app").exists(), "the scratch copy is gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// I-24, ADR-012 record of lane m10/drill-chain, row "Who owns the
+    /// kept copy": a cluster step fails and the kept copies cannot be
+    /// deleted. The drill reports both and records the first. While they
+    /// stand, the next drill stops before it restores anything.
+    #[test]
+    fn i24_adr012_dc_drill_reports_kept_copies_it_cannot_delete() {
+        let (l, dir) = layout("left", true);
+        for d in [root(&l), dir.join("bin")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let kept = root(&l).join("copies");
+        let m = Manager::new(&l);
+        let tool = |body: &str| {
+            let text = format!("#!/bin/sh\n{body}\nexit 1\n");
+            crate::script::write_script(&l.bin("fstp-backup"), &text);
+        };
+        // The restore fails and leaves kept copies that do go.
+        let path = kept.display();
+        tool(&format!("mkdir '{path}' && touch '{path}/chain'"));
+        assert_eq!(attempt(&l, &m, &[7; 16]), Err((Step::Restore, None)));
+        assert!(!kept.exists());
+        // A plain file in their place is not deleted as a directory, also
+        // not for root.
+        tool(&format!("echo x >> '{path}'"));
+        let both = Err((Step::Restore, Some(Step::Cleanup)));
+        assert_eq!(attempt(&l, &m, &[7; 16]), both);
+        assert_eq!(attempt(&l, &m, &[7; 16]), Err((Step::Cleanup, None)));
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "x\n", "one run");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
