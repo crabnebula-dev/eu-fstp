@@ -155,6 +155,14 @@ fn i18() -> CellRefusal {
     refuse(RuleRef::I18, RefusalReason::GuardFailed)
 }
 
+/// The refusal of `CloseVerificationRequest` when the vault answered that
+/// the person is not verified. The request stays open (ADR-026 record of
+/// lane L24, row "Open request").
+#[must_use]
+pub fn not_verified() -> CellRefusal {
+    refuse(RuleRef::Input, RefusalReason::WrongState)
+}
+
 fn answer_missing() -> CellRefusal {
     refuse(RuleRef::FactsIncomplete, RefusalReason::AnswerMissing)
 }
@@ -813,7 +821,7 @@ fn decide_system(
                 .get(&Query::IsVerified { account: *account })
                 .ok_or_else(answer_missing)?;
             if !verified.holds {
-                return Err(refuse(RuleRef::Input, RefusalReason::WrongState));
+                return Err(not_verified());
             }
             Ok(vec![CellRecord::Release(
                 ReleaseRecord::VerificationRequestClosed { account: *account },

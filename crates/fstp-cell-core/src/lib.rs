@@ -61,8 +61,9 @@ pub use codec::{
 pub use decide::{
     ADD_PASSKEY_PREFIX, ERASURE_CAUSES, RELEASE_STATES, ROUTE_INPUT_MISSING, RouteInput,
     WRITE_KIND_COUNTRY_STATED, WRITE_KIND_GUARDIAN_CONSENT, action_digest, add_passkey_digest,
-    attest_at, decide_reaction, decide_reaction_with_inputs, reaction_queries, route_inputs,
-    self_grant_digest, stepup_id, try_action_digest, vault_changed, without_vault_outcomes,
+    attest_at, decide_reaction, decide_reaction_with_inputs, not_verified, reaction_queries,
+    route_inputs, self_grant_digest, stepup_id, try_action_digest, vault_changed,
+    without_vault_outcomes,
 };
 pub use inputs::{ApiEffects, RouteInputs, SessionRows};
 pub use state::CellState;
